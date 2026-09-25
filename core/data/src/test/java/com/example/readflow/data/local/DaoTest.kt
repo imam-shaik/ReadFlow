@@ -1,0 +1,292 @@
+package com.example.readflow.data.local
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.model.IndexState
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * WS-5.1: in-memory Room CRUD + flow coverage for books, positions,
+ * annotations, sessions, goals, reminders, daily stats and collections.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DaoTest {
+
+    private lateinit var db: ReadFlowDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun book(id: String, title: String = "T") = BookEntity(
+        id = id,
+        title = title,
+        author = null,
+        format = "PDF",
+        sha256 = "hash-$id",
+        sizeBytes = 1L,
+        storedPath = "/$id.pdf",
+        readablePath = null,
+        coverPath = null,
+        totalPages = 10,
+        totalWords = 100,
+        status = "NOT_STARTED",
+        favorite = false,
+        importedAt = 1L,
+        lastOpenedAt = null,
+        languageTag = null,
+        indexState = IndexState.READY.name,
+        indexProgress = null,
+        indexProgressTotal = null,
+    )
+
+    @Test
+    fun book_crud_and_flows() = runTest {
+        db.bookDao().insert(book("b1", "Alpha"))
+        db.bookDao().insert(book("b2", "Beta"))
+
+        val all = db.bookDao().observeAll().first()
+        assertEquals(2, all.size)
+
+        db.bookDao().markOpened("b1", openedAt = 99L)
+        val opened = db.bookDao().getById("b1")!!
+        assertEquals(99L, opened.lastOpenedAt)
+        assertEquals("READING", opened.status)
+
+        db.bookDao().setFavorite("b2", true)
+        assertTrue(db.bookDao().getById("b2")!!.favorite)
+
+        db.bookDao().updateIndex("b1", totalPages = 20, totalWords = 200, state = IndexState.READY.name)
+        assertEquals(20, db.bookDao().getById("b1")!!.totalPages)
+
+        db.bookDao().setCover("b1", "/cover.png")
+        assertEquals("/cover.png", db.bookDao().getById("b1")!!.coverPath)
+
+        db.bookDao().deleteById("b1")
+        assertNull(db.bookDao().getById("b1"))
+        assertEquals(1, db.bookDao().count())
+    }
+
+    @Test
+    fun book_hash_dedupe_query() = runTest {
+        db.bookDao().insert(book("b1"))
+        assertEquals("b1", db.bookDao().getByHash("hash-b1")?.id)
+        assertNull(db.bookDao().getByHash("nope"))
+    }
+
+    @Test
+    fun position_upsert_and_observe() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.readingPositionDao().upsert(
+            ReadingPositionEntity("b1", locationJson = "{}", currentPage = 3, fraction = 0.3f, furthestPage = 3, updatedAt = 1L),
+        )
+        // Upsert again — primary key replaces, furthest stays max via repo logic.
+        db.readingPositionDao().upsert(
+            ReadingPositionEntity("b1", locationJson = "{}", currentPage = 2, fraction = 0.2f, furthestPage = 2, updatedAt = 2L),
+        )
+        assertEquals(2, db.readingPositionDao().get("b1")!!.currentPage)
+        assertEquals(1, db.readingPositionDao().observeAll().first().size)
+    }
+
+    @Test
+    fun annotation_soft_delete_undo_and_purge() = runTest {
+        db.bookDao().insert(book("b1"))
+        val annotation = AnnotationEntity(
+            id = "a1",
+            bookId = "b1",
+            type = "HIGHLIGHT",
+            anchorJson = "{}",
+            sortKey = 1.0,
+            quote = "quote",
+            noteText = null,
+            color = 0,
+            mediaPath = null,
+            label = null,
+            createdAt = 1L,
+            updatedAt = 1L,
+            deletedAt = null,
+        )
+        db.annotationDao().insert(annotation)
+        assertEquals(1, db.annotationDao().observeForBook("b1", null).first().size)
+
+        db.annotationDao().softDelete("a1", deletedAt = 10L)
+        assertTrue(db.annotationDao().observeForBook("b1", null).first().isEmpty())
+        assertEquals(1, db.annotationDao().expiredSoftDeleted(cutoff = 20L).size)
+
+        db.annotationDao().undoDelete("a1", now = 11L)
+        assertEquals(1, db.annotationDao().observeForBook("b1", null).first().size)
+
+        db.annotationDao().purge("a1")
+        assertNull(db.annotationDao().getById("a1"))
+    }
+
+    @Test
+    fun annotation_search_and_counts() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "a1",
+                bookId = "b1",
+                type = "HIGHLIGHT",
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = "the quick brown fox",
+                noteText = null,
+                color = 0,
+                mediaPath = null,
+                label = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+            ),
+        )
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "a2",
+                bookId = "b1",
+                type = "NOTE",
+                anchorJson = "{}",
+                sortKey = 2.0,
+                quote = null,
+                noteText = "remember this",
+                color = null,
+                mediaPath = null,
+                label = null,
+                createdAt = 2L,
+                updatedAt = 2L,
+                deletedAt = null,
+            ),
+        )
+        assertEquals(1, db.annotationDao().searchForBook("b1", "fox").first().size)
+        assertEquals(1, db.annotationDao().searchForBook("b1", "remember").first().size)
+        val counts = db.annotationDao().observeCounts("b1").first()
+        assertEquals(2, counts.size)
+    }
+
+    @Test
+    fun session_insert_and_observe() = runTest {
+        db.sessionDao().insert(
+            SessionEntity(
+                id = UUID.randomUUID().toString(),
+                bookId = "b1",
+                startedAt = 1L,
+                activeMs = 60_000L,
+                pagesAdvanced = 10,
+                uniquePagesRead = 8,
+                wordsRead = 0,
+                mode = "PAGE",
+                localDate = "2026-09-25",
+                zoneId = "Europe/London",
+                avgWpm = null,
+            ),
+        )
+        assertEquals(1, db.sessionDao().observeForBook("b1").first().size)
+        assertEquals(1, db.sessionDao().observeForDate("2026-09-25").first().size)
+        assertEquals(1, db.sessionDao().observeRecent(5).first().size)
+    }
+
+    @Test
+    fun goal_upsert_and_status() = runTest {
+        val goal = GoalEntity(
+            id = "g1",
+            bookId = "b1",
+            startDate = "2026-09-25",
+            targetDate = null,
+            targetDays = 10,
+            readingDaysMask = 127,
+            startPage = 1,
+            minutesPerDay = 30,
+            status = "ACTIVE",
+            createdAt = 1L,
+        )
+        db.goalDao().upsert(goal)
+        assertEquals("g1", db.goalDao().observeActiveForBook("b1").first()!!.id)
+        db.goalDao().setStatus("g1", "DONE")
+        assertNull(db.goalDao().observeActiveForBook("b1").first())
+        assertEquals("DONE", db.goalDao().getById("g1")!!.status)
+    }
+
+    @Test
+    fun reminder_crud_and_snooze() = runTest {
+        val reminder = ReminderEntity(
+            id = "r1",
+            goalId = null,
+            bookId = "b1",
+            timeMinutesOfDay = 9 * 60,
+            daysMask = 127,
+            everyNDays = null,
+            enabled = true,
+            preciseTime = false,
+            snoozedUntil = null,
+            skipDate = null,
+            lastFiredAt = null,
+        )
+        db.reminderDao().upsert(reminder)
+        assertEquals(1, db.reminderDao().enabledOnce().size)
+        db.reminderDao().snooze("r1", until = 123L)
+        assertEquals(123L, db.reminderDao().getById("r1")!!.snoozedUntil)
+        db.reminderDao().markFired("r1", firedAt = 456L)
+        assertEquals(456L, db.reminderDao().getById("r1")!!.lastFiredAt)
+        db.reminderDao().delete("r1")
+        assertNull(db.reminderDao().getById("r1"))
+    }
+
+    @Test
+    fun daily_stat_upsert() = runTest {
+        db.dailyStatDao().upsert(
+            DailyStatEntity("2026-09-25", activeMs = 1_000L, pages = 5, words = 0, sessions = 1, goalMet = true),
+        )
+        val stat = db.dailyStatDao().getOnce("2026-09-25")!!
+        assertEquals(1_000L, stat.activeMs)
+        assertTrue(stat.goalMet)
+        db.dailyStatDao().upsert(stat.copy(pages = 9))
+        assertEquals(9, db.dailyStatDao().getOnce("2026-09-25")!!.pages)
+        assertEquals(1, db.dailyStatDao().observeFrom("2026-09-01").first().size)
+    }
+
+    @Test
+    fun collection_add_remove_books() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.collectionDao().insert(CollectionEntity(id = "c1", name = "Summer", createdAt = 1L, sortKey = 0))
+        db.collectionDao().addBook(CollectionBookCrossRef(collectionId = "c1", bookId = "b1", addedAt = 1L))
+        // IGNORE conflict: adding the same ref twice must not duplicate.
+        db.collectionDao().addBook(CollectionBookCrossRef(collectionId = "c1", bookId = "b1", addedAt = 2L))
+        assertEquals(listOf("b1"), db.collectionDao().observeBookIds("c1").first())
+        db.collectionDao().removeBook("c1", "b1")
+        assertTrue(db.collectionDao().observeBookIds("c1").first().isEmpty())
+        db.collectionDao().delete("c1")
+    }
+
+    @Test
+    fun book_index_progress_columns() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().setIndexProgress("b1", position = 2, total = 5)
+        val updated = db.bookDao().getById("b1")!!
+        assertEquals(2, updated.indexProgress)
+        assertEquals(5, updated.indexProgressTotal)
+        assertFalse(updated.indexState == IndexState.PENDING.name)
+    }
+}

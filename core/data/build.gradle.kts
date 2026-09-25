@@ -17,6 +17,19 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // Room migration tests read exported schemas from test assets (WS-5.2).
+    sourceSets {
+        getByName("test") {
+            assets.srcDir("$projectDir/schemas")
+        }
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 // Export Room schemas alongside the module so migrations are reviewable (spec F12.6).
@@ -49,4 +62,6 @@ dependencies {
     testImplementation(libs.core.testing)
     testImplementation(libs.room.testing)
     testImplementation(libs.work.testing)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
 }
