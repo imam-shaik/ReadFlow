@@ -9,6 +9,7 @@
     <string name="settings_reader_theme">Reader theme</string>
     <string name="settings_font_scale">Text size</string>
     <string name="settings_reduce_motion">Reduce motion</string>
+    <string name="settings_haptics">Haptic feedback</string>
     <string name="settings_high_contrast">High contrast</string>
     <string name="settings_tap_zones">Tap zones (left / right)</string>
     <string name="settings_left_handed">Left-handed controls</string>

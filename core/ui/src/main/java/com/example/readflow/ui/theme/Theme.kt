@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -91,14 +92,26 @@ fun readerColors(theme: ReaderTheme, darkSystem: Boolean): Pair<Color, Color> = 
         if (darkSystem) Color(0xFF17171C) to Color(0xFFE6E1E5) else Color.White to Color(0xFF1C1B1F)
 }
 
+/**
+ * App theme (spec §7.1). [userReducedMotion] and [hapticsEnabled] are hoisted from
+ * SettingsRepository by the app layer and exposed to all screens via CompositionLocals;
+ * system animator scale is consulted inside [rememberReducedMotion].
+ */
 @Composable
 fun ReadFlowTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    userReducedMotion: Boolean = false,
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = readFlowColorScheme(darkTheme),
-        typography = ReadFlowTypography.material,
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalUserReducedMotion provides userReducedMotion,
+        LocalHapticsEnabled provides hapticsEnabled,
+    ) {
+        MaterialTheme(
+            colorScheme = readFlowColorScheme(darkTheme),
+            typography = ReadFlowTypography.material,
+            content = content,
+        )
+    }
 }

@@ -26,6 +26,7 @@ class SettingsViewModel @Inject constructor(
     fun setReaderTheme(theme: String) = launch { repository.setReaderTheme(theme) }
     fun setFontScale(percent: Int) = launch { repository.setFontScale(percent) }
     fun setReduceMotion(reduce: Boolean) = launch { repository.setReduceMotion(reduce) }
+    fun setHapticsEnabled(on: Boolean) = launch { repository.setHapticsEnabled(on) }
     fun setHighContrast(on: Boolean) = launch { repository.setHighContrast(on) }
     fun setTapZones(left: Int, right: Int) = launch { repository.setTapZones(left, right) }
     fun setLeftHanded(on: Boolean) = launch { repository.setLeftHanded(on) }

@@ -27,6 +27,7 @@ class SettingsRepository @Inject constructor(
         val READER_THEME = stringPreferencesKey("reader_theme")
         val FONT_SCALE = intPreferencesKey("font_scale_percent")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val HIGH_CONTRAST = booleanPreferencesKey("high_contrast")
         val TAP_ZONE_LEFT = intPreferencesKey("tap_zone_left_percent")
         val TAP_ZONE_RIGHT = intPreferencesKey("tap_zone_right_percent")
@@ -47,6 +48,7 @@ class SettingsRepository @Inject constructor(
         val readerTheme: String = "LIGHT",
         val fontScalePercent: Int = 100,
         val reduceMotion: Boolean = false,
+        val hapticsEnabled: Boolean = true,
         val highContrast: Boolean = false,
         val tapZoneLeftPercent: Int = 25,
         val tapZoneRightPercent: Int = 25,
@@ -72,6 +74,7 @@ class SettingsRepository @Inject constructor(
             readerTheme = p[Keys.READER_THEME] ?: "LIGHT",
             fontScalePercent = p[Keys.FONT_SCALE] ?: 100,
             reduceMotion = p[Keys.REDUCE_MOTION] ?: false,
+            hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
             highContrast = p[Keys.HIGH_CONTRAST] ?: false,
             tapZoneLeftPercent = p[Keys.TAP_ZONE_LEFT] ?: 25,
             tapZoneRightPercent = p[Keys.TAP_ZONE_RIGHT] ?: 25,
@@ -92,6 +95,7 @@ class SettingsRepository @Inject constructor(
     suspend fun setReaderTheme(theme: String) = context.settingsStore.edit { it[Keys.READER_THEME] = theme }
     suspend fun setFontScale(percent: Int) = context.settingsStore.edit { it[Keys.FONT_SCALE] = percent }
     suspend fun setReduceMotion(reduce: Boolean) = context.settingsStore.edit { it[Keys.REDUCE_MOTION] = reduce }
+    suspend fun setHapticsEnabled(on: Boolean) = context.settingsStore.edit { it[Keys.HAPTICS_ENABLED] = on }
     suspend fun setHighContrast(on: Boolean) = context.settingsStore.edit { it[Keys.HIGH_CONTRAST] = on }
     suspend fun setTapZones(left: Int, right: Int) = context.settingsStore.edit {
         it[Keys.TAP_ZONE_LEFT] = left

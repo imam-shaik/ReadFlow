@@ -98,6 +98,11 @@ fun SettingsScreen(
                 onCheckedChange = viewModel::setReduceMotion,
             )
             SwitchRow(
+                label = stringResource(SettingsR.string.settings_haptics),
+                checked = settings.hapticsEnabled,
+                onCheckedChange = viewModel::setHapticsEnabled,
+            )
+            SwitchRow(
                 label = stringResource(SettingsR.string.settings_left_handed),
                 checked = settings.leftHanded,
                 onCheckedChange = viewModel::setLeftHanded,
