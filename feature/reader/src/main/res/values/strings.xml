@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_page_of">Page %1$d of %2$d</string>
+    <string name="reader_page_range">%1$d / %2$d</string>
     <string name="reader_percent">%1$d%%</string>
     <string name="reader_pages_left">%1$d left</string>
+    <string name="reader_resumed_at_page">Resumed at page %1$d</string>
     <string name="reader_open_annotations">All annotations</string>
     <string name="reader_speed_reading">Speed reading</string>
     <string name="reader_previous_page">Previous page</string>
@@ -13,4 +15,12 @@
     <string name="reader_retry">Try again</string>
     <string name="reader_loading">Opening book…</string>
     <string name="reader_close_reader">Back to library</string>
+    <string name="reader_go_to_page">Go to page</string>
+    <string name="reader_go_to_page_field">Page number (1–%1$d)</string>
+    <string name="reader_go">Go</string>
+    <string name="reader_cancel">Cancel</string>
+    <string name="reader_enter_password">Enter password</string>
+    <string name="reader_password_hint">This document is password-protected.</string>
+    <string name="reader_unlock">Unlock</string>
+    <string name="reader_volume_keys_hint">Volume keys turn pages</string>
 </resources>

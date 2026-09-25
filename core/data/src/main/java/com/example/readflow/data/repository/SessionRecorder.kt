@@ -43,6 +43,14 @@ class SessionRecorder @Inject constructor(
     private val mutex = Mutex()
     private var active: ActiveSession? = null
 
+    /**
+     * WS-13.7: latest unique-page count reported by the reader (forward nav +
+     * ≥ 3 s display rule, see [com.example.readflow.model.UniquePages]). Written
+     * from the reader thread via [reportUniquePages]; consumed when the session
+     * row is inserted. Replaces the old `uniquePagesRead = pagesTotal` placeholder.
+     */
+    private val uniquePagesRead = java.util.concurrent.atomic.AtomicInteger(0)
+
     suspend fun start(bookId: String) = mutex.withLock {
         endLocked()
         val today = GoalEngine.today()
@@ -60,6 +68,7 @@ class SessionRecorder @Inject constructor(
         )
         // One session counted for today as soon as reading starts.
         upsertDayLocked(session.localDate, addActiveMs = 0, addPages = 0, addSessions = 1)
+        uniquePagesRead.set(0)
         active = session
     }
 
@@ -68,6 +77,11 @@ class SessionRecorder @Inject constructor(
             it.pagesSinceFlush += pages
             it.pagesTotal += pages
         }
+    }
+
+    /** Reader reports the current unique-page count (WS-13.7); read at session end. */
+    fun reportUniquePages(count: Int) {
+        uniquePagesRead.set(count.coerceAtLeast(0))
     }
 
     /** Writes accumulated deltas into daily stats (idempotent when idle). */
@@ -88,7 +102,7 @@ class SessionRecorder @Inject constructor(
                 startedAt = session.startedAt,
                 activeMs = written.activeMs,
                 pagesAdvanced = session.pagesTotal,
-                uniquePagesRead = session.pagesTotal,
+                uniquePagesRead = uniquePagesRead.get(),
                 wordsRead = written.words,
                 mode = MODE_PAGE,
                 localDate = session.localDate,

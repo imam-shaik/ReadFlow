@@ -1,5 +1,6 @@
 package com.example.readflow.feature.reader
 
+import android.view.KeyEvent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,43 +8,58 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.theme.ReaderTheme
+import com.example.readflow.ui.theme.readerColors
 import com.example.readflow.feature.reader.R as ReaderR
 
 /** Extra render resolution beyond density — keeps text crisp on high-DPI screens. */
@@ -58,29 +74,25 @@ fun ReaderScreen(
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val resumedPage by viewModel.resumedAtPage.collectAsStateWithLifecycle()
     var chromeVisible by remember { mutableStateOf(true) }
 
+    // D14: flush the debounced position write when the reader leaves composition.
+    DisposableEffect(Unit) {
+        onDispose { viewModel.flushPosition() }
+    }
+
+    val loadingLabel = stringResource(ReaderR.string.reader_loading)
     when (val current = state) {
         ReaderUiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
-                modifier = Modifier.semantics {
-                    contentDescription = "Opening book"
-                },
+                modifier = Modifier.semantics { contentDescription = loadingLabel },
             )
         }
 
-        is ReaderUiState.Error -> EmptyState(
-            title = stringResource(ReaderR.string.reader_unsupported_format),
-            description = current.message,
-            icon = Icons.Default.Warning,
-            modifier = Modifier.fillMaxSize(),
-            action = {
-                if (current.retryable) {
-                    androidx.compose.material3.TextButton(onClick = viewModel::open) {
-                        Text(stringResource(ReaderR.string.reader_retry))
-                    }
-                }
-            },
+        is ReaderUiState.Error -> ErrorState(
+            error = current,
+            onRetry = { viewModel.open() },
         )
 
         is ReaderUiState.Ready -> ReadyReader(
@@ -90,11 +102,68 @@ fun ReaderScreen(
             onBack = onBack,
             onPreviousPage = viewModel::previousPage,
             onNextPage = viewModel::nextPage,
+            onGoToPage = viewModel::goToPage,
             onOpenAnnotations = { onOpenAnnotations(viewModel.bookId) },
             onSpeedRead = { onSpeedRead(viewModel.bookId) },
+            onKeyEvent = viewModel::onKeyEvent,
             renderPage = viewModel::renderPage,
         )
+
+        // Show the resume toast only over the ready reader.
+        else -> Unit
     }
+
+    LaunchedEffect(resumedPage) {
+        if (resumedPage != null) {
+            kotlinx.coroutines.delay(RESUME_SNACK_MS)
+            viewModel.consumeResumedPage()
+        }
+    }
+    resumedPage?.let { page ->
+        val label = stringResource(ReaderR.string.reader_resumed_at_page, page)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            androidx.compose.material3.Surface(
+                tonalElevation = 3.dp,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.padding(top = 48.dp),
+            ) {
+                Text(label, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorState(error: ReaderUiState.Error, onRetry: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    EmptyState(
+        title = stringResource(ReaderR.string.reader_unsupported_format),
+        description = error.message,
+        icon = Icons.Default.Warning,
+        modifier = Modifier.fillMaxSize(),
+        action = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (error.askPassword) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(ReaderR.string.reader_enter_password)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(
+                        onClick = { },
+                        enabled = false,
+                    ) { Text(stringResource(ReaderR.string.reader_unlock)) }
+                }
+                if (error.retryable) {
+                    TextButton(onClick = onRetry) {
+                        Text(stringResource(ReaderR.string.reader_retry))
+                    }
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,20 +175,38 @@ private fun ReadyReader(
     onBack: () -> Unit,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
+    onGoToPage: (Int) -> Unit,
     onOpenAnnotations: () -> Unit,
     onSpeedRead: () -> Unit,
+    onKeyEvent: (KeyEvent) -> Boolean,
     renderPage: suspend (Int, Float) -> android.graphics.Bitmap?,
 ) {
     val progress = state.progress
+    val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
+    val (background, content) = readerColors(
+        theme = runCatching { ReaderTheme.valueOf(settings.readerTheme) }
+            .getOrDefault(ReaderTheme.LIGHT),
+        darkSystem = settings.readerTheme == ReaderTheme.DARK.name,
+    )
     val pageLabel = stringResource(
         ReaderR.string.reader_page_of,
         progress.currentPage,
         progress.totalPages,
     )
     val percentLabel = stringResource(ReaderR.string.reader_percent, progress.percent)
+    val pagesLeftLabel = stringResource(ReaderR.string.reader_pages_left, progress.pagesLeft)
+    var goToOpen by remember { mutableStateOf(false) }
+
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     Scaffold(
+        modifier = Modifier
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { onKeyEvent(it.nativeKeyEvent) },
+        containerColor = background,
         topBar = {
             if (chromeVisible) {
                 TopAppBar(
@@ -139,6 +226,12 @@ private fun ReadyReader(
                         )
                     },
                     actions = {
+                        IconButton(onClick = { goToOpen = true }) {
+                            Icon(
+                                Icons.Default.Numbers,
+                                contentDescription = stringResource(ReaderR.string.reader_go_to_page),
+                            )
+                        }
                         IconButton(onClick = onOpenAnnotations) {
                             Icon(
                                 Icons.Default.Numbers,
@@ -160,7 +253,7 @@ private fun ReadyReader(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface)
+                        .background(background)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Row(
@@ -170,11 +263,12 @@ private fun ReadyReader(
                         Text(
                             text = if (progress.totalPages > 0) pageLabel else "—",
                             style = MaterialTheme.typography.labelSmall,
+                            color = content,
                         )
                         Text(
-                            text = percentLabel,
+                            text = "$percentLabel · $pagesLeftLabel",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = content,
                         )
                     }
                     LinearProgressIndicator(
@@ -191,15 +285,11 @@ private fun ReadyReader(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(Color(0xFF2A2A2E)),
+                .background(background),
             contentAlignment = Alignment.Center,
         ) {
             val page = progress.currentPage - 1
-            val bitmap by produceState<android.graphics.Bitmap?>(
-                initialValue = null,
-                key1 = page,
-                key2 = state.book.id,
-            ) {
+            val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = page) {
                 value = if (page in 0 until progress.totalPages) {
                     renderPage(page, density)
                 } else {
@@ -220,32 +310,72 @@ private fun ReadyReader(
                 CircularProgressIndicator()
             }
 
-            // Tap zones: left third = previous, right third = next (spec F8, D14).
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
+            // WS-9.5: tap zones from settings, mirrored for left-handed mode.
+            val leftPercent = if (settings.leftHanded) settings.tapZoneRightPercent else settings.tapZoneLeftPercent
+            val rightPercent = if (settings.leftHanded) settings.tapZoneLeftPercent else settings.tapZoneRightPercent
+            val centreWeight = (100 - leftPercent - rightPercent).coerceAtLeast(0).coerceAtLeast(1)
+            Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
                         .fillMaxHeight()
                         .clickable(onClick = onPreviousPage)
-                        .semantics {
-                            contentDescription = "Previous page"
-                        },
+                        .semantics { contentDescription = "Previous page" },
                 )
-                Box(Modifier.weight(1f).fillMaxHeight())
+                Box(Modifier.weight(centreWeight.toFloat()).fillMaxHeight().clickable(onClick = onToggleChrome))
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(rightPercent.toFloat().coerceAtLeast(0.01f))
                         .fillMaxHeight()
                         .clickable(onClick = onNextPage)
-                        .semantics {
-                            contentDescription = "Next page"
-                        },
+                        .semantics { contentDescription = "Next page" },
                 )
             }
         }
     }
+
+    if (goToOpen) {
+        GoToPageDialog(
+            totalPages = progress.totalPages,
+            onGo = { page -> goToOpen = false; onGoToPage(page) },
+            onDismiss = { goToOpen = false },
+        )
+    }
 }
+
+@Composable
+private fun GoToPageDialog(
+    totalPages: Int,
+    onGo: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val page = text.toIntOrNull()
+    val valid = page != null && page in 1..totalPages
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(ReaderR.string.reader_go_to_page)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter { c -> c.isDigit() }.take(MAX_PAGE_INPUT_CHARS) },
+                    label = { Text(stringResource(ReaderR.string.reader_go_to_page_field, totalPages)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { onGo(page ?: 1) }) {
+                Text(stringResource(ReaderR.string.reader_go))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+        },
+    )
+}
+
+private const val MAX_PAGE_INPUT_CHARS = 6
+private const val RESUME_SNACK_MS = 2_000L

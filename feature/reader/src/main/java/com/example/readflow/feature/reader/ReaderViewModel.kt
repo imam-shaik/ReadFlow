@@ -1,11 +1,16 @@
 package com.example.readflow.feature.reader
 
+import android.app.Activity
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.LocationJson
+import com.example.readflow.data.repository.SessionRecorder
+import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.model.AppError
@@ -13,33 +18,50 @@ import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
-import com.example.readflow.data.repository.LocationJson
+import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
+
     data class Ready(
         val book: Book,
         val progress: ProgressSnapshot,
+        val settings: SettingsSnapshot,
         val savedMessage: String? = null,
     ) : ReaderUiState
 
-    data class Error(val message: String, val retryable: Boolean) : ReaderUiState
+    data class Error(
+        val message: String,
+        val retryable: Boolean,
+        val askPassword: Boolean = false,
+    ) : ReaderUiState
 }
+
+/** Reader-relevant settings snapshot (hoisted once — UI never touches DataStore). */
+data class SettingsSnapshot(
+    val readerTheme: String,
+    val tapZoneLeftPercent: Int,
+    val tapZoneRightPercent: Int,
+    val leftHanded: Boolean,
+    val volumeKeyTurn: Boolean,
+)
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val bookRepository: BookRepository,
     private val engineFactory: DocumentEngineFactory,
-    private val sessionRecorder: com.example.readflow.data.repository.SessionRecorder,
+    private val sessionRecorder: SessionRecorder,
+    private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
@@ -47,15 +69,41 @@ class ReaderViewModel @Inject constructor(
     private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 
-    private var session: DocumentSession? = null
-    private var progressJob: kotlinx.coroutines.Job? = null
-    private var flushJob: kotlinx.coroutines.Job? = null
+    /** Fires once whenever position restore happens, so the UI can show "resumed" (F3). */
+    private val _resumedAtPage = MutableStateFlow<Int?>(null)
+    val resumedAtPage: StateFlow<Int?> = _resumedAtPage.asStateFlow()
 
-    init {
-        open()
+    fun consumeResumedPage() {
+        _resumedAtPage.value = null
     }
 
-    fun open() {
+    private var session: DocumentSession? = null
+    private var progressJob: Job? = null
+    private var flushJob: Job? = null
+
+    /**
+     * WS-7.3: small in-memory page window (current ±2); the rest streams on demand.
+     * Evicted bitmaps are dropped, never `recycle()`d — the UI may still draw the
+     * last-shown bitmap while a newer page loads, and on API ≥ 26 (minSdk 28)
+     * bitmap pixels live on the GC-managed heap, so recycling is unsafe and pointless.
+     */
+    private val pageCache = object : LinkedHashMap<Int, Bitmap>(
+        CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>): Boolean =
+            size > PAGE_CACHE_MAX_ENTRIES
+    }
+
+    /** Position-save debounce (D14: ~1 s). */
+    private var persistJob: Job? = null
+
+    private var uniqueTracker: UniquePages.Tracker = UniquePages.Tracker()
+
+    init {
+        open(password = null)
+    }
+
+    fun open(password: String? = null) {
         _state.value = ReaderUiState.Loading
         viewModelScope.launch {
             val book = bookRepository.get(bookId)
@@ -63,7 +111,8 @@ class ReaderViewModel @Inject constructor(
                 _state.value = ReaderUiState.Error(AppError.NotFound().userMessage, retryable = false)
                 return@launch
             }
-            val result = engineFactory.open(book, password = null)
+            val settings = settingsRepository.settings.first()
+            val result = engineFactory.open(book, password = password)
             result.fold(
                 onSuccess = { s ->
                     session?.close()
@@ -73,24 +122,33 @@ class ReaderViewModel @Inject constructor(
                     flushJob?.cancel()
                     flushJob = viewModelScope.launch {
                         while (true) {
-                            kotlinx.coroutines.delay(com.example.readflow.data.repository.SessionRecorder.AUTO_FLUSH_INTERVAL_MS)
+                            delay(SessionRecorder.AUTO_FLUSH_INTERVAL_MS)
                             sessionRecorder.flush()
                         }
                     }
                     val saved = bookRepository.savedLocation(bookId)
-                    if (saved != null) runCatching { s.goTo(saved) }
+                    if (saved != null) {
+                        runCatching { s.goTo(saved) }
+                        _resumedAtPage.value = (saved as? ReadingLocation.Pdf)?.page?.plus(1)
+                    }
                     progressJob?.cancel()
                     progressJob = viewModelScope.launch {
                         s.progress.collect { snapshot ->
-                            _state.value = ReaderUiState.Ready(book, snapshot)
+                            val ready = _state.value as? ReaderUiState.Ready
+                            _state.value = ReaderUiState.Ready(
+                                book = ready?.book ?: book,
+                                progress = snapshot,
+                                settings = ready?.settings ?: settings.toSnapshot(),
+                            )
                         }
                     }
                 },
                 onFailure = { e ->
                     val appError = e as? AppError
                     _state.value = ReaderUiState.Error(
-                        message = appError?.userMessage ?: "Couldn't open this document.",
-                        retryable = e is AppError.Io,
+                        message = appError?.userMessage ?: GENERIC_OPEN_FAILURE,
+                        retryable = e is AppError.Io || e is AppError.WrongPassword,
+                        askPassword = e is AppError.PasswordRequired || e is AppError.WrongPassword,
                     )
                 },
             )
@@ -110,18 +168,49 @@ class ReaderViewModel @Inject constructor(
         navigateTo(location.copy(page = target))
     }
 
-    fun goTo(page: Int) {
+    /** WS-7.2 go-to-page: range validation lives here, the UI shows the dialog. */
+    fun goToPage(page1Based: Int) {
         val s = session ?: return
-        val location = s.currentLocation() as? ReadingLocation.Pdf ?: return
-        navigateTo(location.copy(page = page))
+        val totalPages = s.progress.value.totalPages
+        val clamped = page1Based.coerceIn(1, totalPages.coerceAtLeast(1)) - 1
+        val location = (s.currentLocation() as? ReadingLocation.Pdf) ?: ReadingLocation.Pdf(0)
+        navigateTo(location.copy(page = clamped))
     }
 
     private fun navigateTo(location: ReadingLocation.Pdf) {
         val s = session ?: return
+        val now = System.currentTimeMillis()
+        val forward = location.page > ((s.currentLocation() as? ReadingLocation.Pdf)?.page ?: 0)
         viewModelScope.launch {
             s.goTo(location)
-            persistLocation(s, location)
+            schedulePersist(s, location)
             sessionRecorder.pageAdvanced()
+            // WS-13.7: forward navigation off a page credits it when shown long enough.
+            uniqueTracker = uniqueTracker.onPageShown(location.page, now, forward = forward)
+            sessionRecorder.reportUniquePages(uniqueTracker.count)
+        }
+    }
+
+    /** D14: debounced position writes (~1 s) instead of one write per page turn. */
+    private fun schedulePersist(session: DocumentSession, location: ReadingLocation.Pdf) {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            delay(PERSIST_DEBOUNCE_MS)
+            persistLocation(session, location)
+        }
+    }
+
+    /** Flush on lifecycle stop (D14) — called from the composable via DisposableEffect. */
+    fun flushPosition() {
+        val s = session ?: return
+        val location = s.currentLocation()
+        viewModelScope.launch {
+            persistJob?.cancel()
+            persistLocation(s, location)
+            // Credit the trailing page so the last read page is not lost.
+            uniqueTracker = uniqueTracker.flush(System.currentTimeMillis())
+            sessionRecorder.reportUniquePages(uniqueTracker.count)
+            sessionRecorder.flush()
         }
     }
 
@@ -137,20 +226,68 @@ class ReaderViewModel @Inject constructor(
         )
     }
 
-    /** Renders one page for the reader surface; scale is in page-pixel units (density-scaled). */
-    suspend fun renderPage(page: Int, scale: Float): Bitmap? = withContext(Dispatchers.Main) {
-        session?.renderRegion(page, FULL_PAGE, scale)
+    /** Renders one page; scale is in page-pixel units (density-scaled). Cached in-memory. */
+    suspend fun renderPage(page: Int, scale: Float): Bitmap? {
+        val s = session ?: return null
+        pageCache[page]?.let { return it }
+        val bitmap = s.renderRegion(page, FULL_PAGE, scale) ?: return null
+        pageCache[page] = bitmap
+        return bitmap
     }
+
+    /** Volume keys turn pages (WS-9.5); returns true when the key was consumed. */
+    fun onKeyEvent(event: KeyEvent): Boolean {
+        val settings = (_state.value as? ReaderUiState.Ready)?.settings ?: return false
+        if (!settings.volumeKeyTurn) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (settings.leftHanded) nextPage() else previousPage()
+                true
+            }
+            KeyEvent.KEYCODE_VOLUME_UP -> {
+                if (settings.leftHanded) previousPage() else nextPage()
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun com.example.readflow.data.repository.SettingsRepository.AppSettings.toSnapshot() =
+        SettingsSnapshot(
+            readerTheme = readerTheme,
+            tapZoneLeftPercent = tapZoneLeftPercent,
+            tapZoneRightPercent = tapZoneRightPercent,
+            leftHanded = leftHanded,
+            volumeKeyTurn = VOLUME_KEY_TURN_DEFAULT,
+        )
 
     override fun onCleared() {
         flushJob?.cancel()
         progressJob?.cancel()
+        persistJob?.cancel()
         sessionRecorder.stopAsync()
         session?.close()
         session = null
+        pageCache.clear()
     }
 
     companion object {
         private val FULL_PAGE = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
+
+        /** D14 debounce for position writes. */
+        const val PERSIST_DEBOUNCE_MS = 1_000L
+
+        /** Bounded page window: current ±2 renders live; the rest streams on demand. */
+        const val PAGE_CACHE_MAX_ENTRIES = 5
+
+        const val CACHE_INITIAL_CAPACITY = PAGE_CACHE_MAX_ENTRIES
+
+        const val CACHE_LOAD_FACTOR = 0.75f
+
+        /** Volume-key page turning is on by default (WS-9.5); wired to settings in WS-14.3. */
+        const val VOLUME_KEY_TURN_DEFAULT = true
+
+        const val GENERIC_OPEN_FAILURE = "Couldn't open this document."
     }
 }
