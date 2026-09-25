@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="goals_title">Goals</string>
+    <string name="goals_new">New goal</string>
+    <string name="goals_dialog_title">Reading goal</string>
+    <string name="goals_dialog_book">Book</string>
+    <string name="goals_dialog_days">Finish within (days)</string>
+    <string name="goals_dialog_minutes">Minutes per day (optional)</string>
+    <string name="goals_dialog_create">Create</string>
+    <string name="goals_dialog_cancel">Cancel</string>
+    <string name="goals_empty_title">No goals yet</string>
+    <string name="goals_empty_body">Set a finish-by goal for a book and ReadFlow tracks your pace, streak and minutes.</string>
+    <string name="goals_progress_format">%1$d of %2$d reading days</string>
+    <string name="goals_behind">Behind pace</string>
+    <string name="goals_on_track">On track</string>
+    <string name="goals_met">Goal met</string>
+    <string name="goals_cancel">Cancel goal</string>
+    <string name="goals_select_book">Select a book</string>
+    <string name="goals_dialog_reminder">Daily reading reminder</string>
+    <string name="goals_reminder_hour">Hour (0–23)</string>
+    <string name="goals_reminder_minute">Minute (0–59)</string>
+    <string name="stats_title">Stats</string>
+    <string name="stats_streak_format">%1$d-day streak</string>
+    <string name="stats_today_format">%1$d min today</string>
+    <string name="stats_window_title">Last 7 days</string>
+    <string name="stats_empty_title">No reading data yet</string>
+    <string name="stats_empty_body">Open a book and read — minutes, pages and streaks show up here.</string>
+    <string name="stats_day_minutes">%1$d min</string>
+</resources>

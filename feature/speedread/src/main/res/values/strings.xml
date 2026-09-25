@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="speed_title">Speed reading</string>
+    <string name="speed_play">Play</string>
+    <string name="speed_pause">Pause</string>
+    <string name="speed_stop">Stop</string>
+    <string name="speed_next_word">Next word</string>
+    <string name="speed_previous_word">Previous word</string>
+    <string name="speed_wpm_format">%1$d wpm</string>
+    <string name="speed_word_progress">Word %1$d of %2$d</string>
+    <string name="speed_loading">Extracting text…</string>
+    <string name="speed_back">Back</string>
+    <string name="speed_done">Finished</string>
+</resources>

@@ -1,0 +1,128 @@
+package com.example.readflow
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.readflow.feature.annotations.AnnotationsScreen
+import com.example.readflow.feature.goals.GoalsScreen
+import com.example.readflow.feature.goals.StatsScreen
+import com.example.readflow.feature.library.LibraryScreen
+import com.example.readflow.feature.reader.ReaderScreen
+import com.example.readflow.feature.settings.SettingsScreen
+import com.example.readflow.feature.speedread.SpeedReadingScreen
+
+private data class TopLevelRoute(
+    val route: String,
+    val labelRes: Int,
+    val icon: ImageVector,
+)
+
+private val topLevelRoutes = listOf(
+    TopLevelRoute(Routes.LIBRARY, R.string.nav_library, Icons.Default.LibraryBooks),
+    TopLevelRoute(Routes.GOALS, R.string.nav_goals, Icons.Default.Flag),
+    TopLevelRoute(Routes.STATS, R.string.nav_stats, Icons.Default.BarChart),
+    TopLevelRoute(Routes.SETTINGS, R.string.nav_settings, Icons.Default.Settings),
+)
+
+private object Routes {
+    const val LIBRARY = "library"
+    const val GOALS = "goals"
+    const val STATS = "stats"
+    const val SETTINGS = "settings"
+    const val READER = "reader/{bookId}"
+    const val ANNOTATIONS = "annotations/{bookId}"
+    const val SPEED = "speed/{bookId}"
+    fun reader(bookId: String) = "reader/$bookId"
+    fun annotations(bookId: String) = "annotations/$bookId"
+    fun speed(bookId: String) = "speed/$bookId"
+}
+
+@Composable
+fun AppNavHost() {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
+
+    Scaffold(
+        bottomBar = {
+            if (onTopLevel) {
+                NavigationBar {
+                    topLevelRoutes.forEach { item ->
+                        NavigationBarItem(
+                            selected = currentRoute == item.route,
+                            onClick = {
+                                navController.navigate(item.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = { Text(stringResource(item.labelRes)) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.LIBRARY,
+            modifier = Modifier.padding(padding),
+        ) {
+            composable(Routes.LIBRARY) {
+                LibraryScreen(
+                    onOpenBook = { bookId -> navController.navigate(Routes.reader(bookId)) },
+                )
+            }
+            composable(
+                route = Routes.READER,
+                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            ) {
+                ReaderScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenAnnotations = { bookId -> navController.navigate(Routes.annotations(bookId)) },
+                    onSpeedRead = { bookId -> navController.navigate(Routes.speed(bookId)) },
+                )
+            }
+            composable(
+                route = Routes.ANNOTATIONS,
+                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            ) {
+                AnnotationsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(
+                route = Routes.SPEED,
+                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            ) {
+                SpeedReadingScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.GOALS) { GoalsScreen() }
+            composable(Routes.STATS) { StatsScreen() }
+            composable(Routes.SETTINGS) { SettingsScreen() }
+        }
+    }
+}

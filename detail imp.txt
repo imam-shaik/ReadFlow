@@ -1,0 +1,3182 @@
+Yes. What you are describing is **not just a PDF reader**. It is a **professional offline-first reading platform** combining:
+
+* PDF / EPUB / DOC / DOCX reader
+* Personal book library
+* Reading-progress tracking
+* Highlights, notes, images and crops
+* Annotation management
+* Professional speed-reading engine
+* Reading goals and reminders
+* Premium gestures/animations
+* Offline/private architecture
+* Eventually AI-assisted reading features
+
+For a **2026 production Android application**, I would build this **native Android with Kotlin + Jetpack Compose**, rather than Flutter.
+
+I also checked the current Android platform guidance and libraries before laying this out. Android's Storage Access Framework is specifically designed for user-selected documents and lets the app access only the files the user chooses rather than scanning the whole device. ([Android Developers][1]) Android's current Compose stack also has mature animation, shared-element, gesture and predictive-back capabilities. ([Android Developers][2])
+
+# 1. Recommended technology choice
+
+## Choose Kotlin
+
+My recommendation:
+
+> **Kotlin + Jetpack Compose + Material 3 + Room + DataStore + Coroutines/Flow**
+
+Architecture:
+
+```text
+Android App
+│
+├── Jetpack Compose UI
+│
+├── Navigation Compose
+│
+├── Reader Engine
+│   ├── PDF
+│   ├── EPUB
+│   ├── DOC
+│   └── DOCX
+│
+├── Annotation Engine
+│   ├── Highlight
+│   ├── Note
+│   ├── Image
+│   ├── Crop
+│   └── Bookmark
+│
+├── Reading Engine
+│   ├── Page tracking
+│   ├── Position tracking
+│   ├── Progress
+│   ├── Statistics
+│   └── Speed reading
+│
+├── Library
+│   ├── Imported books
+│   ├── Collections
+│   ├── Search
+│   └── Sorting
+│
+├── Reminder Engine
+│   ├── Daily
+│   ├── Weekly
+│   ├── Selected days
+│   └── Reading goals
+│
+├── Local Database
+│   └── Room
+│
+└── Optional AI Layer
+    ├── Book understanding
+    ├── Summaries
+    ├── Q&A
+    └── Reading assistance
+```
+
+I would **not start with Flutter** for this particular application because the hardest parts aren't ordinary UI screens. They are:
+
+* document rendering
+* PDF coordinates
+* annotations
+* selection
+* gestures
+* local document handling
+* page-level state
+* text extraction
+* EPUB layout
+* Android storage integration
+
+Native Android gives you much more control.
+
+---
+
+# 2. The most important requirement: NEVER scan all PDFs
+
+You specifically said:
+
+> Don't load all PDF available in storage.
+
+Correct.
+
+The application should **never implement**:
+
+```text
+scan entire storage
+→ find *.pdf
+→ find *.epub
+→ find *.doc
+→ display everything
+```
+
+Instead:
+
+```text
+User taps "+"
+       ↓
+Android system document picker
+       ↓
+User chooses:
+    Book1.pdf
+    Book2.epub
+    Book3.docx
+       ↓
+App receives content:// URI
+       ↓
+App imports/records ONLY those books
+       ↓
+Library displays those books
+```
+
+Android's Storage Access Framework supports exactly this model through user-selected document URIs. It also avoids unnecessarily requesting broad storage permissions. ([Android Developers][1])
+
+### Import screen
+
+```text
+My Library
+
+                       [+ Add Book]
+
+Recently Added
+────────────────────────────────────
+
+[Cover] Atomic Habits
+       PDF
+       42% · Page 107 / 254
+
+[Cover] Deep Work
+       EPUB
+       18% · Chapter 2
+
+[Cover] Clean Code
+       DOCX
+       73% · Page 287 / 392
+```
+
+---
+
+# 3. Library should be a real book library
+
+Don't make it look like a file manager.
+
+The home screen should feel like:
+
+**Kindle + Apple Books + modern productivity app**
+
+### Bottom navigation
+
+```text
+┌─────────────────────────────────────┐
+│                                     │
+│             Library                 │
+│                                     │
+│   Search books...             🔍    │
+│                                     │
+│   Continue Reading                  │
+│                                     │
+│   ┌────────┐ ┌────────┐             │
+│   │  BOOK  │ │  BOOK  │             │
+│   │        │ │        │             │
+│   │  42%   │ │  73%   │             │
+│   └────────┘ └────────┘             │
+│                                     │
+│   All Books                          │
+│                                     │
+│   Recently Added                    │
+│   Favorites                         │
+│   Collections                       │
+│                                     │
+├─────────────────────────────────────┤
+│ Library │ Goals │ Stats │ Settings  │
+└─────────────────────────────────────┘
+```
+
+---
+
+# 4. Book thumbnail generation
+
+This is important.
+
+Don't simply use a generic PDF icon.
+
+For each imported document:
+
+### PDF
+
+Render the first page at thumbnail resolution.
+
+### EPUB
+
+Render the cover image if EPUB contains one.
+
+If not:
+
+```text
+┌──────────────┐
+│              │
+│      📖      │
+│              │
+│ BOOK TITLE   │
+│              │
+└──────────────┘
+```
+
+### DOC/DOCX
+
+Generate a document preview/cover using the first page or generated typography cover.
+
+Store:
+
+```text
+Book
+ ├── id
+ ├── title
+ ├── author
+ ├── format
+ ├── uri
+ ├── fileSize
+ ├── importedAt
+ ├── thumbnail
+ ├── totalPages
+ ├── totalWords
+ ├── progress
+ ├── lastPosition
+ └── lastReadAt
+```
+
+---
+
+# 5. Progress tracking needs to be more sophisticated than percentage
+
+You mentioned:
+
+> percentage completed, page and left page
+
+I would implement:
+
+```text
+42%
+
+Page 107 of 254
+
+107 / 254
+
+42% complete
+147 pages remaining
+
+~2h 18m remaining
+```
+
+And for EPUB/DOC where "pages" are dynamic:
+
+```text
+Chapter 5
+
+Position:
+43%
+
+~38,200 words remaining
+```
+
+This distinction is important.
+
+EPUB is **reflowable**, so "page 107" isn't inherently stable like a PDF page.
+
+Therefore the internal progress model should support:
+
+```text
+PDF:
+pageIndex + pageOffset
+
+EPUB:
+chapterId + CFI/location + textOffset
+
+DOCX:
+paragraphId + textOffset
+
+DOC:
+logical text position
+```
+
+---
+
+# 6. Reading position
+
+Every book should automatically remember:
+
+```text
+Last opened:
+Page 107
+
+Scroll:
+63.4%
+
+Chapter:
+Chapter 5
+
+Last read:
+Sep 24, 2026
+```
+
+If user closes the app:
+
+```text
+Reopen book
+       ↓
+Restore exact reading location
+```
+
+---
+
+# 7. Reader interface
+
+This is where the application needs to feel premium.
+
+Example:
+
+```text
+┌─────────────────────────────────────┐
+│ ←   Atomic Habits          ⋮        │
+├─────────────────────────────────────┤
+│                                     │
+│                                     │
+│       Chapter Three                 │
+│                                     │
+│       The Four Laws of              │
+│       Behavior Change               │
+│                                     │
+│       [book content]                │
+│                                     │
+│                                     │
+│                                     │
+├─────────────────────────────────────┤
+│ 107 / 254             42%           │
+│ ███████████████░░░░░░░              │
+└─────────────────────────────────────┘
+```
+
+Tap center:
+
+```text
+Controls appear
+```
+
+Tap again:
+
+```text
+Controls disappear
+```
+
+---
+
+# 8. Reader gestures
+
+Implement carefully.
+
+### Horizontal swipe
+
+```text
+← previous page
+→ next page
+```
+
+### Vertical
+
+For continuous-scroll mode:
+
+```text
+vertical scroll
+```
+
+### Tap zones
+
+```text
+┌──────────┬──────────┬──────────┐
+│ previous │ controls │   next   │
+│   page   │          │   page   │
+└──────────┴──────────┴──────────┘
+```
+
+### Long press
+
+```text
+Long press
+   ↓
+Text selection
+   ↓
+Highlight / Note / Copy / Search
+```
+
+### Pinch
+
+```text
+Pinch in/out
+     ↓
+Zoom
+```
+
+### Double tap
+
+```text
+Double tap
+    ↓
+Fit / zoom
+```
+
+But don't allow reader gestures to conflict with Android system navigation gestures. Compose provides gesture and predictive-back facilities that should be integrated rather than creating competing edge gestures. ([Android Developers][3])
+
+---
+
+# 9. PDF engine
+
+PDF deserves its own architecture.
+
+As of August 2026, AndroidX has a PDF viewer library at `androidx.pdf:pdf-viewer-fragment`, currently listed as `1.0.0-beta01`. Because it is still beta, I would evaluate it during the prototype and keep the PDF rendering layer abstract enough that another engine can be substituted if required. ([Android Developers][4])
+
+Architecture:
+
+```text
+PdfReader
+   │
+   ├── PdfDocument
+   │
+   ├── PageRenderer
+   │
+   ├── PageCache
+   │
+   ├── TextLayer
+   │
+   ├── SelectionLayer
+   │
+   └── AnnotationLayer
+```
+
+Don't render all 500 pages.
+
+Use:
+
+```text
+Current page
+    +
+1–2 nearby pages
+    +
+lazy rendering
+    +
+LRU cache
+```
+
+For example:
+
+```text
+Current = 100
+
+render:
+98
+99
+100
+101
+102
+```
+
+and discard distant pages.
+
+This will dramatically reduce memory usage.
+
+---
+
+# 10. EPUB engine
+
+EPUB is fundamentally different.
+
+EPUB:
+
+```text
+EPUB
+ ↓
+ZIP container
+ ↓
+HTML/XHTML
+ ↓
+CSS
+ ↓
+Fonts
+ ↓
+Images
+ ↓
+Spine
+ ↓
+Reader layout
+```
+
+You need:
+
+* EPUB 2 support
+* EPUB 3 support
+* chapters
+* TOC
+* internal links
+* external links
+* images
+* embedded fonts
+* CSS
+* metadata
+* bookmarks
+* reading position
+
+I would strongly consider using a mature EPUB reading engine rather than writing a complete EPUB renderer from zero.
+
+The reader abstraction should nevertheless be:
+
+```kotlin
+interface ReaderEngine {
+
+    fun open(book: Book): Result<Unit>
+
+    fun next(): ReaderLocation
+
+    fun previous(): ReaderLocation
+
+    fun goTo(location: ReaderLocation)
+
+    fun getProgress(): ReadingProgress
+
+    fun search(query: String): List<SearchResult>
+
+    fun selectText(): TextSelection
+}
+```
+
+Then PDF, EPUB and DOCX can have different implementations.
+
+---
+
+# 11. DOC/DOCX support
+
+You should actually define this as:
+
+```text
+DOC
+DOCX
+```
+
+because modern Word documents are overwhelmingly DOCX.
+
+The application should support:
+
+* `.doc`
+* `.docx`
+
+For DOCX:
+
+```text
+DOCX
+ ↓
+paragraphs
+ ↓
+runs
+ ↓
+styles
+ ↓
+images
+ ↓
+tables
+ ↓
+text layout
+```
+
+For old `.doc`, use a dedicated legacy parser.
+
+Important:
+
+**Don't pretend DOC and PDF have the same page model.**
+
+DOC/DOCX pages depend on:
+
+* font
+* screen size
+* margins
+* font scaling
+* line spacing
+* rendering engine
+
+So the application needs an abstract location model.
+
+---
+
+# 12. Annotation system — this is one of the most important parts
+
+Your idea of having a panel at the top for each book is excellent.
+
+I'd expand it into an **Annotation Center**.
+
+For example:
+
+```text
+Atomic Habits
+
+┌─────────────────────────────────────┐
+│ 🔖 Bookmarks   🟡 Highlights        │
+│ 📝 Notes       🖼 Images            │
+│ ✂ Crops        🔎 Search            │
+└─────────────────────────────────────┘
+```
+
+---
+
+# 13. Number every annotation
+
+You specifically requested:
+
+> highlight properly with number like 1,2
+
+Yes.
+
+Example:
+
+```text
+Highlights
+
+#1  "You do not rise to the level..."
+    Page 24
+
+#2  "Habits are the compound..."
+    Page 37
+
+#3  "Every action is a vote..."
+    Page 52
+```
+
+Click:
+
+```text
+#2
+ ↓
+Book opens
+ ↓
+Page 37
+ ↓
+Highlight automatically centered
+```
+
+This is extremely useful.
+
+---
+
+# 14. Annotation data model
+
+Do not save only screenshots.
+
+Use structured annotations.
+
+```text
+Annotation
+──────────────
+id
+bookId
+type
+number
+page
+chapter
+text
+startOffset
+endOffset
+rect
+color
+createdAt
+updatedAt
+note
+imagePath
+cropPath
+```
+
+Types:
+
+```text
+HIGHLIGHT
+NOTE
+IMAGE
+CROP
+BOOKMARK
+UNDERLINE
+STRIKETHROUGH
+```
+
+---
+
+# 15. PDF highlight coordinates
+
+For PDF, save coordinates in **document coordinate space**, not screen coordinates.
+
+Bad:
+
+```text
+x = 220
+y = 481
+```
+
+Good:
+
+```text
+page = 37
+
+x1 = 0.184
+y1 = 0.423
+x2 = 0.761
+y2 = 0.451
+```
+
+Normalized coordinates allow the annotation to survive:
+
+* different phones
+* different resolutions
+* zoom
+* orientation
+* font/display scaling
+
+---
+
+# 16. Highlight workflow
+
+User:
+
+```text
+Long press
+ ↓
+Select text
+ ↓
+Highlight
+ ↓
+Color palette
+```
+
+Example:
+
+```text
+🟡 Yellow
+🔵 Blue
+🟢 Green
+🟣 Purple
+🔴 Red
+```
+
+Then:
+
+```text
+Highlight #7 created
+```
+
+---
+
+# 17. Notes
+
+When highlighting:
+
+```text
+Highlight
+
+🟡 Yellow
+📝 Add note
+📌 Bookmark
+📋 Copy
+🔎 Search
+```
+
+Note editor:
+
+```text
+┌──────────────────────────────┐
+│ Note #7                      │
+│                              │
+│ This is important because... │
+│                              │
+│                         Save │
+└──────────────────────────────┘
+```
+
+---
+
+# 18. Add image to annotation
+
+You requested this specifically.
+
+Allow:
+
+```text
+Annotation
+   ↓
+Add Image
+   ├── Camera
+   ├── Gallery
+   └── Crop screenshot
+```
+
+Then:
+
+```text
+#12 Image
+
+Page 87
+
+[image]
+
+My explanation...
+```
+
+The image should be associated with the annotation, not embedded destructively into the original PDF.
+
+---
+
+# 19. Crop feature
+
+Very useful.
+
+Reader:
+
+```text
+Long press / toolbar
+       ↓
+Crop
+       ↓
+Draw rectangle
+       ↓
+Preview
+       ↓
+Save to annotation
+```
+
+Example:
+
+```text
+┌─────────────────────────┐
+│                         │
+│     ┌─────────────┐     │
+│     │ important   │     │
+│     │ diagram     │     │
+│     └─────────────┘     │
+│                         │
+└─────────────────────────┘
+
+         [Cancel] [Save]
+```
+
+Save:
+
+```text
+Crop #4
+Page 122
+```
+
+---
+
+# 20. Annotation panel
+
+I would make this a major feature.
+
+```text
+Book
+│
+├── Reading
+├── Highlights (17)
+├── Notes (8)
+├── Images (4)
+├── Crops (12)
+├── Bookmarks (6)
+└── Search
+```
+
+Inside:
+
+```text
+Highlights
+
+#1 Page 12
+#2 Page 24
+#3 Page 37
+#4 Page 51
+...
+```
+
+Swipe left:
+
+```text
+Edit
+Delete
+Change color
+```
+
+Long press:
+
+```text
+Share
+Copy
+Move
+Delete
+```
+
+---
+
+# 21. Delete support
+
+Everything should be reversible where appropriate.
+
+For annotation:
+
+```text
+Delete
+   ↓
+Undo
+```
+
+For books:
+
+```text
+Remove from Library
+```
+
+should NOT necessarily mean:
+
+```text
+Delete original file from phone
+```
+
+Give two options:
+
+```text
+Remove from library
+
+○ Remove from app only
+○ Remove imported copy
+```
+
+Never unexpectedly delete the user's original document.
+
+---
+
+# 22. Bookmarks
+
+Separate bookmarks from highlights.
+
+```text
+🔖 Bookmark
+
+Page 142
+Chapter 8
+"Building better systems"
+```
+
+Allow:
+
+```text
+Add bookmark
+Rename bookmark
+Delete
+Jump
+```
+
+---
+
+# 23. Search
+
+Professional reader search:
+
+```text
+🔍 Search this book
+
+"machine learning"
+
+17 results
+
+Page 23
+Page 48
+Page 77
+Page 104
+...
+```
+
+Highlight search matches temporarily.
+
+---
+
+# 24. Table of contents
+
+For EPUB:
+
+```text
+Contents
+
+1. Introduction
+2. Chapter One
+3. Chapter Two
+4. Chapter Three
+5. Conclusion
+```
+
+For PDF:
+
+Use PDF outline/bookmarks where available.
+
+For DOC:
+
+Generate logical navigation from headings where possible.
+
+---
+
+# 25. Reading statistics
+
+Create a serious reading dashboard.
+
+```text
+Reading Stats
+
+Today
+────────────────
+
+42 min
+38 pages
+3,240 words
+
+This week
+────────────────
+
+4h 12m
+283 pages
+24,120 words
+
+Current streak
+────────────────
+
+🔥 12 days
+```
+
+Book:
+
+```text
+Atomic Habits
+
+Progress       42%
+Pages          107 / 254
+Words read     23,412
+Time           5h 24m
+Avg speed      72 pages/hour
+Sessions       17
+```
+
+---
+
+# 26. Reading goal system
+
+This should be more advanced than simply "remind me."
+
+User creates:
+
+```text
+Reading Goal
+
+Book:
+Atomic Habits
+
+Target:
+Finish in 14 days
+
+Start:
+September 24
+
+Target:
+October 8
+```
+
+Application calculates:
+
+```text
+254 pages
+÷
+14 days
+
+≈ 18 pages/day
+```
+
+Then:
+
+```text
+Daily target
+
+18 pages
+≈ 22 minutes
+```
+
+As progress changes, dynamically recalculate.
+
+---
+
+# 27. "How many days from today?"
+
+Exactly as you requested.
+
+Example:
+
+```text
+Finish Book
+
+Current:
+Page 107 / 254
+
+Remaining:
+147 pages
+
+Target:
+October 8
+
+Days remaining:
+14
+
+Required:
+11 pages/day
+```
+
+If behind:
+
+```text
+You're 18 pages behind
+
+New daily target:
+13 pages/day
+```
+
+Keep this factual rather than guilt-inducing.
+
+---
+
+# 28. Reminder system
+
+Allow:
+
+### Daily
+
+```text
+Every day
+08:00 PM
+```
+
+### Weekly
+
+```text
+Monday
+Tuesday
+Wednesday
+Thursday
+Friday
+Saturday
+Sunday
+```
+
+User can select:
+
+```text
+☑ Monday
+☑ Wednesday
+☑ Friday
+☐ Saturday
+☐ Sunday
+```
+
+### Custom
+
+```text
+Every 2 days
+Every 3 days
+Every week
+Every 2 weeks
+```
+
+---
+
+# 29. Notification
+
+Example:
+
+```text
+📖 Reading time
+
+You planned 20 minutes of reading today.
+
+Atomic Habits
+Page 107 → 118
+
+[Read Now]
+```
+
+Or:
+
+```text
+📚 Keep your reading goal
+
+18 pages remaining for today's target.
+```
+
+Avoid annoying notifications.
+
+Allow:
+
+```text
+Snooze
+Skip today
+Change reminder
+Disable
+```
+
+Android's current scheduling rules mean you shouldn't automatically use exact alarms for every reminder. Inexact scheduling/WorkManager is preferable where precise timing isn't necessary; exact alarms have additional permission/policy considerations on modern Android. ([Android Developers][5])
+
+---
+
+# 30. Speed reading — make this a serious subsystem
+
+Don't just make:
+
+```text
+word
+word
+word
+word
+```
+
+on screen.
+
+Build multiple modes.
+
+## Mode 1 — RSVP
+
+```text
+                 reading
+
+                   ↓
+
+                  speed
+
+                   ↓
+
+                 system
+```
+
+One word/phrase at a time.
+
+---
+
+# 31. ORP / focal-point presentation
+
+Professional speed readers often use a focal location.
+
+For example:
+
+```text
+       transportation
+             ↑
+           focus
+```
+
+The visual center of the word remains consistent while the text changes.
+
+You can make the focal character subtly emphasized.
+
+---
+
+# 32. Variable word grouping
+
+Modes:
+
+```text
+1 word
+2 words
+3 words
+Phrase
+Sentence
+```
+
+User can select.
+
+Example:
+
+```text
+Beginner
+     ↓
+1–2 words
+
+Intermediate
+     ↓
+2–4 words
+
+Advanced
+     ↓
+phrase groups
+```
+
+---
+
+# 33. Speed controls
+
+```text
+WPM
+
+100
+250
+500
+750
+1000
+1500
+2000
+```
+
+But don't force a maximum.
+
+Allow:
+
+```text
+50 → 3000 WPM
+```
+
+with sensible presets.
+
+---
+
+# 34. Smart speed
+
+This could become a premium feature.
+
+```text
+Adaptive Speed
+
+Current:
+420 WPM
+
+Accuracy:
+92%
+
+Comprehension:
+Good
+
+Suggested:
+450 WPM
+```
+
+But comprehension must be measured through optional exercises, not assumed merely from speed.
+
+---
+
+# 35. Speed-reading controls
+
+```text
+          450 WPM
+
+          important
+
+   ─────────────────────
+
+  -10        ▶        +10
+
+       Progress 37%
+```
+
+Gestures:
+
+```text
+Swipe up       increase speed
+Swipe down     decrease
+Tap            pause
+Double tap     restart
+Long press     controls
+```
+
+---
+
+# 36. Speed reading should preserve context
+
+User should be able to:
+
+```text
+Pause
+ ↓
+Show full page
+ ↓
+Read surrounding context
+ ↓
+Resume speed mode
+```
+
+Also:
+
+```text
+Bookmark current word
+```
+
+and:
+
+```text
+Return to normal reader
+```
+
+---
+
+# 37. Speed-reading training
+
+A professional version can have:
+
+```text
+Speed Reading
+
+Training
+├── Warm-up
+├── Baseline
+├── RSVP
+├── Chunking
+├── Peripheral reading
+├── Comprehension
+└── Progress
+```
+
+Stats:
+
+```text
+Average WPM
+Best WPM
+Comprehension
+Retention
+Session duration
+```
+
+---
+
+# 38. Don't claim impossible reading speeds
+
+The product should present speed and comprehension separately.
+
+For example:
+
+```text
+Reading speed: 720 WPM
+Comprehension score: 74%
+```
+
+rather than claiming:
+
+```text
+You read 720 WPM perfectly.
+```
+
+This makes the product more credible.
+
+---
+
+# 39. Themes
+
+Minimum:
+
+```text
+☀ Light
+🌙 Dark
+📖 Sepia
+⬛ AMOLED
+```
+
+But add:
+
+```text
+Paper
+Warm
+Cool
+High contrast
+```
+
+---
+
+# 40. Typography
+
+Allow:
+
+```text
+Font
+Font size
+Line height
+Letter spacing
+Paragraph spacing
+Margins
+Alignment
+Column width
+```
+
+For example:
+
+```text
+Reading settings
+
+Font:
+[System ▼]
+
+Size:
+────●──── 18sp
+
+Line spacing:
+────●────
+
+Margins:
+────●────
+```
+
+---
+
+# 41. Dyslexia/accessibility support
+
+Professional reader should support:
+
+* Dynamic font scaling
+* Screen readers
+* High contrast
+* Large controls
+* Reduced motion
+* TalkBack
+* Keyboard navigation
+* Larger tap targets
+* Color-independent annotation indicators
+
+Also respect Android's system font scaling.
+
+---
+
+# 42. Animation system
+
+Don't animate everything.
+
+Premium UX means **intentional animation**.
+
+Use:
+
+### Book opening
+
+```text
+Book card
+   ↓
+shared element
+   ↓
+reader
+```
+
+Compose's current shared-element APIs are specifically designed for this type of transition. ([Android Developers][6])
+
+### Page transition
+
+Subtle:
+
+```text
+slide + fade
+```
+
+or:
+
+```text
+realistic page curl
+```
+
+but make page curl optional because it can consume resources and become distracting.
+
+### Annotation creation
+
+```text
+highlight
+   ↓
+small pulse
+   ↓
+annotation counter +1
+```
+
+### Progress
+
+Smoothly animate:
+
+```text
+42%
+ →
+43%
+```
+
+### Bottom sheet
+
+Use spring-based motion.
+
+### Navigation
+
+Use predictive back where appropriate; Android explicitly recommends supporting predictive-back navigation. ([Android Developers][7])
+
+---
+
+# 43. Don't overanimate the reader
+
+The reading screen is different from a social-media app.
+
+The content should remain visually calm.
+
+Use animation for:
+
+* navigation
+* feedback
+* state changes
+* opening books
+* controls
+* annotation creation
+
+Don't animate:
+
+* every paragraph
+* every page unnecessarily
+* every word in normal reading mode
+
+---
+
+# 44. Edge-to-edge
+
+The application should be designed for current Android versions, including Android 15+ behavior.
+
+Modern Android enforces edge-to-edge when targeting newer SDKs, so status/navigation bar handling needs to be designed from the beginning rather than patched later. ([Android Developers][8])
+
+---
+
+# 45. Database design
+
+I'd use Room.
+
+Core tables:
+
+```text
+books
+book_locations
+reading_progress
+reading_sessions
+annotations
+highlights
+notes
+annotation_images
+bookmarks
+reading_goals
+reading_reminders
+reading_statistics
+collections
+collection_books
+search_index
+```
+
+Potential simplified model:
+
+```text
+BOOK
+ ├── READING_PROGRESS
+ ├── ANNOTATION
+ │     ├── HIGHLIGHT
+ │     ├── NOTE
+ │     ├── IMAGE
+ │     └── CROP
+ ├── BOOKMARK
+ ├── SESSION
+ └── GOAL
+```
+
+---
+
+# 46. Local file architecture
+
+Don't copy huge PDFs unnecessarily.
+
+Use:
+
+```text
+content:// URI
+```
+
+and persist URI permissions where appropriate.
+
+For performance-critical imported documents, optionally create an app-managed copy.
+
+But distinguish:
+
+```text
+Original file
+        ≠
+Application metadata
+```
+
+This is critical.
+
+---
+
+# 47. Library state
+
+Book status:
+
+```text
+NOT_STARTED
+READING
+PAUSED
+COMPLETED
+ARCHIVED
+```
+
+And:
+
+```text
+favorite
+lastOpened
+lastRead
+progress
+```
+
+---
+
+# 48. Collections
+
+Allow:
+
+```text
+Collections
+
+📚 Programming
+💼 Business
+🧠 Psychology
+📖 Currently Reading
+⭐ Favorites
+```
+
+Users can create their own.
+
+---
+
+# 49. Multi-book reading
+
+User can have:
+
+```text
+Currently Reading
+
+Atomic Habits       42%
+Clean Code          18%
+Deep Work           73%
+Design Patterns     11%
+```
+
+Tap any.
+
+---
+
+# 50. Home dashboard
+
+A polished home screen could be:
+
+```text
+Good evening
+
+Continue reading
+
+┌────────────────────────────────┐
+│ Atomic Habits                  │
+│                                │
+│ Page 107 / 254                 │
+│ ████████████░░░░░              │
+│ 42%                            │
+│                                │
+│             [Continue]         │
+└────────────────────────────────┘
+
+Today's goal
+
+18 / 20 pages
+
+██████████████████░
+
+7 day streak 🔥
+
+Your Library
+12 books
+```
+
+---
+
+# 51. Import UX
+
+Press:
+
+```text
++
+```
+
+Show:
+
+```text
+Add to Library
+
+📄 PDF
+📕 EPUB
+📝 DOC
+📝 DOCX
+
+[Choose Files]
+```
+
+Then Android picker.
+
+You can also register the app to receive supported documents through Android's share/open mechanisms, using appropriate MIME types. ([Android Developers][9])
+
+For example:
+
+```text
+Open with Book Reader
+```
+
+from another file manager.
+
+---
+
+# 52. Duplicate detection
+
+Very important.
+
+If user imports the same book twice:
+
+```text
+This book is already in your library.
+
+Atomic Habits.pdf
+
+[Open Existing]
+[Import Anyway]
+[Cancel]
+```
+
+Use a hash:
+
+```text
+SHA-256
+```
+
+plus metadata.
+
+---
+
+# 53. Corrupted documents
+
+Never crash.
+
+Show:
+
+```text
+Unable to open this document.
+
+The file may be corrupted or unsupported.
+
+[Try Again]
+[Remove from Library]
+[Report Problem]
+```
+
+---
+
+# 54. Huge PDF support
+
+Test:
+
+```text
+10 MB
+50 MB
+100 MB
+500 MB
+1 GB+
+```
+
+with:
+
+* 1,000 pages
+* scanned PDF
+* image-heavy PDF
+* vector-heavy PDF
+* encrypted PDF
+* malformed PDF
+
+Memory must remain bounded.
+
+---
+
+# 55. Scanned PDF / OCR
+
+This should be a major feature.
+
+If PDF contains images rather than text:
+
+```text
+No selectable text detected.
+
+[Run OCR]
+```
+
+Then:
+
+```text
+OCR text
+ ↓
+Search
+ ↓
+Highlight
+ ↓
+Speed reading
+ ↓
+Notes
+```
+
+Could be local/on-device for privacy.
+
+---
+
+# 56. AI features — but don't make AI mandatory
+
+Your core reader must work completely offline.
+
+AI should be an additional layer.
+
+Potential AI features:
+
+```text
+Ask this book
+Summarize chapter
+Explain selection
+Simplify
+Translate
+Generate flashcards
+Generate quiz
+Find key ideas
+Create study notes
+```
+
+Example:
+
+```text
+Select paragraph
+
+✨ Explain
+✨ Summarize
+✨ Simplify
+✨ Ask AI
+✨ Translate
+```
+
+---
+
+# 57. AI agent architecture
+
+For your requested **AI-agent implementation**, don't build one giant agent.
+
+Use tools.
+
+```text
+Reading AI Agent
+       │
+       ├── Book Search Tool
+       ├── Current Selection Tool
+       ├── Chapter Tool
+       ├── Annotation Tool
+       ├── Bookmark Tool
+       ├── Progress Tool
+       ├── Note Tool
+       └── Summary Tool
+```
+
+Agent:
+
+```text
+User
+ ↓
+Intent detection
+ ↓
+Context retrieval
+ ↓
+Tool selection
+ ↓
+LLM
+ ↓
+Response
+```
+
+---
+
+# 58. Example AI request
+
+User:
+
+> "Explain the highlighted section."
+
+Agent gets:
+
+```text
+bookId
+chapterId
+page
+highlight text
+nearby paragraphs
+user question
+```
+
+Then:
+
+```text
+Context Retrieval
+        ↓
+LLM
+        ↓
+Explanation
+```
+
+It should **not send the entire 800-page book to an API**.
+
+---
+
+# 59. RAG architecture
+
+For AI:
+
+```text
+Book
+ ↓
+Text extraction
+ ↓
+Chunking
+ ↓
+Embedding
+ ↓
+Local/vector index
+ ↓
+Retriever
+ ↓
+Top relevant chunks
+ ↓
+LLM
+```
+
+For example:
+
+```text
+Question
+ ↓
+embedding
+ ↓
+vector search
+ ↓
+5 relevant chunks
+ ↓
+LLM
+```
+
+This makes "Ask this book" much more useful.
+
+---
+
+# 60. AI privacy modes
+
+Have:
+
+```text
+AI Privacy
+
+○ Offline only
+○ Ask before sending
+○ Cloud AI enabled
+```
+
+If cloud AI is used:
+
+```text
+This text will be sent to the selected AI provider.
+
+[Continue]
+```
+
+For books, this matters enormously because users may load copyrighted or confidential documents.
+
+---
+
+# 61. AI Agent should have permissions
+
+Don't let an agent silently modify the library.
+
+Tool permissions:
+
+```text
+Read book:
+✓
+
+Create note:
+Ask first
+
+Delete annotation:
+Ask first
+
+Delete book:
+Always ask
+
+Change reading goal:
+Ask first
+```
+
+For example:
+
+> "Delete all highlights from Chapter 4."
+
+Agent:
+
+```text
+You're about to delete 17 highlights.
+
+[Cancel]
+[Delete]
+```
+
+---
+
+# 62. AI features roadmap
+
+### V1
+
+No AI required.
+
+### V2
+
+```text
+Explain selection
+Summarize selection
+```
+
+### V3
+
+```text
+Ask this book
+Chapter summary
+```
+
+### V4
+
+```text
+AI study mode
+Flashcards
+Questions
+```
+
+### V5
+
+```text
+Personal reading coach
+```
+
+---
+
+# 63. AI reading coach
+
+This could eventually become the differentiator.
+
+Example:
+
+```text
+Reading Coach
+
+You've read 24 minutes today.
+
+Your average pace:
+238 WPM
+
+Today's target:
+30 minutes
+
+Would you like a 6-minute session?
+```
+
+After reading:
+
+```text
+Quick comprehension check
+
+What was the author's main argument?
+
+[A]
+[B]
+[C]
+[D]
+```
+
+Again, this measures comprehension rather than assuming it.
+
+---
+
+# 64. Professional Settings
+
+Settings should be organized:
+
+```text
+Settings
+
+Reading
+├── Page mode
+├── Scroll mode
+├── Font
+├── Font size
+├── Line spacing
+├── Margins
+├── Theme
+└── Brightness
+
+Gestures
+├── Swipe navigation
+├── Tap zones
+├── Double tap
+└── Haptic feedback
+
+Speed Reading
+├── WPM
+├── Chunk size
+├── Focus point
+├── Pause behavior
+└── Comprehension
+
+Annotations
+├── Default highlight color
+├── Numbering
+└── Annotation behavior
+
+Notifications
+├── Reading reminder
+├── Goal reminders
+└── Streak
+
+Privacy
+├── AI
+├── Analytics
+└── Data
+
+Storage
+├── Library location
+├── Cache
+└── Clear cache
+
+Accessibility
+```
+
+---
+
+# 65. Haptic feedback
+
+Use subtle haptics:
+
+```text
+Page change
+Highlight created
+Bookmark created
+Goal completed
+Speed control
+```
+
+But provide:
+
+```text
+Haptics:
+On / Off
+```
+
+---
+
+# 66. Landscape support
+
+Professional reader should support:
+
+```text
+Portrait
+Landscape
+```
+
+For tablets:
+
+```text
+two-page spread
+```
+
+Example:
+
+```text
+┌──────────────┬──────────────┐
+│    Page 20   │    Page 21   │
+│              │              │
+│              │              │
+└──────────────┴──────────────┘
+```
+
+---
+
+# 67. Foldables/tablets
+
+Architecture should adapt automatically:
+
+```text
+Phone
+ ↓
+single page
+
+Tablet
+ ↓
+single / two-page
+
+Large tablet
+ ↓
+two-page + navigation panel
+```
+
+---
+
+# 68. Reader toolbar
+
+I would use:
+
+```text
+←
+
+[Book title]
+
+🔖    Aa    🔍    📝    ⋮
+```
+
+Where:
+
+### 🔖
+
+Bookmark
+
+### Aa
+
+Reading appearance
+
+### 🔍
+
+Search
+
+### 📝
+
+Annotations
+
+### ⋮
+
+More
+
+---
+
+# 69. Bottom reading progress
+
+Make it elegant:
+
+```text
+Page 107 / 254                    42%
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+```
+
+Tap progress:
+
+```text
+Go to page
+
+[107]
+
+──────────────────
+
+[Cancel] [Go]
+```
+
+---
+
+# 70. Chapter progress
+
+For EPUB:
+
+```text
+Chapter 4 of 12
+
+██████████░░░░░░
+
+Chapter progress 63%
+Book progress 42%
+```
+
+This is much more accurate than pretending every EPUB has fixed pages.
+
+---
+
+# 71. Reading session model
+
+Every session:
+
+```text
+ReadingSession
+
+id
+bookId
+startTime
+endTime
+duration
+startLocation
+endLocation
+pagesRead
+wordsRead
+speedMode
+wpm
+```
+
+Then statistics can be calculated.
+
+---
+
+# 72. Offline-first principle
+
+The core application should work with:
+
+```text
+NO internet
+```
+
+for:
+
+* importing
+* reading
+* highlights
+* notes
+* bookmarks
+* progress
+* statistics
+* reminders
+* speed reading
+
+Internet only needed for optional:
+
+* AI cloud
+* updates
+* optional sync
+* optional analytics
+
+---
+
+# 73. Sync architecture for future
+
+Don't implement cloud sync first.
+
+But design IDs properly:
+
+```text
+UUID
+```
+
+and:
+
+```text
+createdAt
+updatedAt
+deletedAt
+```
+
+Then future sync becomes easier.
+
+Possible future:
+
+```text
+Phone
+   ↕
+Cloud
+   ↕
+Tablet
+```
+
+---
+
+# 74. Error handling
+
+Production-grade means handling:
+
+```text
+file missing
+URI permission revoked
+file corrupted
+unsupported EPUB
+password PDF
+encrypted PDF
+invalid DOC
+large file
+out of memory
+OCR failure
+database migration
+notification permission denied
+exact alarm unavailable
+storage full
+```
+
+Every one needs a designed state.
+
+---
+
+# 75. Security
+
+At minimum:
+
+* no broad storage scanning
+* least-privilege file access
+* encrypted sensitive local data where appropriate
+* secure API keys
+* no API key embedded in APK
+* HTTPS
+* certificate validation
+* secure cloud AI proxy
+* no unnecessary analytics
+* clear privacy policy
+
+---
+
+# 76. APK architecture
+
+I would use:
+
+```text
+app/
+ ├── core/
+ │   ├── database/
+ │   ├── storage/
+ │   ├── common/
+ │   ├── ui/
+ │   └── navigation/
+ │
+ ├── feature/
+ │   ├── library/
+ │   ├── reader/
+ │   ├── annotations/
+ │   ├── speedreading/
+ │   ├── goals/
+ │   ├── statistics/
+ │   ├── settings/
+ │   └── ai/
+ │
+ ├── document/
+ │   ├── pdf/
+ │   ├── epub/
+ │   ├── doc/
+ │   └── docx/
+ │
+ └── worker/
+     ├── thumbnails/
+     ├── indexing/
+     ├── ocr/
+     └── notifications/
+```
+
+---
+
+# 77. State management
+
+Use:
+
+```text
+ViewModel
++
+StateFlow
++
+Repository
++
+UseCase
+```
+
+Example:
+
+```text
+Compose UI
+     ↓
+ViewModel
+     ↓
+UseCase
+     ↓
+Repository
+     ↓
+Room / Document Engine
+```
+
+Avoid putting business logic inside Composables.
+
+---
+
+# 78. Dependency boundaries
+
+This is particularly important.
+
+Create interfaces:
+
+```kotlin
+interface PdfEngine
+interface EpubEngine
+interface WordEngine
+interface AnnotationRepository
+interface ReadingProgressRepository
+interface NotificationScheduler
+interface AiProvider
+```
+
+Then engines can be replaced independently.
+
+---
+
+# 79. Testing strategy
+
+Don't wait until the end.
+
+### Unit tests
+
+Test:
+
+```text
+progress calculation
+remaining pages
+reading goal calculation
+WPM
+annotation numbering
+duplicate detection
+date calculations
+```
+
+### Integration
+
+Test:
+
+```text
+PDF → reader → highlight → database
+EPUB → reader → position
+DOCX → reader → progress
+```
+
+### UI tests
+
+Test:
+
+```text
+import
+open
+next page
+highlight
+note
+delete
+bookmark
+speed reading
+goal
+notification
+```
+
+---
+
+# 80. Document test suite
+
+Create a test corpus:
+
+```text
+PDF
+├── text PDF
+├── scanned PDF
+├── 1000-page PDF
+├── image PDF
+├── encrypted PDF
+├── malformed PDF
+
+EPUB
+├── EPUB2
+├── EPUB3
+├── image-heavy
+├── embedded fonts
+├── complex CSS
+
+DOC
+├── old DOC
+└── corrupted DOC
+
+DOCX
+├── normal
+├── tables
+├── images
+├── headings
+└── complex formatting
+```
+
+This is necessary for calling it production grade.
+
+---
+
+# 81. Performance targets
+
+I'd establish measurable targets.
+
+For example:
+
+```text
+App cold start:
+< 2 seconds target
+
+Library:
+60 FPS target
+
+Page transition:
+60/120 FPS where device supports it
+
+Book import:
+non-blocking UI
+
+Thumbnail:
+background generation
+
+Memory:
+bounded page cache
+
+Database:
+no main-thread queries
+```
+
+Don't hardcode these as guarantees; benchmark across representative low/mid/high-end devices.
+
+---
+
+# 82. Premium visual language
+
+I'd use:
+
+```text
+Material 3
++
+custom typography
++
+large whitespace
++
+subtle elevation
++
+soft cards
++
+high-quality icons
++
+smooth motion
+```
+
+Avoid:
+
+```text
+❌ too many gradients
+❌ huge buttons
+❌ excessive shadows
+❌ unnecessary glassmorphism
+❌ excessive animation
+❌ cluttered reader
+```
+
+The **book content must remain the visual priority**.
+
+---
+
+# 83. Product-level navigation
+
+I recommend:
+
+```text
+              APP
+
+      ┌───────────────┐
+      │    Library    │
+      └───────┬───────┘
+              │
+      ┌───────┼────────┐
+      ↓       ↓        ↓
+   Books    Goals    Stats
+      │
+      ↓
+    Reader
+      │
+ ┌────┼───────────┐
+ ↓    ↓     ↓     ↓
+Note Highlight Image Crop
+```
+
+---
+
+# 84. MVP versus full production
+
+Do **not** attempt everything in the first APK.
+
+## Phase 1 — Foundation
+
+```text
+Kotlin
+Compose
+Room
+Navigation
+Storage Access Framework
+Library
+```
+
+## Phase 2 — Documents
+
+```text
+PDF
+EPUB
+DOC
+DOCX
+```
+
+## Phase 3 — Reader
+
+```text
+pagination
+scroll
+zoom
+search
+TOC
+progress
+```
+
+## Phase 4 — Annotation
+
+```text
+highlight
+numbering
+notes
+bookmark
+image
+crop
+delete
+```
+
+## Phase 5 — Speed reading
+
+```text
+RSVP
+WPM
+chunking
+focus point
+training
+```
+
+## Phase 6 — Goals
+
+```text
+reading targets
+days remaining
+statistics
+notifications
+```
+
+## Phase 7 — Premium UX
+
+```text
+animations
+shared elements
+gestures
+tablet
+landscape
+accessibility
+```
+
+## Phase 8 — AI
+
+```text
+selection explanation
+summary
+Ask Book
+RAG
+study mode
+```
+
+---
+
+# 85. Recommended final feature map
+
+Your final application should look roughly like this:
+
+```text
+BOOK READER
+│
+├── 📚 LIBRARY
+│   ├── All Books
+│   ├── Continue Reading
+│   ├── Favorites
+│   ├── Collections
+│   ├── Search
+│   └── Import
+│
+├── 📖 READER
+│   ├── PDF
+│   ├── EPUB
+│   ├── DOC
+│   ├── DOCX
+│   ├── Page Mode
+│   ├── Scroll Mode
+│   ├── Search
+│   ├── TOC
+│   ├── Zoom
+│   └── Progress
+│
+├── 📝 ANNOTATIONS
+│   ├── Highlights
+│   ├── Notes
+│   ├── Images
+│   ├── Crops
+│   ├── Bookmarks
+│   ├── Numbering
+│   └── Search
+│
+├── ⚡ SPEED READING
+│   ├── RSVP
+│   ├── Chunking
+│   ├── ORP
+│   ├── WPM
+│   ├── Adaptive speed
+│   └── Training
+│
+├── 🎯 GOALS
+│   ├── Finish book
+│   ├── Pages/day
+│   ├── Minutes/day
+│   ├── Target date
+│   └── Streak
+│
+├── 📊 STATISTICS
+│   ├── Today
+│   ├── Week
+│   ├── Month
+│   ├── Book
+│   └── Speed
+│
+├── 🔔 REMINDERS
+│   ├── Daily
+│   ├── Weekly
+│   ├── Selected days
+│   └── Custom
+│
+├── ✨ AI
+│   ├── Explain
+│   ├── Summarize
+│   ├── Ask Book
+│   ├── Study
+│   └── Reading Coach
+│
+└── ⚙ SETTINGS
+    ├── Appearance
+    ├── Reader
+    ├── Gestures
+    ├── Notifications
+    ├── AI
+    ├── Privacy
+    ├── Storage
+    └── Accessibility
+```
+
+# 86. The AI coding-agent implementation plan
+
+If you're planning to use an **AI coding agent** to actually build this APK, I strongly recommend **not giving the agent one gigantic prompt saying "build this app."**
+
+That usually produces a large amount of fragile code.
+
+Instead, make the agent work through controlled milestones:
+
+```text
+AGENT 01
+Architecture
+        ↓
+AGENT 02
+Project bootstrap
+        ↓
+AGENT 03
+Database
+        ↓
+AGENT 04
+Document import
+        ↓
+AGENT 05
+PDF engine
+        ↓
+AGENT 06
+EPUB engine
+        ↓
+AGENT 07
+DOC/DOCX engine
+        ↓
+AGENT 08
+Reader UI
+        ↓
+AGENT 09
+Progress
+        ↓
+AGENT 10
+Annotations
+        ↓
+AGENT 11
+Speed reading
+        ↓
+AGENT 12
+Goals/reminders
+        ↓
+AGENT 13
+Animations/gestures
+        ↓
+AGENT 14
+AI/RAG
+        ↓
+AGENT 15
+Testing
+        ↓
+AGENT 16
+Performance/security audit
+        ↓
+AGENT 17
+Release build
+```
+
+And **every agent should first inspect the existing project before modifying it**.
+
+---
+
+# 87. Most important architectural decision
+
+I would define this interface very early:
+
+```text
+Document
+   ↓
+DocumentEngine
+   ↓
+ReaderLocation
+   ↓
+ReaderUI
+```
+
+rather than:
+
+```text
+PDF reader
+EPUB reader
+DOC reader
+```
+
+all having completely different UI implementations.
+
+The UI should not care whether the book is PDF or EPUB.
+
+It should ask:
+
+```text
+currentLocation
+totalProgress
+canNext
+canPrevious
+content
+selection
+```
+
+The engine handles the document-specific details.
+
+That one architectural decision will save you a huge amount of future work.
+
+---
+
+# 88. What I would call the V1 production target
+
+The first serious release should be:
+
+### **Book Library**
+
+* manual document import
+* no storage scanning
+* PDF/EPUB/DOC/DOCX
+* thumbnails
+* metadata
+* duplicate detection
+* collections
+
+### **Professional Reader**
+
+* page/scroll modes
+* gestures
+* zoom
+* search
+* TOC
+* page navigation
+* themes
+* typography
+* exact reading position
+* progress
+
+### **Annotation**
+
+* numbered highlights
+* notes
+* bookmarks
+* images
+* crop
+* annotation list
+* jump-to-source
+* delete/undo
+
+### **Reading Goals**
+
+* pages
+* minutes
+* target date
+* days remaining
+* dynamic daily target
+* reminders
+
+### **Speed Reading**
+
+* RSVP
+* WPM
+* chunking
+* focal point
+* pause/resume
+* training
+* comprehension tracking
+
+### **Production**
+
+* accessibility
+* tablets
+* landscape
+* dark/sepia/AMOLED
+* performance
+* crash recovery
+* offline operation
+* privacy
+
+Then AI becomes a **second major development phase**, not something that compromises the foundation.
+
+---
+
+## One more important point
+
+The hardest part of your project is **not the UI**. The hardest parts will be:
+
+1. **Reliable PDF/EPUB/DOC/DOCX rendering**
+2. **Text selection across different document formats**
+3. **Persistent annotation coordinates**
+4. **Reflowable EPUB location tracking**
+5. **High-performance page rendering**
+6. **Large-document memory management**
+7. **Speed-reading text extraction**
+8. **OCR for scanned PDFs**
+9. **Correct notification scheduling**
+10. **Making all of this work offline without the app becoming huge**
+
+Those need to be designed before the visual polish.
+
+For the Android foundation, I would use the current Jetpack/Compose approach, Storage Access Framework for explicit imports, Room for local state, WorkManager/inexact alarms for ordinary reminders, and carefully isolated document engines. Android's current Compose stack supports the animation, gesture, shared-element and navigation mechanisms needed for the premium UX you described. ([Android Developers][2])
+
+**Best next step:** turn this specification into a **complete engineering blueprint**: project/module structure, Room database schema, Kotlin data classes, screen-by-screen UI specification, reader-engine interfaces, annotation coordinate system, speed-reading algorithms, notification architecture, and a sequence of copy-paste prompts for an AI coding agent to build the APK phase by phase.
+
+[1]: https://developer.android.com/training/data-storage/shared/documents-files?utm_source=chatgpt.com "Access documents and other files from shared storage  |  App data and files  |  Android Developers"
+[2]: https://developer.android.com/develop/ui/compose/animation/quick-guide?utm_source=chatgpt.com "Quick guide to Animations in Compose  |  Jetpack Compose  |  Android Developers"
+[3]: https://developer.android.com/develop/ui/compose/animation/advanced?utm_source=chatgpt.com "Advanced animation example: Gestures  |  Jetpack Compose  |  Android Developers"
+[4]: https://developer.android.com/jetpack/androidx/releases/pdf?utm_source=chatgpt.com "pdf  |  Jetpack  |  Android Developers"
+[5]: https://developer.android.com/develop/background-work/services/alarms?authuser=117&utm_source=chatgpt.com "Schedule alarms  |  Background work  |  Android Developers"
+[6]: https://developer.android.com/develop/ui/compose/animation/shared-elements?hl=en&utm_source=chatgpt.com "Shared element transitions in Compose  |  Jetpack Compose  |  Android Developers"
+[7]: https://developer.android.com/develop/ui/compose/system/predictive-back?utm_source=chatgpt.com "About Predictive back  |  Jetpack Compose  |  Android Developers"
+[8]: https://developer.android.com/develop/ui/compose/system/system-bars?utm_source=chatgpt.com "About system bar protection  |  Jetpack Compose  |  Android Developers"
+[9]: https://developer.android.com/develop/ui/compose/sharing/send?utm_source=chatgpt.com "Send data to other apps  |  Jetpack Compose  |  Android Developers"

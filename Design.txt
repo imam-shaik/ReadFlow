@@ -1,0 +1,3578 @@
+Yes. For this app, I would treat the UI/UX as a **premium reading product**, not as a normal document viewer. The design direction should feel closer to a polished Kindle/Apple Books/Readwise-style reading environment while still being distinctly original.
+
+For the Android implementation, I would use **Kotlin + Jetpack Compose + Material 3**, but heavily customize the design system rather than using stock Material components everywhere. Current Android guidance also supports Compose and Material 3, including newer expressive theming, while accessibility requires at least 48dp interactive targets and proper semantics. ([Android Developers][1])
+
+Below is the **master UI/UX design specification that you can give directly to the AI coding agent**.
+
+# READFLOW
+
+## Premium 2027+ Android Reading & Document Experience
+
+### Production UI/UX Design System + AI Coding-Agent Specification
+
+---
+
+# 1. PRODUCT DESIGN VISION
+
+Build ReadFlow as a **premium digital reading environment**, not a file manager.
+
+The product should communicate:
+
+* Calm
+* Intelligence
+* Trust
+* Focus
+* Craftsmanship
+* Personalization
+* Speed
+* Privacy
+* Professionalism
+
+The interface must feel:
+
+> "This application was designed specifically for reading."
+
+It must NOT feel like:
+
+* A generic Android file browser
+* A PDF utility
+* A cloud-storage application
+* A developer tool
+* An old-school ebook reader
+* A settings-heavy enterprise application
+* A collection of random cards and buttons
+
+The design target is a **2027+ premium product aesthetic**:
+
+* Minimal
+* Editorial
+* Adaptive
+* Spatial
+* Motion-rich but restrained
+* Content-first
+* Context-aware
+* AI-ready
+* Accessibility-first
+* Large-screen ready
+* Foldable-ready
+* Dark-mode excellent
+* One-hand friendly
+
+Do not blindly copy Kindle, Apple Books, Google Play Books, Readwise, Notion, or any other existing product.
+
+Study their interaction patterns conceptually, but create an original visual language.
+
+---
+
+# 2. CORE DESIGN PRINCIPLE
+
+The application has two fundamentally different modes:
+
+## MODE A — Library / Management
+
+Information-rich.
+
+User needs:
+
+* books
+* documents
+* collections
+* progress
+* goals
+* search
+* import
+* filters
+* sorting
+* metadata
+
+## MODE B — Reading
+
+Distraction-free.
+
+User should see primarily:
+
+* document content
+* current reading position
+* subtle navigation
+* reading controls when requested
+
+Never allow the library's visual complexity to leak into the reading experience.
+
+---
+
+# 3. PRIMARY INFORMATION ARCHITECTURE
+
+Main navigation:
+
+```text
+Home
+Library
+Collections
+Goals
+Settings
+```
+
+Reader is a separate immersive destination.
+
+Recommended structure:
+
+```text
+APP
+│
+├── Home
+│   ├── Continue Reading
+│   ├── Recently Added
+│   ├── Reading Goal
+│   ├── Today's Progress
+│   ├── Quick Import
+│   └── Suggested Actions
+│
+├── Library
+│   ├── All
+│   ├── PDFs
+│   ├── EPUBs
+│   ├── DOC/DOCX
+│   ├── Favorites
+│   ├── Recently Read
+│   └── Collections
+│
+├── Collections
+│   ├── User Collections
+│   └── Smart Collections
+│
+├── Goals
+│   ├── Today's Goal
+│   ├── Weekly Goal
+│   ├── Reading Plan
+│   └── Reminders
+│
+└── Settings
+    ├── Reading
+    ├── Appearance
+    ├── Notifications
+    ├── Accessibility
+    ├── Storage
+    ├── Privacy
+    ├── AI
+    └── About
+```
+
+---
+
+# 4. BOTTOM NAVIGATION
+
+On phones:
+
+```text
+┌─────────────────────────────────────────┐
+│                                         │
+│              APPLICATION                │
+│                                         │
+├─────────────────────────────────────────┤
+│  Home   Library   Collections   Goals   │
+│                         More             │
+└─────────────────────────────────────────┘
+```
+
+Recommended:
+
+* 4 primary destinations
+* Settings inside a profile/more destination
+* Do not put 7–8 items in bottom navigation
+
+Each destination:
+
+* icon
+* short label
+* selected state
+* accessible semantic description
+
+Avoid icon-only navigation for primary destinations.
+
+---
+
+# 5. NAVIGATION BEHAVIOR
+
+Use:
+
+* Material navigation patterns
+* predictive back support
+* animated transitions
+* preserved scroll position
+* preserved filters
+* preserved tab selection
+
+Navigation must never unexpectedly reset:
+
+* library position
+* search query
+* selected filter
+* collection
+* reader position
+
+Back behavior:
+
+```text
+Reader
+   ↓
+Library
+
+Book details
+   ↓
+Previous screen
+
+Search
+   ↓
+Previous library state
+
+Settings subsection
+   ↓
+Settings
+```
+
+Never close the application unexpectedly from normal Back behavior.
+
+---
+
+# 6. RESPONSIVE LAYOUT SYSTEM
+
+Design for:
+
+* small phones
+* normal phones
+* large phones
+* tablets
+* foldables
+* landscape
+* split screen
+
+Do NOT simply scale the phone UI.
+
+Use adaptive layouts.
+
+## Phone
+
+Single-column.
+
+## Tablet
+
+Two-column or three-column.
+
+Example:
+
+```text
+┌────────────┬──────────────────────────────┐
+│ Navigation │                              │
+│            │         Library              │
+│ Home       │                              │
+│ Library    │  ┌────┐ ┌────┐ ┌────┐       │
+│ Collections│  │book│ │book│ │book│       │
+│ Goals      │  └────┘ └────┘ └────┘       │
+│ Settings   │                              │
+└────────────┴──────────────────────────────┘
+```
+
+Large screen:
+
+```text
+┌──────────────┬──────────────────┬───────────────┐
+│              │                  │               │
+│ Navigation   │ Library          │ Book Details  │
+│              │                  │               │
+│              │                  │               │
+└──────────────┴──────────────────┴───────────────┘
+```
+
+---
+
+# 7. DESIGN LANGUAGE
+
+Create a proprietary design system named:
+
+# ReadFlow Design System
+
+Use design tokens.
+
+Never scatter arbitrary values through Compose code.
+
+Example:
+
+```text
+RFSpacing
+RFShapes
+RFColors
+RFTypography
+RFMotion
+RFIcons
+RFElevation
+RFReaderTheme
+RFComponents
+```
+
+All visual decisions must come from these tokens.
+
+---
+
+# 8. COLOR SYSTEM
+
+Do not use excessive colors.
+
+Primary visual philosophy:
+
+### Light mode
+
+Warm editorial background.
+
+Suggested conceptual palette:
+
+```text
+Background:
+Warm Ivory / Soft Neutral
+
+Surface:
+White / Slightly warm white
+
+Primary:
+Deep Ink
+
+Secondary:
+Muted Indigo / Blue
+
+Accent:
+Warm Amber
+
+Success:
+Muted Green
+
+Warning:
+Amber
+
+Error:
+Muted Red
+```
+
+The application should not look like a rainbow dashboard.
+
+---
+
+# 9. DARK MODE
+
+Dark mode should be a first-class design.
+
+Do NOT simply invert light mode.
+
+Use:
+
+```text
+Background:
+Near-black charcoal
+
+Surface:
+Elevated graphite
+
+Primary text:
+Warm white
+
+Secondary text:
+Muted neutral
+
+Accent:
+Soft luminous accent
+```
+
+Avoid pure:
+
+```text
+#000000
+```
+
+for every surface.
+
+Create depth through subtle tonal elevation.
+
+---
+
+# 10. READER COLOR THEMES
+
+Reader should have dedicated themes.
+
+Minimum:
+
+```text
+System
+Light
+Warm
+Sepia
+Dark
+OLED
+High Contrast
+```
+
+Potential premium themes:
+
+```text
+Paper
+Cream
+Midnight
+Forest
+Slate
+Solarized-inspired
+```
+
+Do not allow themes to compromise readability.
+
+---
+
+# 11. TYPOGRAPHY SYSTEM
+
+Use a sophisticated typography hierarchy.
+
+UI:
+
+```text
+Display
+Headline
+Title
+Body
+Label
+Caption
+```
+
+Reader typography must be independent from UI typography.
+
+Reader options:
+
+```text
+Font family
+Font size
+Line height
+Letter spacing
+Paragraph spacing
+Margins
+Alignment
+Weight
+```
+
+Support system font scaling.
+
+Do not hardcode text sizes without considering accessibility.
+
+Compose/Android accessibility guidance recommends designing interactive targets around at least 48dp and testing scalable content. ([Android Developers][2])
+
+---
+
+# 12. ICON SYSTEM
+
+Create a consistent icon language.
+
+Icons should be:
+
+* simple
+* geometric
+* recognizable
+* visually balanced
+* consistent stroke weight
+
+Primary icon categories:
+
+```text
+Navigation
+Reading
+Document
+Annotation
+Search
+Library
+Collections
+Goals
+Notifications
+Settings
+Import
+Share
+Bookmark
+Highlight
+Note
+Crop
+Image
+AI
+Playback
+Accessibility
+```
+
+Never mix:
+
+* filled icons
+* random outlined icons
+* emoji
+* third-party icon styles
+
+without a deliberate system.
+
+---
+
+# 13. ICON SIZING
+
+Typical visual icon:
+
+```text
+20dp
+24dp
+28dp
+32dp
+```
+
+But interactive area:
+
+```text
+minimum 48dp × 48dp
+```
+
+The visual icon can remain 24dp while the touch target is larger.
+
+Android specifically recommends minimum 48dp interactive targets. ([Android Developers][3])
+
+---
+
+# 14. HOME SCREEN
+
+Home should answer three questions immediately:
+
+1. What am I reading?
+2. What should I do next?
+3. How am I progressing?
+
+Top:
+
+```text
+Good morning
+
+Your reading space
+```
+
+Then:
+
+```text
+CONTINUE READING
+```
+
+Large hero book card:
+
+```text
+┌──────────────────────────────────────┐
+│                                      │
+│        [BOOK COVER]                  │
+│                                      │
+│        Atomic Habits                 │
+│        James Clear                   │
+│                                      │
+│        67% complete                  │
+│        ━━━━━━━━━━━━━━━               │
+│                                      │
+│        Continue reading →            │
+└──────────────────────────────────────┘
+```
+
+Do not show 10 books above the fold.
+
+One primary reading action.
+
+---
+
+# 15. CONTINUE READING CARD
+
+Card information:
+
+```text
+Cover
+Title
+Author
+Format
+Progress
+Current location
+Last opened time
+Continue button
+```
+
+Example:
+
+```text
+Atomic Habits
+
+PDF • 67%
+Page 184 of 276
+
+Continue →
+```
+
+Progress must never be fake.
+
+---
+
+# 16. READING STREAK
+
+Optional:
+
+```text
+7 day reading streak
+```
+
+Visual:
+
+```text
+M  T  W  T  F  S  S
+●  ●  ●  ●  ●  ●  ○
+```
+
+Do not gamify excessively.
+
+The application is primarily a reading product, not a social fitness app.
+
+---
+
+# 17. TODAY'S READING CARD
+
+Example:
+
+```text
+Today's reading
+
+23 / 30 min
+
+━━━━━━━━━━━━━━━ 77%
+
+12 minutes remaining
+```
+
+Use calm progress visualization.
+
+Avoid aggressive gamification.
+
+---
+
+# 18. LIBRARY SCREEN
+
+Library is the main content-management experience.
+
+Top:
+
+```text
+Library                         ＋
+```
+
+Below:
+
+```text
+Search your library
+```
+
+Then:
+
+```text
+All     PDF     EPUB     DOC     Favorites
+```
+
+Then sorting:
+
+```text
+Recently opened ▾
+```
+
+---
+
+# 19. LIBRARY GRID
+
+Default:
+
+```text
+2-column phone grid
+```
+
+Each book:
+
+```text
+┌──────────────┐
+│              │
+│    COVER     │
+│              │
+│              │
+└──────────────┘
+Atomic Habits
+67%
+```
+
+Do not overload the card.
+
+---
+
+# 20. LIBRARY LIST MODE
+
+Provide grid/list toggle.
+
+List:
+
+```text
+┌────┐  Atomic Habits
+│cover│  James Clear
+└────┘  PDF • 67% • Page 184
+                         ⋮
+```
+
+Useful for large libraries.
+
+---
+
+# 21. DOCUMENT THUMBNAILS
+
+Every imported document should have a proper visual identity.
+
+Priority:
+
+1. embedded cover
+2. document first-page thumbnail
+3. generated format thumbnail
+4. safe fallback icon
+
+Never generate massive thumbnails.
+
+Use bounded image memory and asynchronous generation.
+
+---
+
+# 22. IMPORT BUTTON
+
+Primary floating action:
+
+```text
+＋ Import
+```
+
+Possible interaction:
+
+```text
+Import document
+
+PDF
+EPUB
+Word document
+
+Choose from device
+```
+
+Do NOT request broad storage access.
+
+Only documents explicitly selected by the user enter the library.
+
+This requirement is architectural as well as visual.
+
+---
+
+# 23. IMPORT EXPERIENCE
+
+Import flow:
+
+```text
+Tap Import
+     ↓
+Android document picker
+     ↓
+Select document
+     ↓
+Validation
+     ↓
+Importing
+     ↓
+Metadata extraction
+     ↓
+Thumbnail
+     ↓
+Indexing
+     ↓
+Ready
+```
+
+Show meaningful progress.
+
+Example:
+
+```text
+Adding Atomic Habits
+
+Reading document information
+━━━━━━━━━━━━━━━ 72%
+
+Preparing your reading space…
+```
+
+Never show fake progress.
+
+---
+
+# 24. IMPORT SUCCESS
+
+Use a polished confirmation:
+
+```text
+Added to Library
+
+Atomic Habits
+
+PDF
+276 pages
+
+Start reading
+```
+
+Secondary:
+
+```text
+View in Library
+```
+
+Do not interrupt the user with unnecessary celebration.
+
+---
+
+# 25. IMPORT ERROR
+
+Example:
+
+```text
+We couldn't open this document
+
+The file may be damaged or unsupported.
+
+Try again
+Choose another file
+
+Error details
+```
+
+Technical information belongs behind:
+
+```text
+Details
+```
+
+Do not expose stack traces.
+
+---
+
+# 26. BOOK DETAILS SCREEN
+
+When the user selects a book:
+
+```text
+←                         ⋮
+
+        [BOOK COVER]
+
+Atomic Habits
+James Clear
+
+PDF
+276 pages
+67% complete
+
+Continue Reading
+```
+
+Below:
+
+```text
+Reading progress
+Annotations
+Bookmarks
+Notes
+Document information
+```
+
+Actions:
+
+```text
+Continue
+Add bookmark
+Add to collection
+Share
+Remove from library
+```
+
+"Remove from library" must clearly distinguish itself from deleting the original file.
+
+---
+
+# 27. BOOK DETAIL VISUAL HIERARCHY
+
+Priority:
+
+```text
+Cover
+Title
+Author
+Progress
+Continue
+```
+
+Secondary:
+
+```text
+Metadata
+Annotations
+Collections
+Statistics
+```
+
+Tertiary:
+
+```text
+File information
+Storage
+Technical metadata
+```
+
+---
+
+# 28. SEARCH
+
+Search should feel instantaneous.
+
+Search field:
+
+```text
+⌕ Search your library
+```
+
+Support:
+
+* title
+* author
+* filename
+* annotations
+* notes
+* document content where indexed
+
+Search results:
+
+```text
+Books
+Annotations
+Text matches
+```
+
+---
+
+# 29. SEARCH EMPTY STATE
+
+Do not display:
+
+```text
+No data
+```
+
+Use:
+
+```text
+Nothing found
+
+Try a different title, author,
+or keyword.
+```
+
+---
+
+# 30. COLLECTIONS
+
+Collections should feel like curated shelves.
+
+Example:
+
+```text
+My Collections
+
+Work
+AI & Technology
+Personal Development
+Research
+Books to Finish
+```
+
+Collection cards can use subtle color/cover mosaics.
+
+Do not require users to manually choose decorative colors unless useful.
+
+---
+
+# 31. FAVORITES
+
+Favorite icon:
+
+```text
+♡
+```
+
+Selected:
+
+```text
+♥
+```
+
+Use animation carefully.
+
+Do not create huge bouncing animations.
+
+---
+
+# 32. READER — THE MOST IMPORTANT SCREEN
+
+The reader is the heart of the application.
+
+When reading:
+
+REMOVE:
+
+* bottom navigation
+* library chrome
+* unnecessary cards
+* unnecessary branding
+* excessive borders
+
+Reader should feel like:
+
+```text
+Document + quiet interface
+```
+
+---
+
+# 33. READER DEFAULT STATE
+
+Example:
+
+```text
+┌─────────────────────────────────────┐
+│                                     │
+│          document content           │
+│                                     │
+│                                     │
+│                                     │
+│                                     │
+│                                     │
+│                                     │
+└─────────────────────────────────────┘
+```
+
+Controls are hidden until interaction.
+
+---
+
+# 34. READER GESTURES
+
+Support:
+
+### Tap center
+
+Show/hide controls.
+
+### Tap right
+
+Next page.
+
+### Tap left
+
+Previous page.
+
+### Swipe left
+
+Next page.
+
+### Swipe right
+
+Previous page.
+
+### Long press
+
+Text selection.
+
+### Pinch
+
+Zoom where appropriate.
+
+### Two-finger gestures
+
+Optional advanced navigation.
+
+Never make gestures the only way to perform important actions.
+
+---
+
+# 35. READER TOP BAR
+
+When visible:
+
+```text
+←   Atomic Habits             ⋮
+```
+
+Possible actions:
+
+```text
+Search
+Bookmark
+Annotations
+Appearance
+More
+```
+
+Top bar should fade in/out.
+
+---
+
+# 36. READER BOTTOM BAR
+
+Minimal:
+
+```text
+──────────────────────────────
+
+Page 184 / 276       67%
+
+```
+
+Or:
+
+```text
+‹ ━━━━━━━━━━━━━━━━ ›
+       67%
+```
+
+Controls should disappear automatically.
+
+---
+
+# 37. PAGE TRANSITIONS
+
+Provide settings:
+
+```text
+Page transition
+
+Horizontal
+Vertical
+Fade
+None
+```
+
+Default should be subtle.
+
+Never use excessive 3D page-turn effects unless specifically selected.
+
+Premium does not mean flashy.
+
+---
+
+# 38. EPUB READER
+
+EPUB requires a different reading UI philosophy.
+
+Because EPUB is reflowable, never make the interface depend exclusively on fixed PDF-style page numbers.
+
+Display:
+
+```text
+Chapter 4
+67%
+```
+
+Optionally:
+
+```text
+Reading location
+```
+
+---
+
+# 39. PDF READER
+
+PDF:
+
+```text
+Page 184 / 276
+67%
+```
+
+Support:
+
+* continuous scroll
+* single page
+* horizontal paging
+* zoom
+* fit width
+* fit page
+
+---
+
+# 40. DOC/DOCX READER
+
+Provide a clean document-reading representation.
+
+If reliable page boundaries exist:
+
+```text
+Page 24 / 81
+```
+
+Otherwise use logical progression.
+
+Never manufacture precise page numbers merely for visual consistency.
+
+---
+
+# 41. READER APPEARANCE PANEL
+
+Bottom sheet:
+
+```text
+Appearance
+
+Theme
+○ System
+○ Light
+● Warm
+○ Dark
+
+Text
+Aa−  18  Aa+
+
+Line spacing
+────●────
+
+Margins
+───●─────
+
+Font
+Inter
+Literata
+System
+...
+```
+
+Use live preview.
+
+Changes should apply smoothly.
+
+---
+
+# 42. READING FOCUS MODE
+
+Optional:
+
+```text
+Focus Mode
+```
+
+Hide:
+
+* page controls
+* status information
+* unnecessary UI
+
+Keep only content.
+
+---
+
+# 43. READER PROGRESS
+
+Progress must be visually quiet.
+
+Avoid giant percentage circles.
+
+Use:
+
+```text
+67%
+━━━━━━━━━━━━━━━━
+```
+
+or a subtle bottom indicator.
+
+---
+
+# 44. TEXT SELECTION
+
+Long press:
+
+```text
+Select
+Highlight
+Note
+Copy
+Search
+Share
+```
+
+Context menu should adapt based on selection.
+
+Do not show 10 actions simultaneously.
+
+Prioritize:
+
+```text
+Highlight
+Note
+Copy
+Search
+```
+
+More actions can be inside overflow.
+
+---
+
+# 45. HIGHLIGHT COLORS
+
+Do not use neon colors.
+
+Suggested:
+
+```text
+Yellow
+Green
+Blue
+Pink
+Orange
+```
+
+Each should remain readable in:
+
+* light mode
+* dark mode
+* sepia mode
+* high contrast mode
+
+Highlight transparency must be configurable.
+
+---
+
+# 46. HIGHLIGHT ANIMATION
+
+After highlighting:
+
+```text
+selection → highlight
+```
+
+Use a subtle 150–250ms animation.
+
+Never flash.
+
+---
+
+# 47. ANNOTATION SYSTEM
+
+Annotations are a first-class feature.
+
+Types:
+
+```text
+Highlight
+Note
+Image
+Crop
+Bookmark
+```
+
+Annotation panel:
+
+```text
+Annotations
+
+01  "The habit loop..."
+    Highlight
+    Page 42
+
+02  "Important for project..."
+    Note
+    Page 67
+
+03  Image
+    Page 91
+```
+
+Numbering must remain deterministic.
+
+---
+
+# 48. ANNOTATION PANEL UX
+
+Desktop/tablet:
+
+```text
+┌───────────────────────┬───────────────────────┐
+│                       │ Annotations           │
+│                       │                       │
+│     DOCUMENT          │ 01 Highlight          │
+│                       │ 02 Note               │
+│                       │ 03 Image              │
+│                       │                       │
+└───────────────────────┴───────────────────────┘
+```
+
+Phone:
+
+Bottom sheet.
+
+---
+
+# 49. NOTE EDITOR
+
+Note editor should feel premium.
+
+```text
+Add note
+
+Page 42
+Highlighted text:
+
+"The habit loop..."
+
+──────────────────────
+
+Write your note…
+
+                       Save
+```
+
+Autosave draft.
+
+If the app crashes:
+
+```text
+Recovered draft
+```
+
+---
+
+# 50. IMAGE ANNOTATION
+
+User can:
+
+```text
+Add image
+Crop area
+Resize
+Move
+Delete
+```
+
+The editor must provide:
+
+```text
+Crop
+Rotate
+Confirm
+Cancel
+```
+
+Avoid complicated desktop-style controls.
+
+---
+
+# 51. ANNOTATION COLORS
+
+Allow user customization but keep defaults limited.
+
+Example:
+
+```text
+Yellow
+Blue
+Green
+Pink
+Purple
+```
+
+Store semantic color, not just a raw RGB value, so themes can adapt.
+
+---
+
+# 52. BOOKMARK UX
+
+Bookmark should be instant.
+
+Tap:
+
+```text
+🔖
+```
+
+Show tiny confirmation:
+
+```text
+Bookmark added
+```
+
+Optional undo.
+
+Never force a dialog for a simple bookmark.
+
+---
+
+# 53. TABLE OF CONTENTS
+
+Reader menu:
+
+```text
+Contents
+
+Chapter 1
+Chapter 2
+Chapter 3
+Chapter 4
+```
+
+Current chapter should be visually indicated.
+
+For long documents:
+
+```text
+Search contents
+```
+
+---
+
+# 54. DOCUMENT SEARCH
+
+Search inside current document.
+
+Example:
+
+```text
+Search in Atomic Habits
+
+habit
+```
+
+Results:
+
+```text
+12 results
+
+Page 14
+"...habit formation..."
+
+Page 29
+"...habit..."
+
+Page 42
+"..."
+```
+
+Tap result → navigate directly.
+
+---
+
+# 55. SEARCH RESULT NAVIGATION
+
+When arriving at result:
+
+* highlight match
+* preserve surrounding context
+* allow next/previous result
+* show result count
+
+Example:
+
+```text
+3 / 12
+```
+
+---
+
+# 56. SPEED READING MODE
+
+This deserves a completely different UI.
+
+Enter:
+
+```text
+Speed Reader
+```
+
+Screen:
+
+```text
+              remember
+
+              320 WPM
+
+      ━━━━━━━━━━━━━━━━━
+
+         Pause     Exit
+```
+
+One focal word/phrase.
+
+No clutter.
+
+---
+
+# 57. SPEED READER CONTROLS
+
+Bottom controls:
+
+```text
+− WPM       320       + WPM
+
+Pause
+```
+
+Advanced:
+
+```text
+Chunk size
+Focus point
+Font size
+Contrast
+```
+
+---
+
+# 58. SPEED READING START SCREEN
+
+Before starting:
+
+```text
+Speed Reader
+
+Atomic Habits
+
+Estimated time
+42 minutes
+
+Speed
+320 WPM
+
+Start
+```
+
+Do not immediately launch the user into moving text.
+
+---
+
+# 59. READING GOALS
+
+Goals should be calm and motivating.
+
+Example:
+
+```text
+Today's goal
+
+23 min
+of 30 min
+
+━━━━━━━━━━━━━━━
+
+7 minutes remaining
+```
+
+Weekly:
+
+```text
+Weekly reading
+
+142 / 180 min
+```
+
+---
+
+# 60. CREATE READING PLAN
+
+Wizard:
+
+```text
+Create reading plan
+
+Book
+Atomic Habits
+
+Target
+Finish this book
+
+Finish by
+October 12
+
+Reading days
+Mon Tue Wed Thu Fri
+
+Daily target
+24 minutes
+
+Create plan
+```
+
+Do not put every setting on one screen.
+
+---
+
+# 61. REMINDER DESIGN
+
+Reminder creation:
+
+```text
+Reading reminder
+
+When?
+
+Every day
+Weekdays
+Custom
+
+Time
+8:30 PM
+
+Duration
+20 minutes
+
+Save reminder
+```
+
+Use native platform conventions.
+
+---
+
+# 62. NOTIFICATION UX
+
+Notification:
+
+```text
+Time to read
+
+Atomic Habits
+You planned 20 minutes today.
+
+Continue reading
+```
+
+Avoid guilt-oriented messaging.
+
+Do not say:
+
+```text
+You failed your goal.
+```
+
+---
+
+# 63. EMPTY LIBRARY
+
+Premium empty state:
+
+```text
+Your library is waiting
+
+Import your first book or document
+and start reading.
+
+        ＋ Import document
+```
+
+Use an elegant illustration or subtle abstract visual.
+
+Not a giant cartoon.
+
+---
+
+# 64. EMPTY COLLECTION
+
+```text
+Nothing here yet
+
+Add books to this collection
+to organize your reading.
+```
+
+---
+
+# 65. ERROR STATES
+
+Every major screen must have:
+
+```text
+Loading
+Empty
+Error
+Offline
+Permission denied
+Retry
+```
+
+Do not design only the happy path.
+
+---
+
+# 66. SKELETON LOADING
+
+Use skeletons for:
+
+* library cards
+* book details
+* metadata
+* annotation list
+
+Avoid spinning indicators for long operations when progress can be shown.
+
+---
+
+# 67. PROGRESS INDICATORS
+
+Use:
+
+### Determinate
+
+When actual progress is known.
+
+### Indeterminate
+
+When progress cannot be calculated.
+
+Never pretend an operation is 72% complete if it isn't.
+
+---
+
+# 68. IMPORT QUEUE
+
+If multiple files are selected:
+
+```text
+Importing 4 documents
+
+✓ Atomic Habits
+✓ Deep Work
+◌ Clean Code
+◌ Research Paper
+```
+
+Allow:
+
+```text
+Cancel all
+```
+
+Individual retry where useful.
+
+---
+
+# 69. LIBRARY FILTERS
+
+Filter sheet:
+
+```text
+Filter
+
+Format
+☐ PDF
+☐ EPUB
+☐ DOC
+☐ DOCX
+
+Status
+☐ Unread
+☐ Reading
+☐ Completed
+
+Favorites
+☐ Favorites only
+
+Apply
+```
+
+Do not permanently hide active filters.
+
+Show:
+
+```text
+Filters 2
+```
+
+---
+
+# 70. SORTING
+
+Provide:
+
+```text
+Recently opened
+Recently added
+Title
+Author
+Progress
+File size
+```
+
+Persist user preference.
+
+---
+
+# 71. MULTI-SELECT MODE
+
+Long press book:
+
+```text
+2 selected
+
+Add to collection
+Favorite
+Share
+Remove
+```
+
+Top app bar transforms into selection mode.
+
+Avoid destructive actions as the most prominent button.
+
+---
+
+# 72. DELETE/REMOVE UX
+
+When removing:
+
+```text
+Remove from library?
+
+This removes the document from ReadFlow.
+Your original file will not be deleted.
+
+Cancel
+Remove
+```
+
+This distinction is mandatory.
+
+---
+
+# 73. SETTINGS DESIGN
+
+Settings should be categorized.
+
+```text
+Settings
+
+Reading
+Appearance
+Notifications
+Storage
+Accessibility
+Privacy
+AI
+About
+```
+
+Avoid 50 toggles on one page.
+
+---
+
+# 74. READING SETTINGS
+
+```text
+Reading
+
+Default reader mode
+Page transition
+Tap zones
+Auto-hide controls
+Keep screen awake
+Volume buttons
+Reading direction
+```
+
+---
+
+# 75. APPEARANCE SETTINGS
+
+```text
+Appearance
+
+Theme
+Dynamic color
+Dark mode
+Reader theme
+Animation
+Reduce motion
+```
+
+---
+
+# 76. ACCESSIBILITY SETTINGS
+
+Provide:
+
+```text
+Text size
+High contrast
+Reduced motion
+Larger controls
+Screen reader optimization
+Reader spacing
+```
+
+Accessibility must also work correctly with system settings.
+
+Compose provides accessibility semantics and testing support; use those rather than treating accessibility as visual decoration. ([Android Developers][4])
+
+---
+
+# 77. PRIVACY SETTINGS
+
+```text
+Privacy
+
+Local-only mode
+AI processing
+Network access
+Analytics
+Crash reports
+
+Document content
+Never share without permission
+```
+
+Be explicit.
+
+---
+
+# 78. AI FEATURES UI
+
+If AI is included, it must look like an assistant to reading—not an intrusive chatbot.
+
+Possible actions:
+
+```text
+Explain selection
+Summarize chapter
+Ask about this book
+Create study notes
+Generate flashcards
+```
+
+---
+
+# 79. AI SELECTION ACTION
+
+User selects text:
+
+```text
+Explain
+Summarize
+Simplify
+Translate
+Ask AI
+```
+
+The selected content should be visually obvious.
+
+---
+
+# 80. AI RESPONSE UI
+
+Example:
+
+```text
+AI explanation
+
+The author is saying that...
+
+Source
+Page 42
+
+Ask follow-up
+```
+
+Whenever possible, provide source location.
+
+Never visually imply that an AI statement is document text.
+
+---
+
+# 81. AI PRIVACY
+
+Before cloud processing where necessary:
+
+```text
+This feature may send selected
+text to an online AI service.
+
+Continue
+Cancel
+```
+
+Do not silently upload entire books.
+
+---
+
+# 82. AI FAILURE
+
+If network unavailable:
+
+```text
+AI isn't available right now.
+
+Your book and reading experience
+are still available offline.
+
+Retry
+```
+
+AI failure must never break the reader.
+
+---
+
+# 83. MOTION DESIGN SYSTEM
+
+Motion should communicate:
+
+* hierarchy
+* continuity
+* feedback
+* state change
+
+Not decoration.
+
+Define:
+
+```text
+RFDuration.Fast
+RFDuration.Normal
+RFDuration.Slow
+```
+
+Conceptually:
+
+```text
+Fast:
+100–150ms
+
+Normal:
+180–250ms
+
+Slow:
+300–400ms
+```
+
+Use shorter transitions for frequent interactions.
+
+---
+
+# 84. MOTION PRINCIPLES
+
+Use:
+
+```text
+fade
+scale
+slide
+shared-element-like continuity
+container transformation
+```
+
+Avoid:
+
+```text
+bounce everywhere
+elastic menus
+long cinematic transitions
+3D page flips
+```
+
+---
+
+# 85. REDUCED MOTION
+
+If system/user requests reduced motion:
+
+* disable decorative animation
+* shorten transitions
+* remove parallax
+* avoid animated page effects
+
+The app must remain fully usable.
+
+---
+
+# 86. RIPPLE / PRESS STATES
+
+Every interactive component needs:
+
+```text
+default
+pressed
+focused
+selected
+disabled
+loading
+```
+
+Do not rely only on color.
+
+---
+
+# 87. HAPTICS
+
+Use subtle haptics for:
+
+* bookmark
+* successful highlight
+* goal completion
+* toggle
+* important confirmation
+
+Do not vibrate on every tap.
+
+---
+
+# 88. BOTTOM SHEETS
+
+Use for:
+
+* appearance
+* filters
+* sort
+* annotation actions
+* reader settings
+
+Bottom sheets should:
+
+* have clear title
+* support drag
+* have predictable dismissal
+* respect accessibility
+* avoid excessive nesting
+
+---
+
+# 89. DIALOGS
+
+Use dialogs only for:
+
+* destructive actions
+* critical permission explanation
+* irreversible operations
+* important confirmation
+
+Do NOT use dialogs for:
+
+* simple sorting
+* appearance
+* routine navigation
+
+---
+
+# 90. SNACKBARS
+
+Good:
+
+```text
+Bookmark added       Undo
+```
+
+Bad:
+
+```text
+Document imported successfully into local persistence
+```
+
+Keep messages human.
+
+---
+
+# 91. TOASTS
+
+Avoid custom Toasts for important actions.
+
+Use:
+
+* Snackbar
+* inline feedback
+* accessible announcements
+
+---
+
+# 92. DESIGN FOR ONE-HANDED USE
+
+Primary controls should remain reachable.
+
+Important actions:
+
+* Continue
+* Search
+* Import
+* Bookmark
+* Reader controls
+
+must not require impossible hand movement.
+
+---
+
+# 93. LARGE-SCREEN DESIGN
+
+On tablets:
+
+Reader:
+
+```text
+┌──────────────────────────────┬───────────────────┐
+│                              │ TOC / annotations │
+│          DOCUMENT            │                   │
+│                              │                   │
+└──────────────────────────────┴───────────────────┘
+```
+
+Allow side panels to open without completely covering content.
+
+---
+
+# 94. FOLDABLE DESIGN
+
+When device changes posture:
+
+* preserve reader position
+* preserve zoom
+* preserve annotation state
+* adapt layout
+* avoid restarting document rendering
+
+---
+
+# 95. LANDSCAPE
+
+Do not simply rotate portrait layout.
+
+Reader should use:
+
+```text
+larger content area
+smaller chrome
+optional side controls
+```
+
+---
+
+# 96. TABLET LIBRARY
+
+Use wider cards and denser layouts.
+
+Example:
+
+```text
+4-column grid
+```
+
+But do not create huge empty gaps.
+
+Adaptive grid columns must depend on available width.
+
+---
+
+# 97. COMPONENT LIBRARY
+
+Create reusable components:
+
+```text
+RFTopBar
+RFBottomNavigation
+RFBookCard
+RFBookListItem
+RFProgressBar
+RFImportButton
+RFSearchField
+RFFilterChip
+RFEmptyState
+RFErrorState
+RFBottomSheet
+RFDialog
+RFReaderControls
+RFAnnotationCard
+RFGoalCard
+RFReminderCard
+RFAIActionBar
+RFSectionHeader
+```
+
+No screen should duplicate these components unnecessarily.
+
+---
+
+# 98. COMPONENT STATES
+
+Every component should define:
+
+```text
+Default
+Pressed
+Focused
+Selected
+Disabled
+Loading
+Error
+Empty
+```
+
+Example:
+
+`RFBookCard`
+
+```text
+normal
+hover/pointer
+pressed
+selected
+loading
+missing-file
+error
+```
+
+---
+
+# 99. DESIGN TOKENS
+
+Example:
+
+```text
+Spacing:
+4
+8
+12
+16
+20
+24
+32
+40
+48
+64
+
+Corner radius:
+8
+12
+16
+20
+24
+32
+
+Elevation:
+0
+1
+2
+3
+```
+
+Do not randomly invent:
+
+```text
+13dp
+17dp
+27dp
+31dp
+```
+
+unless there is a specific design reason.
+
+---
+
+# 100. CORNER RADIUS
+
+Premium visual language:
+
+```text
+Cards:
+16–24dp
+
+Buttons:
+Full/pill or 12–16dp
+
+Dialogs:
+28dp
+
+Sheets:
+28dp top corners
+
+Images:
+12–20dp
+```
+
+Use radius consistently.
+
+---
+
+# 101. SHADOWS
+
+Do not use heavy shadows.
+
+Prefer:
+
+* tonal elevation
+* subtle border
+* background contrast
+
+Especially in dark mode.
+
+---
+
+# 102. CARDS
+
+Cards should not become containers for everything.
+
+Use cards when they provide meaningful grouping.
+
+Do not put every text section into a card.
+
+Premium design often uses **space instead of borders**.
+
+---
+
+# 103. DIVIDERS
+
+Use sparingly.
+
+Prefer:
+
+```text
+spacing
+typography
+surface contrast
+```
+
+over dozens of divider lines.
+
+---
+
+# 104. MICROCOPY
+
+Use human language.
+
+Instead of:
+
+```text
+Document ingestion failed
+```
+
+Use:
+
+```text
+We couldn't open this document.
+```
+
+Instead of:
+
+```text
+Operation successful
+```
+
+Use:
+
+```text
+Added to your library.
+```
+
+---
+
+# 105. TYPOGRAPHIC HIERARCHY
+
+Example:
+
+```text
+Page title
+22–28sp
+
+Section title
+16–20sp
+
+Body
+14–17sp
+
+Secondary
+12–14sp
+
+Metadata
+11–13sp
+```
+
+Reader typography is controlled separately.
+
+---
+
+# 106. ACCESSIBILITY
+
+Mandatory:
+
+* TalkBack support
+* semantic labels
+* logical traversal order
+* minimum touch target
+* scalable text
+* sufficient contrast
+* non-color-only state indicators
+* keyboard/pointer support where applicable
+* reduced motion
+
+For graphic elements, provide meaningful descriptions; decorative graphics should be excluded from accessibility semantics. ([Android Developers][4])
+
+---
+
+# 107. ACCESSIBILITY LABELS
+
+Bad:
+
+```text
+Button
+```
+
+Good:
+
+```text
+Continue reading Atomic Habits
+```
+
+Bad:
+
+```text
+Icon
+```
+
+Good:
+
+```text
+Add bookmark
+```
+
+Descriptions should communicate purpose, not appearance. ([Android Developers][2])
+
+---
+
+# 108. TOUCH TARGET RULE
+
+Never create:
+
+```text
+24dp clickable icon
+```
+
+with only a 24dp interaction area.
+
+Use:
+
+```text
+24dp visual icon
+48dp+ interactive container
+```
+
+---
+
+# 109. COLOR CONTRAST
+
+Never depend solely on:
+
+```text
+red = error
+green = success
+```
+
+Also use:
+
+* icon
+* text
+* shape
+* semantic state
+
+Automated accessibility checks should be part of UI testing. ([Android Developers][5])
+
+---
+
+# 110. LOADING EXPERIENCE
+
+Every asynchronous operation should have a visual state.
+
+Examples:
+
+```text
+Importing
+Generating cover
+Indexing
+OCR processing
+Saving annotation
+Loading chapter
+Preparing speed reader
+```
+
+Do not freeze the interface.
+
+---
+
+# 111. OFFLINE UX
+
+If offline:
+
+Do NOT display a giant red banner everywhere.
+
+Use subtle status:
+
+```text
+Offline
+```
+
+Core reading continues.
+
+---
+
+# 112. FILE MISSING UX
+
+If original document becomes unavailable:
+
+```text
+This document is no longer accessible.
+
+Your notes and reading history
+are still saved.
+
+Relink document
+Remove from library
+```
+
+This is extremely important.
+
+---
+
+# 113. CORRUPTED DOCUMENT UX
+
+```text
+This document couldn't be read.
+
+Try opening it in another application
+to verify that the file is valid.
+
+Retry
+Choose another file
+```
+
+---
+
+# 114. ANNOTATION RECOVERY
+
+If annotation saving fails:
+
+```text
+Couldn't save this note.
+
+Your draft is preserved.
+
+Retry
+```
+
+Never silently discard user writing.
+
+---
+
+# 115. CRASH RECOVERY UX
+
+After reopening:
+
+```text
+Welcome back
+
+Your last reading position has been restored.
+```
+
+Do not make recovery feel like an error.
+
+---
+
+# 116. FIRST-RUN EXPERIENCE
+
+Do not force a long tutorial.
+
+First launch:
+
+```text
+Welcome to ReadFlow
+
+Your private reading space.
+
+Import your first document
+```
+
+Optional:
+
+```text
+Customize reading
+```
+
+---
+
+# 117. ONBOARDING
+
+Maximum 3–4 meaningful screens.
+
+Possible:
+
+```text
+1. Your library
+2. Your reading experience
+3. Your goals
+4. Done
+```
+
+Allow:
+
+```text
+Skip
+```
+
+---
+
+# 118. PERMISSION UX
+
+Never ask for permissions before the user needs them.
+
+For notifications:
+
+```text
+Enable reading reminders?
+```
+
+Explain value before requesting system permission.
+
+---
+
+# 119. IMPORT PERMISSION
+
+Use Android's document picker.
+
+Do not ask:
+
+```text
+Allow access to all files?
+```
+
+when the product only requires selected documents.
+
+---
+
+# 120. VISUAL BRANDING
+
+Logo concept should be simple.
+
+Possible conceptual direction:
+
+```text
+R
++
+open book
++
+page motion
+```
+
+Avoid generic:
+
+* open-book clipart
+* bookmark stock icons
+* AI robot head
+* glowing brain
+
+The brand should work as:
+
+```text
+App icon
+Splash
+favicon
+notification icon
+empty state
+```
+
+---
+
+# 121. APP ICON
+
+Design at small sizes.
+
+Must remain recognizable at:
+
+```text
+48dp
+72dp
+108dp
+adaptive icon
+```
+
+Avoid detailed illustrations.
+
+---
+
+# 122. SPLASH SCREEN
+
+Short and elegant.
+
+Use:
+
+```text
+ReadFlow logo
+```
+
+No long animated intro.
+
+Android system splash should transition naturally into the actual app.
+
+---
+
+# 123. PREMIUM DETAILS
+
+Add subtle craftsmanship:
+
+* shared visual language
+* polished empty states
+* intelligent defaults
+* contextual actions
+* smooth state transitions
+* precise typography
+* consistent iconography
+* excellent dark mode
+* responsive layouts
+* robust accessibility
+
+Premium does NOT mean:
+
+* gradients everywhere
+* glassmorphism everywhere
+* glowing buttons
+* excessive blur
+* excessive animation
+* oversized typography
+* decorative noise
+
+---
+
+# 124. GLASS / MATERIAL EFFECTS
+
+Use translucent surfaces only where useful.
+
+Example:
+
+Reader controls:
+
+```text
+semi-transparent surface
+blur
+soft elevation
+```
+
+But never make text difficult to read.
+
+Avoid turning the entire application into glassmorphism.
+
+---
+
+# 125. AI CODING AGENT — DESIGN ROLE
+
+The coding agent must behave as:
+
+```text
+Senior Product Designer
++
+Senior Android UX Engineer
++
+Accessibility Specialist
++
+Interaction Designer
++
+Visual Designer
++
+Design Systems Engineer
++
+Motion Designer
++
+Responsive Layout Specialist
+```
+
+The agent must NOT merely implement screenshots.
+
+It must implement the underlying design system.
+
+---
+
+# 126. AGENT DESIGN RULE
+
+Before implementing a screen, the agent must determine:
+
+```text
+Purpose
+Primary user task
+Primary action
+Secondary actions
+Information hierarchy
+Loading state
+Empty state
+Error state
+Offline state
+Accessibility
+Responsive behavior
+Motion
+Navigation
+Back behavior
+State restoration
+```
+
+---
+
+# 127. AGENT MUST NOT DO
+
+Never:
+
+* randomly choose colors
+* randomly choose fonts
+* randomly choose icons
+* create inconsistent spacing
+* create tiny buttons
+* create unnecessary cards
+* create unnecessary dialogs
+* hide important actions
+* use placeholder text in production
+* use fake loading progress
+* create fake statistics
+* hardcode device dimensions
+* design only for one phone
+* ignore landscape
+* ignore tablets
+* ignore accessibility
+* ignore dark mode
+
+---
+
+# 128. SCREEN DESIGN CONTRACT
+
+Every production screen must document:
+
+```text
+Screen ID
+Purpose
+Entry points
+Exit points
+Primary action
+Secondary actions
+State model
+Loading
+Empty
+Error
+Offline
+Accessibility
+Responsive behavior
+Animations
+Analytics events
+```
+
+---
+
+# 129. DESIGN REVIEW CHECKLIST
+
+Before accepting any screen:
+
+### Visual
+
+* Is hierarchy obvious?
+* Is spacing consistent?
+* Are typography levels correct?
+* Are icons consistent?
+* Does dark mode look intentional?
+
+### UX
+
+* Is the primary action obvious?
+* Can user recover from mistakes?
+* Is Back predictable?
+* Are destructive actions protected?
+
+### Accessibility
+
+* 48dp+ touch target
+* TalkBack labels
+* scalable text
+* contrast
+* non-color state
+
+### Responsive
+
+* phone
+* tablet
+* landscape
+* foldable
+* split-screen
+
+### Performance
+
+* no unnecessary animation
+* no huge images
+* no blocking UI
+* lazy rendering
+
+---
+
+# 130. DESIGN QA DEVICES
+
+Test at minimum:
+
+```text
+Small phone
+Normal phone
+Large phone
+Tablet
+Foldable
+Landscape
+Dark mode
+Light mode
+Large font
+TalkBack
+Reduced motion
+```
+
+---
+
+# 131. DESIGN QA STATES
+
+Every important screen must be tested in:
+
+```text
+Empty
+Loading
+Loaded
+Error
+Offline
+Partial data
+Long content
+Short content
+Very long title
+Unicode text
+RTL
+Large font
+Dark mode
+```
+
+---
+
+# 132. READER QA
+
+Test:
+
+```text
+1-page PDF
+100-page PDF
+1000+ page PDF
+Scanned PDF
+Large EPUB
+Long DOCX
+Mixed page sizes
+Landscape pages
+Portrait pages
+RTL content
+Unicode content
+Huge images
+Missing fonts
+Corrupted documents
+```
+
+---
+
+# 133. DESIGN PERFORMANCE
+
+The UI must remain responsive while:
+
+* importing
+* parsing
+* rendering
+* OCR processing
+* indexing
+* searching
+* generating thumbnails
+* saving annotations
+
+Heavy operations belong in background workers.
+
+---
+
+# 134. UI STATE ARCHITECTURE
+
+Every screen should have explicit state.
+
+Example:
+
+```kotlin
+sealed interface LibraryUiState {
+    data object Loading : LibraryUiState
+
+    data class Success(
+        val books: List<BookUiModel>
+    ) : LibraryUiState
+
+    data class Error(
+        val message: String
+    ) : LibraryUiState
+}
+```
+
+Avoid scattered boolean states like:
+
+```text
+isLoading
+isError
+isEmpty
+isImporting
+isSaving
+...
+```
+
+that can create impossible combinations.
+
+---
+
+# 135. DESIGN + ARCHITECTURE SEPARATION
+
+UI must never directly manipulate:
+
+* PDF engine
+* EPUB parser
+* database
+* file system
+* notification scheduler
+
+Use ViewModel/use-case/repository boundaries.
+
+---
+
+# 136. DESIGN SYSTEM CODE STRUCTURE
+
+Recommended:
+
+```text
+ui/
+  design/
+    color/
+    typography/
+    shapes/
+    spacing/
+    motion/
+    icons/
+
+  components/
+    book/
+    reader/
+    annotation/
+    navigation/
+    forms/
+    feedback/
+
+  screens/
+    home/
+    library/
+    collections/
+    goals/
+    settings/
+    reader/
+```
+
+---
+
+# 137. PREVIEW SYSTEM
+
+Every reusable UI component should have Compose previews for:
+
+```text
+Light
+Dark
+Large font
+Long title
+Empty
+Loading
+Error
+Selected
+Disabled
+```
+
+---
+
+# 138. UI TESTING
+
+Automated tests must verify:
+
+```text
+Import button visible
+Book card opens
+Continue opens reader
+Bookmark works
+Highlight works
+Annotation panel works
+Search works
+Settings persist
+Dark mode works
+Back works
+```
+
+---
+
+# 139. ACCESSIBILITY TESTING
+
+Use:
+
+* Compose accessibility checks
+* TalkBack
+* large font
+* keyboard/pointer where applicable
+* contrast testing
+
+Do not treat accessibility as a final QA checkbox.
+
+---
+
+# 140. USER EXPERIENCE PRINCIPLE
+
+Every action should answer:
+
+> "What happens next?"
+
+If the answer is unclear, redesign the interaction.
+
+---
+
+# 141. READING PRINCIPLE
+
+When reading, the UI should disappear.
+
+When managing the library, the UI should become useful.
+
+This distinction is one of the most important design rules in the entire application.
+
+---
+
+# 142. PREMIUM PRODUCT PRINCIPLE
+
+Do not attempt to make every screen visually impressive.
+
+Make every interaction feel intentional.
+
+The user should notice:
+
+```text
+Nothing feels broken.
+Nothing feels random.
+Nothing feels excessive.
+Everything feels considered.
+```
+
+That is the premium feeling.
+
+---
+
+# 143. AGENT IMPLEMENTATION ORDER
+
+The coding agent should implement the design in this order:
+
+```text
+Phase 1
+Design tokens
+
+Phase 2
+Typography
+
+Phase 3
+Color system
+
+Phase 4
+Shape/elevation
+
+Phase 5
+Icon system
+
+Phase 6
+Motion system
+
+Phase 7
+Core components
+
+Phase 8
+Navigation
+
+Phase 9
+Home
+
+Phase 10
+Library
+
+Phase 11
+Book details
+
+Phase 12
+Import
+
+Phase 13
+Reader shell
+
+Phase 14
+PDF reader UI
+
+Phase 15
+EPUB reader UI
+
+Phase 16
+DOC/DOCX reader UI
+
+Phase 17
+Annotations
+
+Phase 18
+Search
+
+Phase 19
+Speed reader
+
+Phase 20
+Goals
+
+Phase 21
+Reminders
+
+Phase 22
+Settings
+
+Phase 23
+AI UI
+
+Phase 24
+Tablet/foldable adaptation
+
+Phase 25
+Accessibility
+
+Phase 26
+Motion polish
+
+Phase 27
+Visual QA
+
+Phase 28
+Production hardening
+```
+
+---
+
+# 144. AGENT DESIGN ACCEPTANCE CRITERIA
+
+The agent must not declare UI complete merely because:
+
+```text
+the screen compiles
+```
+
+UI is complete only when:
+
+```text
+Visual hierarchy ✓
+Interaction ✓
+Navigation ✓
+State handling ✓
+Loading ✓
+Empty ✓
+Error ✓
+Offline ✓
+Dark mode ✓
+Accessibility ✓
+Responsive ✓
+Motion ✓
+Performance ✓
+UI tests ✓
+```
+
+---
+
+# 145. FINAL MASTER DESIGN COMMAND TO THE AI AGENT
+
+Use this as the agent's permanent design instruction:
+
+"Design and implement this Android reading application as a premium 2027+ digital reading product.
+
+Use Kotlin and Jetpack Compose with Material 3 as the underlying Android UI foundation, but do not ship default-looking Material screens. Create a coherent proprietary ReadFlow Design System with centralized tokens for color, typography, spacing, shape, elevation, iconography, motion, reader themes, accessibility and responsive layouts.
+
+The product must feel calm, intelligent, editorial, premium and content-first.
+
+Prioritize reading quality over visual decoration.
+
+Library interfaces may be information-rich, but the reader must be immersive and distraction-free.
+
+Every screen must have intentional loading, empty, error, offline, disabled and recovery states.
+
+Every interaction must have a clear purpose and predictable result.
+
+Use adaptive layouts for phones, large phones, tablets, foldables, landscape and split-screen.
+
+Never hardcode screen dimensions.
+
+Never use arbitrary spacing, colors, typography or icons when a design token should exist.
+
+All interactive targets must be accessible and normally provide at least a 48dp touch target. Provide meaningful accessibility semantics and descriptions for actionable graphics. Test with TalkBack, large text, high contrast and reduced motion.
+
+Do not rely on color alone to communicate state.
+
+Do not use excessive cards, borders, gradients, blur, shadows or animations.
+
+Premium means consistency, hierarchy, responsiveness, subtle motion and excellent interaction—not visual noise.
+
+The reader must preserve reading position and UI state through rotation, process death, theme changes and configuration changes.
+
+PDF, EPUB and DOC/DOCX are different document types and their reader interfaces must respect their different pagination/reflow models.
+
+Annotations must be presented as first-class content and must remain visually connected to their source location.
+
+Import must be explicit and user initiated. Never build a UI that implies the application scans the user's entire device storage.
+
+Never expose technical implementation details to normal users.
+
+Never fake progress.
+
+Never fake document metadata.
+
+Never silently delete user documents, annotations or notes.
+
+Never let AI functionality compromise the primary reading experience.
+
+Every major screen must be reviewed as a senior product designer, interaction designer, accessibility specialist and Android UX engineer before being considered complete.
+
+Before writing implementation code for a new screen, define its information hierarchy, states, responsive behavior, interaction model, accessibility model and motion behavior.
+
+Build the application as a cohesive premium product, not as a collection of individually acceptable screens."
+
+---
+
+# 146. FINAL DESIGN QUALITY BAR
+
+The finished APK should feel like a product that could be opened by a user who has never seen the project and immediately understand:
+
+```text
+Where am I?
+What am I reading?
+Where did I leave off?
+What should I do next?
+How do I find my books?
+How do I annotate?
+How do I change reading preferences?
+How do I set a goal?
+How do I recover from an error?
+```
+
+without needing a tutorial.
+
+The ultimate design objective is:
+
+# "The interface should get out of the way of the reader, while making every non-reading task exceptionally easy."
+
+That principle governs the entire UI/UX system.
+
+A particularly important implementation point: **don't let the agent generate each screen independently.** Have it build the design system first, then build every screen from that system. Material 3 already provides the underlying color/typography/shape model, and Compose's accessibility APIs provide useful defaults, so the agent should customize those foundations rather than bypassing them. ([Android Developers][1])
+
+For the next step, I would turn this into an even more implementation-specific **“UI/UX Agent Master Prompt”** containing **every screen one-by-one, exact component hierarchy, exact spacing/token rules, icon mapping, animations, gestures, states, tablet layouts, and Compose component requirements**, so you can paste it directly into Cursor/Claude Code/Gemini/Copilot and have the agent build the APK systematically.
+
+[1]: https://developer.android.com/develop/ui/compose/designsystems/material3?utm_source=chatgpt.com "Material Design 3 in Compose  |  Jetpack Compose  |  Android Developers"
+[2]: https://developer.android.com/guide/topics/ui/accessibility/apps?utm_source=chatgpt.com "Make apps more accessible  |  App quality  |  Android Developers"
+[3]: https://developer.android.com/develop/ui/compose/accessibility/api-defaults?authuser=0000&utm_source=chatgpt.com "API defaults  |  Jetpack Compose  |  Android Developers"
+[4]: https://developer.android.com/develop/ui/compose/accessibility/api-defaults?utm_source=chatgpt.com "API defaults  |  Jetpack Compose  |  Android Developers"
+[5]: https://developer.android.com/develop/ui/compose/accessibility/testing?utm_source=chatgpt.com "Testing  |  Jetpack Compose  |  Android Developers"

@@ -1,0 +1,223 @@
+package com.example.readflow.feature.annotations
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.readflow.model.Annotation
+import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.EmptyReason
+import com.example.readflow.model.ResultState
+import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.feature.annotations.R as AnnotationsR
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AnnotationsScreen(
+    onBack: () -> Unit,
+    viewModel: AnnotationsViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val undoLabel = stringResource(AnnotationsR.string.annotations_undo)
+    val deletedMessage = stringResource(AnnotationsR.string.annotations_deleted)
+
+    LaunchedEffect(state.pendingUndoId) {
+        if (state.pendingUndoId != null) {
+            val result = snackbarHostState.showSnackbar(
+                message = deletedMessage,
+                actionLabel = undoLabel,
+            )
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                viewModel.undoDelete()
+            } else {
+                viewModel.clearUndo()
+            }
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(AnnotationsR.string.annotations_back),
+                        )
+                    }
+                },
+                title = { Text(stringResource(AnnotationsR.string.annotations_title)) },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text(stringResource(AnnotationsR.string.annotations_search_hint)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+            )
+
+            val filters = listOf<Pair<AnnotationType?, String>>(
+                null to stringResource(AnnotationsR.string.annotations_filter_all),
+                AnnotationType.HIGHLIGHT to stringResource(AnnotationsR.string.annotations_filter_highlight),
+                AnnotationType.UNDERLINE to stringResource(AnnotationsR.string.annotations_filter_underline),
+                AnnotationType.NOTE to stringResource(AnnotationsR.string.annotations_filter_note),
+                AnnotationType.BOOKMARK to stringResource(AnnotationsR.string.annotations_filter_bookmark),
+            )
+            LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(filters, key = { it.first?.name ?: "ALL" }) { (type, label) ->
+                    val count = type?.let { state.counts[it] } ?: state.counts.values.sum()
+                    FilterChip(
+                        selected = state.filter == type,
+                        onClick = { viewModel.setFilter(type) },
+                        label = {
+                            Text(if (count > 0) "$label ($count)" else label)
+                        },
+                    )
+                }
+            }
+
+            when (val items = state.items) {
+                is ResultState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+
+                is ResultState.Success -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(items.data, key = { it.id }) { annotation ->
+                        AnnotationRow(
+                            annotation = annotation,
+                            onDelete = { viewModel.delete(annotation) },
+                        )
+                    }
+                }
+
+                is ResultState.Empty -> {
+                    val noneYet = items.reason == EmptyReason.NO_ANNOTATIONS
+                    EmptyState(
+                        title = stringResource(
+                            if (noneYet) AnnotationsR.string.annotations_empty_title
+                            else AnnotationsR.string.annotations_no_results_title,
+                        ),
+                        description = stringResource(
+                            if (noneYet) AnnotationsR.string.annotations_empty_body
+                            else AnnotationsR.string.annotations_no_results_body,
+                        ),
+                        icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                else -> EmptyState(
+                    title = stringResource(AnnotationsR.string.annotations_empty_title),
+                    description = (items as? ResultState.Error)?.error?.userMessage
+                        ?: stringResource(AnnotationsR.string.annotations_no_results_body),
+                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnotationRow(
+    annotation: Annotation,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            annotation.quote?.let { quote ->
+                Text(
+                    text = quote,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            annotation.noteText?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AssistChip(
+            onClick = onDelete,
+            label = { Text(stringResource(AnnotationsR.string.annotations_delete)) },
+            leadingIcon = {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 0.dp),
+                )
+            },
+        )
+    }
+}

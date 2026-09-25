@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_title">Library</string>
+    <string name="library_search_hint">Search title or author</string>
+    <string name="library_import">Import book</string>
+    <string name="library_importing">Importing…</string>
+    <string name="library_empty_title">No books yet</string>
+    <string name="library_empty_body">Import a PDF, EPUB, DOC or DOCX — files stay on your device.</string>
+    <string name="library_no_results_title">No matches</string>
+    <string name="library_no_results_body">Try a different title or author.</string>
+    <string name="book_action_open">Open</string>
+    <string name="book_action_favorite">Favorite</string>
+    <string name="book_action_unfavorite">Remove favorite</string>
+    <string name="book_action_delete">Delete from library</string>
+    <string name="book_progress_percent">%1$d%%</string>
+    <string name="book_not_started">Not started</string>
+    <string name="library_duplicate">This book is already in your library.</string>
+    <string name="library_import_failed">Import failed. Please try again.</string>
+    <string name="library_error_title">Something went wrong</string>
+</resources>

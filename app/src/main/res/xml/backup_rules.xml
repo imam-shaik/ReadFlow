@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup rules (spec F13): database + private files stay in the Android allow-backup set;
+     only those domains are included, so prefs/other domains are implicitly excluded. -->
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="file" path="." />
+</full-backup-content>

@@ -1,0 +1,3094 @@
+Absolutely. Below is the **engineering blueprint I would hand to an experienced Android team or an AI coding agent**. I’m treating this as a production application, not a demo.
+
+I also re-checked the current Android stack. As of September 2026, AndroidX Room is at 2.8.5, WorkManager at 2.12.0, and AndroidX PDF has a 1.0.0-beta01 release with text selection, OCR integration, annotations, and Compose-related APIs. ([Android Developers][1])
+
+# 1. Product definition
+
+Working name:
+
+> **ReadFlow**
+
+Category:
+
+> Premium offline-first document reading, annotation, speed-reading and reading-goal application.
+
+Supported documents:
+
+```text
+PDF
+EPUB
+DOC
+DOCX
+```
+
+Primary principles:
+
+```text
+Offline first
+User-selected files only
+No automatic storage scanning
+Fast
+Private
+Annotation-first
+Reading-progress accurate
+Production-grade accessibility
+Phone + tablet + landscape
+AI optional
+```
+
+---
+
+# 2. Technology decision
+
+## Primary stack
+
+| Area          | Technology                                |
+| ------------- | ----------------------------------------- |
+| Language      | Kotlin                                    |
+| UI            | Jetpack Compose                           |
+| Design        | Material 3 + custom design system         |
+| Architecture  | Clean Architecture + MVVM/UDF             |
+| DI            | Hilt                                      |
+| Database      | Room                                      |
+| Preferences   | DataStore                                 |
+| Async         | Kotlin Coroutines + Flow                  |
+| Background    | WorkManager                               |
+| Navigation    | Navigation Compose                        |
+| Image loading | Coil                                      |
+| Logging       | structured logger                         |
+| Testing       | JUnit + Compose UI tests                  |
+| PDF           | AndroidX PDF evaluated behind abstraction |
+| EPUB          | isolated EPUB engine                      |
+| DOC/DOCX      | isolated document engine                  |
+| OCR           | AndroidX PDF OCR / ML Kit path            |
+| AI            | provider abstraction + RAG                |
+| Build         | Gradle Kotlin DSL                         |
+| CI            | GitHub Actions                            |
+
+Compose is explicitly designed around state flowing down and events flowing upward, so we'll use that rather than putting business logic inside Composables. ([Android Developers][2])
+
+---
+
+# 3. Architecture
+
+Use:
+
+```text
+                         ┌────────────────────┐
+                         │    Compose UI      │
+                         └─────────┬──────────┘
+                                   │
+                             UI State/Event
+                                   │
+                         ┌─────────▼──────────┐
+                         │     ViewModel      │
+                         └─────────┬──────────┘
+                                   │
+                              Use Cases
+                                   │
+                         ┌─────────▼──────────┐
+                         │     Domain         │
+                         │      Layer         │
+                         └─────────┬──────────┘
+                                   │
+                            Repository APIs
+                                   │
+              ┌────────────────────┼───────────────────┐
+              │                    │                   │
+        ┌─────▼─────┐       ┌──────▼──────┐     ┌─────▼─────┐
+        │ Room DB   │       │ File System  │     │ Documents │
+        │           │       │ / SAF        │     │ Engines   │
+        └───────────┘       └──────────────┘     └───────────┘
+```
+
+This also follows Android's recommended layering approach: UI, state holders, business/domain logic and data should have clear boundaries. ([Android Developers][3])
+
+---
+
+# 4. Project structure
+
+I would make the repository modular from day one.
+
+```text
+ReadFlow/
+│
+├── app/
+│
+├── core/
+│   ├── common/
+│   ├── model/
+│   ├── designsystem/
+│   ├── navigation/
+│   ├── database/
+│   ├── datastore/
+│   ├── storage/
+│   ├── logging/
+│   └── testing/
+│
+├── feature/
+│   ├── library/
+│   ├── reader/
+│   ├── annotations/
+│   ├── speedreading/
+│   ├── goals/
+│   ├── statistics/
+│   ├── reminders/
+│   ├── settings/
+│   └── ai/
+│
+├── document/
+│   ├── api/
+│   ├── pdf/
+│   ├── epub/
+│   ├── word/
+│   └── common/
+│
+└── benchmark/
+```
+
+---
+
+# 5. Why modularity matters
+
+Do **not** do this:
+
+```text
+MainActivity.kt
+    8,000 lines
+```
+
+And don't do:
+
+```text
+PdfReaderScreen.kt
+    database
+    file system
+    annotations
+    notifications
+    AI
+    navigation
+```
+
+Instead:
+
+```text
+ReaderScreen
+     ↓
+ReaderViewModel
+     ↓
+ReaderUseCases
+     ↓
+ReaderRepository
+     ↓
+DocumentEngine
+```
+
+This makes it possible to replace the PDF or EPUB engine later without rewriting the UI.
+
+---
+
+# 6. Core domain models
+
+## Book
+
+```kotlin
+data class Book(
+    val id: String,
+    val title: String,
+    val author: String?,
+    val format: DocumentFormat,
+    val sourceUri: String,
+    val fileName: String,
+    val fileSizeBytes: Long,
+    val contentHash: String?,
+    val coverPath: String?,
+    val pageCount: Int?,
+    val wordCount: Long?,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val lastOpenedAt: Instant?,
+    val status: BookStatus,
+    val isFavorite: Boolean
+)
+```
+
+---
+
+# 7. Document format
+
+```kotlin
+enum class DocumentFormat {
+    PDF,
+    EPUB,
+    DOC,
+    DOCX
+}
+```
+
+---
+
+# 8. Book status
+
+```kotlin
+enum class BookStatus {
+    NOT_STARTED,
+    READING,
+    PAUSED,
+    COMPLETED,
+    ARCHIVED
+}
+```
+
+---
+
+# 9. Reading location
+
+This is one of the most important models.
+
+```kotlin
+sealed interface ReadingLocation {
+
+    data class Pdf(
+        val page: Int,
+        val offsetX: Float,
+        val offsetY: Float
+    ) : ReadingLocation
+
+    data class Epub(
+        val chapterId: String,
+        val cfi: String?,
+        val textOffset: Int
+    ) : ReadingLocation
+
+    data class Word(
+        val documentIndex: Int,
+        val paragraphIndex: Int,
+        val characterOffset: Int
+    ) : ReadingLocation
+}
+```
+
+Do **not** use only:
+
+```text
+page = 107
+```
+
+for every format.
+
+---
+
+# 10. Reading progress
+
+```kotlin
+data class ReadingProgress(
+    val bookId: String,
+    val location: ReadingLocation,
+    val percentage: Float,
+    val completedUnits: Long,
+    val totalUnits: Long?,
+    val remainingUnits: Long?,
+    val estimatedMinutesRemaining: Int?,
+    val updatedAt: Instant
+)
+```
+
+---
+
+# 11. Annotation architecture
+
+```text
+Annotation
+│
+├── Highlight
+├── Note
+├── Bookmark
+├── Image
+└── Crop
+```
+
+Base model:
+
+```kotlin
+data class Annotation(
+    val id: String,
+    val bookId: String,
+    val number: Int,
+    val type: AnnotationType,
+    val location: AnnotationLocation,
+    val createdAt: Instant,
+    val updatedAt: Instant
+)
+```
+
+---
+
+# 12. Annotation location
+
+```kotlin
+sealed interface AnnotationLocation {
+
+    data class Pdf(
+        val page: Int,
+        val rects: List<NormalizedRect>
+    ) : AnnotationLocation
+
+    data class Reflowable(
+        val chapterId: String,
+        val startOffset: Int,
+        val endOffset: Int
+    ) : AnnotationLocation
+}
+```
+
+---
+
+# 13. Normalized rectangle
+
+For PDF annotations:
+
+```kotlin
+data class NormalizedRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+)
+```
+
+Values:
+
+```text
+0.0 → 1.0
+```
+
+This means annotations remain stable across:
+
+* phone resolutions
+* tablet resolutions
+* zoom
+* orientation
+* display scaling
+
+---
+
+# 14. Annotation numbering
+
+Never store:
+
+```text
+#7
+```
+
+as permanent presentation-only state.
+
+Store:
+
+```text
+annotation.id
+annotation.createdAt
+```
+
+and generate ordering per book:
+
+```text
+Book
+ ↓
+annotations
+ ↓
+sort
+ ↓
+1,2,3,4...
+```
+
+If the user deletes #2:
+
+```text
+1
+3
+4
+```
+
+You can either preserve historical numbers or renumber. I recommend **stable numbering** for annotations once created, with a separate display order if necessary.
+
+That prevents old notes referring to "#7" from unexpectedly becoming "#6".
+
+---
+
+# 15. Annotation database
+
+Conceptually:
+
+```text
+annotations
+────────────────────────────
+id
+book_id
+number
+type
+created_at
+updated_at
+deleted_at
+```
+
+Then:
+
+```text
+highlight_annotations
+────────────────────────────
+annotation_id
+text
+color
+quote
+```
+
+```text
+note_annotations
+────────────────────────────
+annotation_id
+note_text
+```
+
+```text
+image_annotations
+────────────────────────────
+annotation_id
+image_path
+caption
+```
+
+```text
+crop_annotations
+────────────────────────────
+annotation_id
+image_path
+source_page
+```
+
+---
+
+# 16. Database tables
+
+Full initial schema:
+
+```text
+books
+book_metadata
+reading_progress
+reading_sessions
+annotations
+highlight_data
+note_data
+image_data
+crop_data
+bookmarks
+collections
+collection_books
+reading_goals
+goal_books
+reading_reminders
+reading_statistics
+search_documents
+search_terms
+app_settings
+```
+
+---
+
+# 17. Room
+
+Room is the correct persistence layer here because your application has highly relational local state: books → annotations → goals → sessions → statistics. Room provides a SQLite abstraction and generated DAO implementations while keeping database access separated from the rest of the application. ([Android Developers][4])
+
+---
+
+# 18. DAO design
+
+Example:
+
+```kotlin
+@Dao
+interface BookDao {
+
+    @Query("""
+        SELECT * FROM books
+        WHERE deleted_at IS NULL
+        ORDER BY last_opened_at DESC
+    """)
+    fun observeBooks(): Flow<List<BookEntity>>
+
+    @Query("""
+        SELECT * FROM books
+        WHERE id = :id
+    """)
+    suspend fun getBook(id: String): BookEntity?
+
+    @Insert
+    suspend fun insert(book: BookEntity)
+
+    @Update
+    suspend fun update(book: BookEntity)
+
+    @Query("""
+        UPDATE books
+        SET deleted_at = :time
+        WHERE id = :id
+    """)
+    suspend fun softDelete(
+        id: String,
+        time: Instant
+    )
+}
+```
+
+---
+
+# 19. Storage architecture
+
+The app must use the Android document picker.
+
+```text
+Add Book
+    ↓
+ACTION_OPEN_DOCUMENT
+    ↓
+User selects file
+    ↓
+content:// URI
+    ↓
+takePersistableUriPermission()
+    ↓
+store URI in Room
+```
+
+Never:
+
+```text
+/storage/emulated/0/**/*.pdf
+```
+
+Never recursively scan:
+
+```text
+Downloads
+Documents
+DCIM
+```
+
+unless the user explicitly asks for an import operation that uses a selected folder.
+
+---
+
+# 20. Import pipeline
+
+```text
+User selects document
+       ↓
+Validate MIME
+       ↓
+Validate extension
+       ↓
+Open descriptor
+       ↓
+Compute metadata
+       ↓
+Hash file
+       ↓
+Detect duplicate
+       ↓
+Extract metadata
+       ↓
+Generate cover
+       ↓
+Detect page/word count
+       ↓
+Create DB record
+       ↓
+Library
+```
+
+The UI must remain responsive.
+
+---
+
+# 21. Import worker
+
+Large documents shouldn't be processed synchronously from the UI.
+
+```text
+ImportBookWorker
+```
+
+Responsibilities:
+
+```text
+read metadata
+generate thumbnail
+extract text metadata
+calculate hash
+index search text
+calculate document statistics
+```
+
+WorkManager is appropriate for reliable deferrable background work; the current stable release is 2.12.0. ([Android Developers][5])
+
+---
+
+# 22. Duplicate detection
+
+Use:
+
+```text
+SHA-256
+```
+
+for exact duplicates.
+
+Database:
+
+```text
+content_hash
+```
+
+If identical:
+
+```text
+Already in Library
+```
+
+Don't silently create another entry.
+
+---
+
+# 23. Document engine abstraction
+
+This is the core of the entire application.
+
+```kotlin
+interface DocumentEngine {
+
+    suspend fun open(
+        source: DocumentSource
+    ): DocumentHandle
+
+    suspend fun getMetadata(
+        handle: DocumentHandle
+    ): DocumentMetadata
+
+    suspend fun getLocation(
+        handle: DocumentHandle
+    ): ReadingLocation
+
+    suspend fun goTo(
+        handle: DocumentHandle,
+        location: ReadingLocation
+    )
+
+    suspend fun search(
+        handle: DocumentHandle,
+        query: String
+    ): List<SearchResult>
+
+    fun close(handle: DocumentHandle)
+}
+```
+
+---
+
+# 24. Reader capability model
+
+Different formats support different capabilities.
+
+```kotlin
+data class ReaderCapabilities(
+    val selectableText: Boolean,
+    val textHighlight: Boolean,
+    val imageSelection: Boolean,
+    val search: Boolean,
+    val toc: Boolean,
+    val zoom: Boolean,
+    val reflow: Boolean,
+    val fixedLayout: Boolean
+)
+```
+
+This prevents the UI from assuming every format behaves like PDF.
+
+---
+
+# 25. PDF engine
+
+Current AndroidX PDF is worth evaluating first. Its 1.0.0-beta01 release includes PDF viewing, selection, OCR provider support and annotation-related APIs. It also has a Compose-facing viewer path. ([Android Developers][6])
+
+But:
+
+**Do not couple your application architecture directly to AndroidX PDF APIs.**
+
+Create:
+
+```text
+PdfDocumentEngine
+```
+
+behind:
+
+```text
+DocumentEngine
+```
+
+because it is currently beta.
+
+That gives you an escape route.
+
+---
+
+# 26. PDF rendering
+
+Use:
+
+```text
+Lazy rendering
+Page cache
+Thumbnail cache
+Memory bounds
+Prefetch
+```
+
+Example:
+
+```text
+Current page = 100
+
+Active:
+98
+99
+100
+101
+102
+
+Prefetch:
+103
+
+Discard:
+< 97
+> 103
+```
+
+---
+
+# 27. PDF OCR
+
+For scanned documents:
+
+```text
+PDF
+ ↓
+No text layer?
+ ↓
+OCR
+ ↓
+text layer/index
+```
+
+AndroidX PDF's current beta release exposes an OCR provider and a default ML Kit-based implementation path for searching/selecting text in image-based PDFs. ([Android Developers][6])
+
+Make OCR optional and background-based.
+
+---
+
+# 28. EPUB architecture
+
+```text
+EpubEngine
+│
+├── ContainerParser
+├── PackageParser
+├── MetadataParser
+├── SpineParser
+├── NavigationParser
+├── XHTMLRenderer
+├── CSSResolver
+├── ResourceResolver
+└── LocationTracker
+```
+
+EPUB reading location should use something equivalent to:
+
+```text
+chapter + CFI/text offset
+```
+
+rather than fake PDF pages.
+
+---
+
+# 29. DOC/DOCX architecture
+
+```text
+WordEngine
+│
+├── LegacyDocParser
+├── DocxParser
+├── StyleMapper
+├── ParagraphLayout
+├── ImageResolver
+├── TableResolver
+└── LocationTracker
+```
+
+The application should normalize the extracted document into your internal reading representation.
+
+---
+
+# 30. Internal reading representation
+
+Create:
+
+```kotlin
+sealed interface ReaderBlock {
+
+    data class Heading(...)
+    data class Paragraph(...)
+    data class Image(...)
+    data class Table(...)
+    data class List(...)
+    data class Quote(...)
+    data class PageBreak(...)
+}
+```
+
+This becomes extremely valuable for:
+
+* speed reading
+* search
+* AI
+* statistics
+* accessibility
+
+---
+
+# 31. Reader UI architecture
+
+```text
+ReaderRoute
+   ↓
+ReaderViewModel
+   ↓
+ReaderUiState
+   ↓
+ReaderScreen
+   ├── ReaderTopBar
+   ├── ReaderContent
+   ├── SelectionOverlay
+   ├── AnnotationOverlay
+   ├── ReaderControls
+   ├── ProgressBar
+   └── ReaderBottomSheet
+```
+
+---
+
+# 32. Reader state
+
+```kotlin
+data class ReaderUiState(
+    val book: Book?,
+    val location: ReadingLocation?,
+    val progress: ReadingProgress?,
+    val controlsVisible: Boolean,
+    val selection: TextSelection?,
+    val activeAnnotation: Annotation?,
+    val search: SearchUiState,
+    val isLoading: Boolean,
+    val error: ReaderError?
+)
+```
+
+---
+
+# 33. Reader events
+
+```kotlin
+sealed interface ReaderEvent {
+
+    data object NextPage : ReaderEvent
+    data object PreviousPage : ReaderEvent
+
+    data class GoToPage(
+        val page: Int
+    ) : ReaderEvent
+
+    data object ToggleControls : ReaderEvent
+
+    data object AddBookmark : ReaderEvent
+
+    data class Highlight(
+        val color: HighlightColor
+    ) : ReaderEvent
+
+    data class AddNote(
+        val text: String
+    ) : ReaderEvent
+
+    data object OpenAnnotations : ReaderEvent
+
+    data object EnterSpeedReading : ReaderEvent
+}
+```
+
+---
+
+# 34. UI state flow
+
+Use:
+
+```text
+UI event
+ ↓
+ViewModel
+ ↓
+Use case
+ ↓
+Repository
+ ↓
+StateFlow
+ ↓
+Compose
+```
+
+Not:
+
+```text
+Composable
+ ↓
+Room directly
+```
+
+---
+
+# 35. Library screen
+
+```text
+LibraryScreen
+│
+├── AppHeader
+├── SearchBar
+├── ContinueReading
+├── ReadingGoalCard
+├── BookGrid/List
+└── BottomNavigation
+```
+
+Book card:
+
+```text
+┌─────────────────────┐
+│                     │
+│       COVER         │
+│                     │
+└─────────────────────┘
+Atomic Habits
+PDF
+42%
+██████████░░░
+Page 107 / 254
+```
+
+---
+
+# 36. Library filters
+
+```text
+All
+PDF
+EPUB
+DOC
+DOCX
+Reading
+Completed
+Favorites
+Recently Added
+```
+
+Sort:
+
+```text
+Recently opened
+Recently added
+Title
+Author
+Progress
+Last read
+```
+
+---
+
+# 37. Book detail screen
+
+```text
+Book Detail
+
+[Cover]
+
+Atomic Habits
+James Clear
+
+42%
+Page 107 / 254
+
+[Continue Reading]
+
+Reading Stats
+Annotations
+Bookmarks
+Contents
+
+Highlights 17
+Notes 8
+Images 4
+Crops 12
+```
+
+---
+
+# 38. Annotation center
+
+Dedicated screen:
+
+```text
+Annotations
+
+Highlights (17)
+Notes (8)
+Bookmarks (6)
+Images (4)
+Crops (12)
+```
+
+Each annotation:
+
+```text
+#7
+Page 42
+
+"You do not rise to..."
+   
+🟡 Highlight
+
+[Jump]
+```
+
+---
+
+# 39. Annotation action architecture
+
+```text
+Selection
+ ↓
+AnnotationActionSheet
+ ├── Highlight
+ ├── Note
+ ├── Bookmark
+ ├── Copy
+ ├── Search
+ ├── Explain with AI
+ └── Share
+```
+
+---
+
+# 40. Image/crop architecture
+
+Images should live outside Room as binary files.
+
+Room stores:
+
+```text
+image_path
+```
+
+File storage:
+
+```text
+app-private/
+    books/
+       book-id/
+          annotations/
+             annotation-id/
+                 image.webp
+                 crop.webp
+```
+
+Don't put large image blobs directly into Room.
+
+---
+
+# 41. Crop flow
+
+```text
+Reader
+ ↓
+Crop mode
+ ↓
+Selection rectangle
+ ↓
+Preview
+ ↓
+Compress
+ ↓
+Save
+ ↓
+Create Annotation
+ ↓
+Annotation #N
+```
+
+Use WebP where appropriate to control storage.
+
+---
+
+# 42. Undo system
+
+Implement command-style actions for annotations.
+
+```text
+Command
+├── CreateAnnotation
+├── DeleteAnnotation
+├── UpdateAnnotation
+├── ChangeHighlightColor
+└── CreateCrop
+```
+
+Then:
+
+```text
+Undo
+Redo
+```
+
+This is far more robust than scattered undo flags.
+
+---
+
+# 43. Search architecture
+
+For PDF/EPUB/DOCX:
+
+```text
+Document
+ ↓
+Text extraction
+ ↓
+SQLite FTS
+ ↓
+Search
+```
+
+Use Room/SQLite FTS where appropriate.
+
+Search result:
+
+```text
+Page 82
+"...machine learning..."
+
+Page 114
+"...machine learning..."
+
+Chapter 7
+"...machine learning..."
+```
+
+---
+
+# 44. Speed-reading architecture
+
+Do not connect speed reading directly to PDF.
+
+Instead:
+
+```text
+Document
+ ↓
+TextProvider
+ ↓
+TextNormalizer
+ ↓
+SentenceTokenizer
+ ↓
+WordTokenizer
+ ↓
+Chunker
+ ↓
+SpeedReadingEngine
+ ↓
+SpeedReadingUI
+```
+
+---
+
+# 45. Text normalization
+
+Normalize:
+
+```text
+multiple spaces
+line breaks
+hyphenation
+headers/footers
+page numbers
+ligatures
+```
+
+Carefully.
+
+For example:
+
+```text
+read-
+ing
+```
+
+should become:
+
+```text
+reading
+```
+
+when it is clearly a line-break hyphenation.
+
+---
+
+# 46. Speed-reading data
+
+```kotlin
+data class SpeedReadingSession(
+    val bookId: String,
+    val startPosition: ReadingLocation,
+    val endPosition: ReadingLocation,
+    val durationMs: Long,
+    val wordsPresented: Int,
+    val averageWpm: Int,
+    val comprehensionScore: Float?
+)
+```
+
+---
+
+# 47. Speed modes
+
+```text
+RSVP
+WORD_GROUP
+PHRASE
+SENTENCE
+```
+
+Settings:
+
+```text
+WPM
+Chunk size
+Pause punctuation
+Long-word delay
+Paragraph pause
+Chapter pause
+```
+
+---
+
+# 48. Punctuation intelligence
+
+Example:
+
+```text
+"Hello, world."
+```
+
+shouldn't display with exactly the same timing as:
+
+```text
+"Furthermore,"
+```
+
+Add pauses around:
+
+```text
+,
+.
+;
+:
+?
+!
+—
+```
+
+and paragraph boundaries.
+
+---
+
+# 49. Long-word adjustment
+
+If:
+
+```text
+internationalization
+```
+
+appears, add slightly longer presentation time.
+
+This makes speed reading more usable.
+
+---
+
+# 50. Speed-reading UI
+
+```text
+┌────────────────────────────────────┐
+│ ← Speed Reading             ⚙      │
+│                                    │
+│                                    │
+│             important              │
+│                                    │
+│                                    │
+│         420 WPM                    │
+│                                    │
+│ ─────────────────────────────────  │
+│                                    │
+│        ◀       ❚❚       ▶         │
+│                                    │
+│  Chapter 4                  42%    │
+└────────────────────────────────────┘
+```
+
+---
+
+# 51. Goal engine
+
+Goal:
+
+```kotlin
+data class ReadingGoal(
+    val id: String,
+    val bookId: String?,
+    val targetType: GoalTargetType,
+    val targetValue: Int,
+    val startDate: LocalDate,
+    val targetDate: LocalDate,
+    val status: GoalStatus
+)
+```
+
+Types:
+
+```text
+FINISH_BOOK
+PAGES_PER_DAY
+MINUTES_PER_DAY
+WORDS_PER_DAY
+BOOKS_PER_MONTH
+```
+
+---
+
+# 52. Goal calculation
+
+Example:
+
+```text
+Total = 254 pages
+Current = 107
+Remaining = 147
+
+Days = 14
+
+Required:
+147 / 14
+= 10.5
+→ 11 pages/day
+```
+
+If today is partially completed:
+
+```text
+Remaining target
+÷
+remaining days
+```
+
+---
+
+# 53. Reminder model
+
+```kotlin
+data class ReadingReminder(
+    val id: String,
+    val enabled: Boolean,
+    val time: LocalTime,
+    val repeatType: RepeatType,
+    val weekdays: Set<DayOfWeek>,
+    val goalId: String?
+)
+```
+
+---
+
+# 54. Reminder scheduling
+
+Use:
+
+```text
+ReminderScheduler
+```
+
+not direct alarm calls throughout the app.
+
+```text
+ReminderScheduler
+├── schedule()
+├── cancel()
+├── reschedule()
+└── reconcile()
+```
+
+Use WorkManager for deferrable work; exact timing should only be used when the product genuinely requires it. WorkManager's purpose is reliable background work under system constraints. ([Android Developers][5])
+
+---
+
+# 55. Notification UX
+
+Notification:
+
+```text
+📖 Reading goal
+
+You planned 20 minutes today.
+
+Atomic Habits
+42% complete
+
+[Read Now]
+[Snooze]
+```
+
+Do not make every notification look urgent.
+
+---
+
+# 56. Statistics engine
+
+Don't store every statistic redundantly.
+
+Raw events:
+
+```text
+ReadingSession
+```
+
+can generate:
+
+```text
+daily minutes
+weekly minutes
+pages
+words
+sessions
+streak
+```
+
+Materialize expensive aggregates only when useful.
+
+---
+
+# 57. Streak algorithm
+
+Define precisely:
+
+```text
+Reading day =
+user completed minimum threshold
+```
+
+Example:
+
+```text
+minimum 5 minutes
+```
+
+Don't define "opened the book" as reading.
+
+Allow user setting:
+
+```text
+Streak requirement:
+5 min
+10 min
+20 min
+```
+
+---
+
+# 58. Premium UX system
+
+Create your own design tokens:
+
+```text
+ReadFlowTheme
+├── Colors
+├── Typography
+├── Shapes
+├── Spacing
+├── Elevation
+├── Motion
+└── Icons
+```
+
+Don't scatter:
+
+```kotlin
+Color(...)
+16.dp
+RoundedCornerShape(...)
+```
+
+through every screen.
+
+---
+
+# 59. Animation tokens
+
+Define:
+
+```text
+FAST
+NORMAL
+SLOW
+SPRING
+```
+
+Example:
+
+```text
+Fast = 120ms
+Normal = 220ms
+Slow = 360ms
+```
+
+These are starting points, not hard requirements.
+
+---
+
+# 60. Animation principles
+
+Use:
+
+```text
+shared element
+fade
+slide
+scale
+spring
+crossfade
+```
+
+Avoid:
+
+```text
+page transition lasting 1 second
+```
+
+The reader must remain calm.
+
+---
+
+# 61. Gesture architecture
+
+Create:
+
+```text
+ReaderGestureController
+```
+
+Responsibilities:
+
+```text
+tap
+double tap
+long press
+swipe
+pinch
+drag selection
+```
+
+Don't implement gestures separately inside every Composable.
+
+---
+
+# 62. Gesture conflict resolution
+
+Priority:
+
+```text
+Text selection
+      ↑
+Annotation selection
+      ↑
+Zoom
+      ↑
+Page swipe
+      ↑
+Reader controls
+```
+
+Gesture arbitration needs to be explicitly designed.
+
+---
+
+# 63. Accessibility
+
+Every action gets:
+
+```text
+contentDescription
+semantics
+keyboard action
+TalkBack support
+```
+
+Support:
+
+```text
+font scaling
+contrast
+reduced motion
+touch target size
+screen reader
+```
+
+---
+
+# 64. AI architecture
+
+Use:
+
+```text
+AI feature
+    ↓
+AiOrchestrator
+    ↓
+ContextBuilder
+    ↓
+Retriever
+    ↓
+AiProvider
+```
+
+Providers:
+
+```text
+LocalAiProvider
+CloudAiProvider
+```
+
+---
+
+# 65. AI tool architecture
+
+```text
+AiTool
+│
+├── SearchBook
+├── GetSelection
+├── GetChapter
+├── GetAnnotations
+├── CreateNote
+├── CreateBookmark
+├── GetProgress
+└── GenerateSummary
+```
+
+---
+
+# 66. AI permissions
+
+Read operations:
+
+```text
+allowed
+```
+
+Mutations:
+
+```text
+confirmation required
+```
+
+Destructive:
+
+```text
+always confirmation
+```
+
+Example:
+
+> "Delete all notes."
+
+Agent:
+
+```text
+This will delete 18 notes.
+
+Cancel | Confirm
+```
+
+---
+
+# 67. RAG architecture
+
+```text
+Book
+ ↓
+Text extraction
+ ↓
+Cleaning
+ ↓
+Chunking
+ ↓
+Embedding
+ ↓
+Vector store
+ ↓
+Retriever
+ ↓
+Context window
+ ↓
+LLM
+```
+
+Chunk metadata:
+
+```text
+bookId
+chapterId
+page
+startOffset
+endOffset
+text
+```
+
+This lets AI cite:
+
+```text
+Page 82
+Chapter 4
+```
+
+---
+
+# 68. AI answer format
+
+Don't return:
+
+```text
+AI says...
+```
+
+Instead:
+
+```text
+Explanation
+
+The author is arguing that...
+
+Source
+Chapter 4 · Page 82
+
+[Jump to source]
+```
+
+This makes the AI connected to the actual book.
+
+---
+
+# 69. Offline AI
+
+Keep AI modular.
+
+Possible modes:
+
+```text
+OFF
+LOCAL
+CLOUD
+ASK
+```
+
+Don't make the application depend on a cloud API for basic reading.
+
+---
+
+# 70. Privacy architecture
+
+Never store API keys in:
+
+```text
+BuildConfig
+APK
+Git repository
+```
+
+For cloud AI:
+
+```text
+Android App
+      ↓
+Your backend
+      ↓
+AI provider
+```
+
+if you need protected credentials.
+
+---
+
+# 71. Security rules
+
+Use:
+
+```text
+HTTPS
+encrypted secrets
+private app storage
+URI permissions
+least privilege
+no unnecessary permissions
+```
+
+Never ask for:
+
+```text
+MANAGE_EXTERNAL_STORAGE
+```
+
+for the normal import workflow.
+
+---
+
+# 72. Offline cache
+
+Directory:
+
+```text
+app-private/
+│
+├── books/
+├── thumbnails/
+├── annotations/
+├── crops/
+├── search/
+└── temp/
+```
+
+Implement cache cleanup.
+
+---
+
+# 73. Cache policy
+
+For example:
+
+```text
+thumbnail cache:
+persistent
+
+PDF rendered pages:
+LRU
+
+OCR intermediate:
+temporary
+
+AI cache:
+configurable
+```
+
+---
+
+# 74. Crash recovery
+
+Persist reader position periodically.
+
+Not only:
+
+```text
+on app close
+```
+
+Instead:
+
+```text
+on page change
++
+every few seconds
++
+on lifecycle pause
+```
+
+Debounce writes to avoid excessive database traffic.
+
+---
+
+# 75. Database write strategy
+
+Bad:
+
+```text
+every scroll pixel
+→ Room write
+```
+
+Good:
+
+```text
+scroll
+ ↓
+in-memory position
+ ↓
+debounce 500–1500ms
+ ↓
+Room
+```
+
+---
+
+# 76. Performance architecture
+
+Critical rule:
+
+> **No expensive I/O inside Composables.**
+
+Android's Compose guidance explicitly warns that expensive operations such as storage reads during composition can cause UI jank. ([Android Developers][7])
+
+Therefore:
+
+```text
+Composables
+    ↓
+state only
+
+Disk
+Database
+OCR
+PDF parsing
+EPUB parsing
+AI
+    ↓
+background threads
+```
+
+---
+
+# 77. Memory management
+
+For PDF pages:
+
+```text
+Bitmap cache
+ ↓
+size limited
+ ↓
+LRU eviction
+```
+
+Never:
+
+```text
+render all pages
+→ store all bitmaps
+```
+
+---
+
+# 78. Large-book strategy
+
+For a 2,000-page PDF:
+
+```text
+metadata immediately
+thumbnail immediately
+page 1 when opened
+nearby pages lazily
+text index progressively
+OCR progressively
+```
+
+Never block library display waiting for every page.
+
+---
+
+# 79. Background indexing
+
+After import:
+
+```text
+Import
+ ↓
+Library immediately available
+ ↓
+Index worker
+ ↓
+Search becomes available
+```
+
+Show:
+
+```text
+Indexing...
+82%
+```
+
+rather than blocking the user.
+
+---
+
+# 80. Error state design
+
+Every feature should have:
+
+```text
+Loading
+Success
+Empty
+Error
+Partial
+PermissionDenied
+Unsupported
+```
+
+Example:
+
+```kotlin
+sealed interface ResultState<out T> {
+    data object Loading : ResultState<Nothing>
+    data class Success<T>(val data: T) : ResultState<T>
+    data class Error(val error: AppError) : ResultState<Nothing>
+}
+```
+
+---
+
+# 81. App navigation
+
+Recommended routes:
+
+```text
+library
+book/{bookId}
+reader/{bookId}
+annotations/{bookId}
+speed/{bookId}
+goals
+goal/{goalId}
+statistics
+settings
+settings/reader
+settings/appearance
+settings/notifications
+settings/privacy
+```
+
+---
+
+# 82. Deep links
+
+Support:
+
+```text
+readflow://book/{bookId}
+readflow://book/{bookId}/page/{page}
+readflow://annotation/{annotationId}
+```
+
+Useful later for:
+
+* notifications
+* widgets
+* AI
+* sharing
+
+---
+
+# 83. Android notification deep link
+
+Notification:
+
+```text
+Read Now
+```
+
+should open:
+
+```text
+reader/{bookId}
+```
+
+not merely the home screen.
+
+---
+
+# 84. Share integration
+
+Register supported MIME types.
+
+User can:
+
+```text
+Files
+ ↓
+Share
+ ↓
+ReadFlow
+```
+
+Then:
+
+```text
+Import document
+```
+
+This is an excellent secondary import mechanism.
+
+---
+
+# 85. Widgets — later
+
+Eventually:
+
+### Reading widget
+
+```text
+Atomic Habits
+42%
+
+Continue reading →
+```
+
+### Goal widget
+
+```text
+Today's goal
+
+14 / 20 min
+```
+
+---
+
+# 86. Wearable support — later
+
+Not V1.
+
+Could eventually show:
+
+```text
+Start reading session
+Today's goal
+Reading timer
+```
+
+---
+
+# 87. Backup architecture
+
+Eventually:
+
+```text
+Export Library Metadata
+```
+
+Create:
+
+```text
+readflow-backup.json
+```
+
+containing:
+
+```text
+books metadata
+progress
+annotations
+goals
+settings
+```
+
+Do not necessarily copy original PDFs into the backup.
+
+---
+
+# 88. Annotation export
+
+This should be a major feature.
+
+Export:
+
+```text
+Markdown
+TXT
+JSON
+PDF report
+```
+
+Example:
+
+```text
+Atomic Habits
+Annotations
+
+#1 Page 24
+"..."
+
+#2 Page 37
+"..."
+
+Notes
+...
+```
+
+---
+
+# 89. AI-agent development strategy
+
+Now we get to the part you specifically asked for.
+
+Don't tell an AI coding agent:
+
+> Build the entire app.
+
+Give it **controlled engineering tickets**.
+
+---
+
+# 90. Agent 0 — system architect
+
+Prompt:
+
+```text
+You are the principal Android architect for a production-grade
+offline-first reading application.
+
+The application supports PDF, EPUB, DOC and DOCX.
+
+Do not write implementation code yet.
+
+Produce:
+1. module architecture
+2. dependency graph
+3. domain model
+4. repository interfaces
+5. document-engine abstraction
+6. annotation architecture
+7. reading-progress architecture
+8. speed-reading architecture
+9. notification architecture
+10. AI architecture
+11. testing architecture
+12. security architecture
+13. performance strategy
+
+Requirements:
+- Kotlin
+- Jetpack Compose
+- Material 3
+- Room
+- DataStore
+- Coroutines/Flow
+- WorkManager
+- Hilt
+- Android Storage Access Framework
+- offline-first
+- user-selected files only
+- no full-storage scanning
+
+Do not invent unsupported document capabilities.
+Clearly identify risks and replaceable dependencies.
+
+Return architecture only.
+```
+
+---
+
+# 91. Agent 1 — bootstrap
+
+```text
+Create the Android project according to the approved architecture.
+
+Requirements:
+- Kotlin
+- Compose
+- Material 3
+- Hilt
+- Room
+- DataStore
+- Navigation
+- Coroutines
+- WorkManager
+- unit testing
+- UI testing
+
+Create modules and package structure.
+
+Do not implement reader functionality yet.
+
+The project must compile before finishing.
+
+Run:
+./gradlew test
+./gradlew assembleDebug
+
+Fix all build errors.
+```
+
+---
+
+# 92. Agent 2 — database
+
+```text
+Implement the complete Room database.
+
+Create:
+Book
+ReadingProgress
+ReadingSession
+Annotation
+Highlight
+Note
+Bookmark
+ImageAnnotation
+CropAnnotation
+Collection
+ReadingGoal
+ReadingReminder
+ReadingStatistics
+
+Requirements:
+- UUID identifiers
+- timestamps
+- soft deletion where appropriate
+- migrations
+- foreign keys
+- indexes
+- Flow-based observation
+- DAO unit tests
+
+Do not implement UI.
+
+Run all database tests.
+```
+
+---
+
+# 93. Agent 3 — document import
+
+```text
+Implement document importing.
+
+Supported:
+PDF
+EPUB
+DOC
+DOCX
+
+Use Android Storage Access Framework.
+
+IMPORTANT:
+Never scan the user's storage.
+
+Only process documents explicitly selected by the user.
+
+Implement:
+- MIME validation
+- extension validation
+- URI permission persistence
+- duplicate detection
+- SHA-256
+- metadata extraction
+- import worker
+- thumbnail generation
+- error handling
+
+Add tests.
+```
+
+---
+
+# 94. Agent 4 — library
+
+```text
+Implement Library feature.
+
+Screens:
+Library
+Book Detail
+Collections
+
+Features:
+- continue reading
+- progress
+- thumbnails
+- search
+- filters
+- sorting
+- favorites
+- collections
+- remove from library
+- duplicate handling
+
+Use existing database and import infrastructure.
+
+Do not implement document rendering yet.
+```
+
+---
+
+# 95. Agent 5 — PDF
+
+```text
+Implement PDF support behind DocumentEngine.
+
+Do not expose PDF-specific implementation to the UI.
+
+Implement:
+- open
+- close
+- metadata
+- page count
+- rendering
+- page navigation
+- zoom
+- text selection
+- search
+- location tracking
+- OCR capability detection
+
+Use the currently appropriate AndroidX PDF implementation where practical,
+but keep the engine replaceable because dependency maturity may change.
+
+Add large-document tests.
+```
+
+---
+
+# 96. Agent 6 — EPUB
+
+```text
+Implement EPUB support behind DocumentEngine.
+
+Support:
+- EPUB2
+- EPUB3
+- metadata
+- cover
+- TOC
+- chapters
+- XHTML
+- CSS
+- images
+- fonts where supported
+- internal links
+- search
+- reading position
+- text selection
+
+Do not model EPUB as fixed PDF pages.
+
+Use chapter/CFI/text-offset style locations.
+```
+
+---
+
+# 97. Agent 7 — Word
+
+```text
+Implement DOC and DOCX support behind DocumentEngine.
+
+Support:
+- paragraphs
+- headings
+- images
+- lists
+- tables where feasible
+- text selection
+- search
+- reading position
+
+Normalize content into ReaderBlock models.
+
+Clearly identify unsupported formatting instead of silently corrupting it.
+```
+
+---
+
+# 98. Agent 8 — reader
+
+```text
+Implement professional Reader UI.
+
+Features:
+- top toolbar
+- bottom progress
+- page/scroll modes
+- next/previous
+- zoom
+- search
+- TOC
+- go-to-page where applicable
+- themes
+- typography
+- gestures
+- exact position restoration
+- lifecycle-safe progress saving
+
+Do not put disk/database logic inside Composables.
+
+Use ViewModel + StateFlow + use cases.
+```
+
+---
+
+# 99. Agent 9 — annotations
+
+```text
+Implement annotation system.
+
+Support:
+- numbered highlights
+- multiple highlight colors
+- notes
+- bookmarks
+- image attachments
+- crops
+- annotation center
+- jump to source
+- delete
+- undo
+- edit
+- export
+
+PDF coordinates must be normalized.
+
+EPUB/DOC annotations must use logical text locations.
+
+Do not store screen coordinates as persistent document coordinates.
+```
+
+---
+
+# 100. Agent 10 — speed reader
+
+```text
+Implement Speed Reading Engine.
+
+Modes:
+- RSVP
+- word group
+- phrase
+- sentence
+
+Features:
+- WPM
+- pause/resume
+- punctuation pauses
+- long-word adjustment
+- chunk sizing
+- focus point
+- progress
+- session statistics
+- return to exact normal-reader location
+
+Do not modify the source document.
+```
+
+---
+
+# 101. Agent 11 — goals/reminders
+
+```text
+Implement reading goals.
+
+Support:
+- finish book
+- pages/day
+- minutes/day
+- target date
+- selected weekdays
+- daily reminders
+- custom repeat intervals
+- streaks
+- dynamic remaining daily target
+
+Use WorkManager where appropriate.
+
+Notifications must deep-link directly to the relevant book/reader.
+```
+
+---
+
+# 102. Agent 12 — premium UX
+
+```text
+Perform a dedicated UX engineering pass.
+
+Implement:
+- Material 3
+- design tokens
+- typography
+- spacing
+- premium transitions
+- shared-element book opening
+- subtle reader controls
+- gestures
+- haptics
+- dark
+- sepia
+- AMOLED
+- accessibility
+- reduced motion
+- tablet
+- landscape
+
+Do not add animation merely for decoration.
+
+Prioritize reading clarity.
+```
+
+---
+
+# 103. Agent 13 — AI
+
+```text
+Implement AI behind an AiProvider abstraction.
+
+Features:
+- Explain selection
+- Summarize selection
+- Chapter summary
+- Ask this book
+
+Implement:
+- Text extraction
+- chunking
+- metadata
+- retrieval
+- context builder
+- provider abstraction
+- tool calling
+- permission confirmation
+
+AI must never be required for core reading.
+
+Do not send the entire book to a cloud model.
+```
+
+---
+
+# 104. Agent 14 — QA
+
+```text
+Act as a senior QA engineer.
+
+Audit the entire project.
+
+Test:
+- import
+- duplicate files
+- corrupted files
+- huge PDFs
+- scanned PDFs
+- EPUB
+- DOC
+- DOCX
+- annotations
+- crops
+- progress
+- rotation
+- process death
+- background/foreground
+- notifications
+- accessibility
+- tablet
+- landscape
+- dark mode
+- offline mode
+
+Create failures as actionable tickets.
+
+Do not modify functionality unless fixing an actual defect.
+```
+
+---
+
+# 105. Agent 15 — performance
+
+```text
+Perform a performance audit.
+
+Measure:
+- cold start
+- library loading
+- thumbnail generation
+- page rendering
+- scrolling
+- annotation rendering
+- search
+- memory
+- database writes
+- background workers
+
+Look for:
+- main-thread I/O
+- unnecessary recomposition
+- bitmap leaks
+- unbounded caches
+- excessive Room writes
+- large object retention
+
+Fix measured problems only.
+```
+
+---
+
+# 106. Agent 16 — security
+
+```text
+Perform a security audit.
+
+Check:
+- storage permissions
+- URI permissions
+- exported components
+- deep links
+- intent handling
+- API credentials
+- logging
+- cloud AI data
+- local files
+- backup behavior
+- WebView/content rendering
+- untrusted documents
+
+Do not weaken document isolation.
+```
+
+---
+
+# 107. Agent 17 — release engineer
+
+```text
+Prepare production release.
+
+Verify:
+- release build
+- R8/ProGuard
+- signing configuration
+- versioning
+- migrations
+- notification channels
+- privacy behavior
+- crash handling
+- startup
+- offline functionality
+- supported Android versions
+
+Generate:
+- release APK
+- AAB
+- release checklist
+```
+
+---
+
+# 108. Definition of Done
+
+Every feature must satisfy:
+
+```text
+Code compiles
+        ↓
+Unit tests pass
+        ↓
+UI tests pass
+        ↓
+No main-thread I/O
+        ↓
+Error states implemented
+        ↓
+Accessibility checked
+        ↓
+Rotation checked
+        ↓
+Process death checked
+        ↓
+Offline checked
+        ↓
+Performance checked
+        ↓
+Security checked
+```
+
+Only then:
+
+```text
+DONE
+```
+
+---
+
+# 109. Critical AI-agent rule
+
+Give your coding agent this permanent instruction:
+
+```text
+DO NOT rewrite working architecture simply to make the current task easier.
+
+Before modifying code:
+1. inspect existing architecture
+2. identify affected modules
+3. identify existing interfaces
+4. preserve public contracts
+5. make the smallest correct change
+6. run relevant tests
+7. run full tests before completion
+
+Never silently remove functionality.
+
+Never replace a working document engine without explicit approval.
+
+Never add a dependency without explaining why it is needed.
+```
+
+This prevents AI coding agents from progressively destroying architecture.
+
+---
+
+# 110. Git strategy
+
+Use:
+
+```text
+main
+develop
+feature/*
+fix/*
+```
+
+Commit after every completed milestone:
+
+```text
+feat(core): bootstrap architecture
+feat(database): add book schema
+feat(import): add SAF document import
+feat(reader): add PDF engine
+feat(annotation): add highlights
+feat(speed): add RSVP engine
+```
+
+Never let the agent accumulate 200 uncommitted changes.
+
+---
+
+# 111. Version roadmap
+
+I would target:
+
+### v0.1
+
+```text
+Architecture
+Database
+Import
+Library
+```
+
+### v0.2
+
+```text
+PDF
+EPUB
+DOC
+DOCX
+```
+
+### v0.3
+
+```text
+Reader
+Progress
+Search
+TOC
+```
+
+### v0.4
+
+```text
+Annotations
+Notes
+Images
+Crops
+Bookmarks
+```
+
+### v0.5
+
+```text
+Speed reading
+```
+
+### v0.6
+
+```text
+Goals
+Statistics
+Notifications
+```
+
+### v0.7
+
+```text
+Premium UX
+Tablet
+Accessibility
+```
+
+### v0.8
+
+```text
+AI
+RAG
+Ask Book
+```
+
+### v0.9
+
+```text
+Full QA
+Performance
+Security
+```
+
+### v1.0
+
+```text
+Production release
+```
+
+---
+
+# 112. What should NOT be in V1
+
+Avoid scope explosion.
+
+Don't initially add:
+
+```text
+❌ Social network
+❌ Public book sharing
+❌ Cloud storage
+❌ Subscription billing
+❌ Multi-user accounts
+❌ Web application
+❌ iOS application
+❌ Wear OS
+❌ Collaborative annotations
+❌ Complex cloud sync
+```
+
+Build the **best local reading application first**.
+
+---
+
+# 113. Final engineering architecture
+
+The finished system should ultimately resemble:
+
+```text
+                         READFLOW
+                            │
+             ┌──────────────┴──────────────┐
+             │                             │
+          LIBRARY                        READER
+             │                             │
+       ┌─────┼─────┐              ┌────────┼─────────┐
+       │     │     │              │        │         │
+     PDF   EPUB   WORD          Reader  Annotation  Speed
+       │     │     │              │        │         │
+       └─────┴─────┘              └────────┼─────────┘
+                                           │
+                                      PROGRESS
+                                           │
+                                  ┌────────┴────────┐
+                                  │                 │
+                                GOALS          STATISTICS
+                                  │
+                              REMINDERS
+                                  │
+                                  ▼
+                              AI LAYER
+                                  │
+                     ┌────────────┼────────────┐
+                     │            │            │
+                  Explain      Ask Book     Study
+                     │            │            │
+                     └────────────┼────────────┘
+                                  │
+                               RAG
+                                  │
+                         Local / Cloud AI
+```
+
+## The three architectural decisions I would lock immediately
+
+**1. Kotlin + Jetpack Compose, not Flutter.**
+
+**2. `DocumentEngine` abstraction from day one**, with PDF/EPUB/DOC/DOCX as separate implementations.
+
+**3. Annotations and reading locations must be document-coordinate/logical-location based, never screen-coordinate based.**
+
+Those three decisions will determine whether this becomes a maintainable professional application or a large prototype that becomes difficult to fix later.
+
+And the current Android stack supports the overall approach: Compose's state/UDF architecture is appropriate for the UI, Room 2.8.5 is the current stable Room line, WorkManager 2.12.0 is current for reliable deferred work, and AndroidX PDF's current beta has substantially matured with selection, OCR and annotation capabilities. ([Android Developers][2])
+
+### Next implementation artifact
+
+The next thing I would produce is the **actual project-level technical specification**, including:
+
+```text
+01. complete Gradle files
+02. exact module tree
+03. package tree
+04. Room entities
+05. Room relations
+06. DAO interfaces
+07. repository interfaces
+08. use-case list
+09. Kotlin sealed classes
+10. navigation routes
+11. Compose screen list
+12. reader-engine interfaces
+13. annotation coordinate specification
+14. PDF/EPUB/DOC/DOCX capability matrix
+15. speed-reading algorithm specification
+16. notification scheduling algorithm
+17. AI agent/tool schemas
+18. RAG data model
+19. testing matrix
+20. AI-coding-agent master prompt
+```
+
+That would be the **actual build specification** from which an AI coding agent can start creating the Android Studio project without having to make major architectural decisions itself.
+
+[1]: https://developer.android.com/jetpack/androidx/releases/room?authuser=9&utm_source=chatgpt.com "Room  |  Jetpack  |  Android Developers"
+[2]: https://developer.android.com/develop/ui/compose/architecture?authuser=3&utm_source=chatgpt.com "Compose UI Architecture  |  Jetpack Compose  |  Android Developers"
+[3]: https://developer.android.com/develop/ui/compose/layering?authuser=102&utm_source=chatgpt.com "Jetpack Compose architectural layering  |  Android Developers"
+[4]: https://developer.android.com/training/data-storage/room/accessing-data?authuser=00&utm_source=chatgpt.com "Access data using Room DAOs  |  App data and files  |  Android Developers"
+[5]: https://developer.android.com/jetpack/androidx/releases/work?utm_source=chatgpt.com "WorkManager  |  Jetpack  |  Android Developers"
+[6]: https://developer.android.com/jetpack/androidx/releases/pdf?utm_source=chatgpt.com "pdf  |  Jetpack  |  Android Developers"
+[7]: https://developer.android.com/develop/ui/compose/mental-model?utm_source=chatgpt.com "Thinking in Compose  |  Jetpack Compose  |  Android Developers"

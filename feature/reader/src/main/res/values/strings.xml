@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_page_of">Page %1$d of %2$d</string>
+    <string name="reader_percent">%1$d%%</string>
+    <string name="reader_pages_left">%1$d left</string>
+    <string name="reader_open_annotations">All annotations</string>
+    <string name="reader_speed_reading">Speed reading</string>
+    <string name="reader_previous_page">Previous page</string>
+    <string name="reader_next_page">Next page</string>
+    <string name="reader_open_menu">More options</string>
+    <string name="reader_open_book">Reading %1$s</string>
+    <string name="reader_unsupported_format">This format can\'t be opened yet.</string>
+    <string name="reader_retry">Try again</string>
+    <string name="reader_loading">Opening book…</string>
+    <string name="reader_close_reader">Back to library</string>
+</resources>

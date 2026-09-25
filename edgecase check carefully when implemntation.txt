@@ -1,0 +1,2700 @@
+Yes. For this application, the AI coding agent needs a **non-negotiable production guardrail specification**. Otherwise an agent will commonly take shortcuts such as scanning storage, treating EPUB like PDF, storing screen coordinates for highlights, rendering entire PDFs into memory, silently dropping DOCX formatting, or creating notifications that break after reboot.
+
+Below is the **Edge-Case & Production-Safety Master Specification** I would put in the agent's permanent project instructions.
+
+# ReadFlow — Production Edge-Case & AI Coding-Agent Guardrail Specification
+
+## 0. Absolute Engineering Rule
+
+The application must be treated as a production-grade Android reading platform.
+
+The agent MUST NOT:
+
+* take shortcuts that compromise correctness
+* silently drop document content
+* silently modify original user documents
+* scan the user's entire storage
+* assume PDF/EPUB/DOC/DOCX behave identically
+* store screen coordinates as permanent annotation coordinates
+* load an entire large document into memory
+* perform disk/database/network operations on the main thread
+* silently fail
+* silently discard unsupported content
+* fabricate metadata
+* lose reading progress
+* lose annotations
+* delete user files without explicit confirmation
+* introduce a dependency without evaluating licensing, maintenance, size and security
+* replace an existing document engine merely because another library is easier
+* remove existing functionality to make a feature easier
+* claim a feature is supported unless it has been tested
+
+When uncertain, the agent must STOP, identify the ambiguity, and document the required engineering decision rather than guessing.
+
+---
+
+# 1. File Import — Absolute Rules
+
+## 1.1 Never scan all device storage
+
+The application MUST NOT automatically:
+
+* scan `/storage/emulated/0`
+* recursively scan Downloads
+* recursively scan Documents
+* scan DCIM
+* enumerate all PDFs
+* enumerate all EPUBs
+* enumerate all DOC/DOCX files
+
+The normal workflow is:
+
+User → Android document picker → explicitly selected document → application.
+
+---
+
+## 1.2 Only user-selected files
+
+The application may process a document only when:
+
+* the user explicitly selected it
+* the operating system provided a valid URI
+* the app has valid permission to access it
+
+Never infer permission from the file extension.
+
+---
+
+## 1.3 URI permission failures
+
+The app must handle:
+
+* URI permission revoked
+* URI no longer accessible
+* provider unavailable
+* file moved
+* file deleted
+* cloud provider offline
+* temporary provider failure
+* permission denied
+* URI points to unsupported content
+
+Never crash.
+
+Display an actionable error.
+
+---
+
+## 1.4 File extension cannot determine format alone
+
+Do not assume:
+
+`.pdf` = valid PDF
+
+`.epub` = valid EPUB
+
+`.docx` = valid DOCX
+
+The actual file content must be validated.
+
+A malicious or incorrectly renamed file must not crash the parser.
+
+---
+
+# 2. File Import Edge Cases
+
+The agent MUST test:
+
+* zero-byte file
+* extremely small file
+* extremely large file
+* truncated file
+* corrupted file
+* malformed file
+* renamed file
+* unsupported MIME type
+* incorrect MIME type
+* missing MIME type
+* duplicate file
+* same filename but different content
+* same content but different filename
+* Unicode filename
+* emoji filename
+* very long filename
+* filename containing spaces
+* filename containing symbols
+* filename containing RTL characters
+* filename with multiple extensions
+* filename with no extension
+* temporary file
+* cloud-backed file
+* file provider that cannot seek
+* provider that fails midway through reading
+
+---
+
+# 3. Duplicate Detection
+
+The app MUST distinguish:
+
+### Same filename
+
+Not necessarily duplicate.
+
+### Same content hash
+
+Potential exact duplicate.
+
+### Same title
+
+Not necessarily duplicate.
+
+### Same book with different edition
+
+Must be allowed.
+
+Never automatically merge books solely because titles match.
+
+---
+
+# 4. Original File Protection
+
+The original user document must never be modified unless the user explicitly invokes an operation designed to modify/export a document.
+
+Annotations should normally be stored as application metadata.
+
+For example:
+
+Original:
+
+`book.pdf`
+
+Application:
+
+`annotation #7`
+
+Do not rewrite `book.pdf` just because the user highlights text.
+
+---
+
+# 5. Removing a Book
+
+"Remove from library" MUST NOT automatically mean "delete original file."
+
+Provide clear semantics:
+
+* Remove from library
+* Delete application-generated data
+* Optionally delete an imported application copy, if one exists
+
+Never delete the user's original document without explicit confirmation.
+
+---
+
+# 6. Application Data vs Original Documents
+
+Keep these concepts separate:
+
+Original document
+Application metadata
+Annotations
+Generated thumbnails
+OCR data
+Search index
+AI embeddings
+Temporary rendering cache
+
+Deleting one must not accidentally delete another.
+
+---
+
+# 7. PDF Edge Cases
+
+The PDF engine MUST account for:
+
+* one-page PDFs
+* thousands-of-page PDFs
+* blank pages
+* landscape pages
+* portrait pages
+* mixed page orientations
+* different page sizes
+* A4
+* Letter
+* Legal
+* custom dimensions
+* rotated pages
+* crop boxes
+* media boxes
+* trim boxes
+* bleed boxes
+* malformed page trees
+* encrypted PDFs
+* password-protected PDFs
+* PDFs with permissions restrictions
+* scanned PDFs
+* text PDFs
+* image-heavy PDFs
+* vector-heavy PDFs
+* transparent objects
+* embedded fonts
+* missing fonts
+* unusual encodings
+* ligatures
+* vertical text
+* multi-column layouts
+* tables
+* footnotes
+* headers
+* footers
+* annotations already embedded in the PDF
+* hyperlinks
+* internal links
+* external links
+* bookmarks/outlines
+* forms
+* signatures
+* attachments
+* multimedia
+* malformed annotations
+* very high-resolution images
+
+The app MUST NOT assume every PDF contains selectable text.
+
+---
+
+# 8. PDF Rendering Memory Rules
+
+NEVER render every page into memory.
+
+For large PDFs:
+
+Current page
++
+small prefetch window
++
+bounded cache
+
+must be used.
+
+The cache must have:
+
+* maximum item count
+* maximum memory budget
+* eviction strategy
+* lifecycle cleanup
+
+A 2,000-page PDF must not create 2,000 page bitmaps.
+
+---
+
+# 9. PDF Rotation
+
+The application must correctly handle:
+
+* device rotation
+* page rotation
+* mixed page rotation
+* orientation changes during zoom
+* orientation changes during selection
+* orientation changes while annotation toolbar is open
+
+The annotation must remain attached to the document, not the screen.
+
+---
+
+# 10. PDF Zoom
+
+Test:
+
+* minimum zoom
+* maximum zoom
+* rapid pinch
+* double-tap zoom
+* zoom while changing page
+* zoom while selecting text
+* zoom while annotating
+* zoom after rotation
+* zoom restoration
+
+Prevent infinite zoom values.
+
+Prevent negative/NaN/Infinity scale values.
+
+---
+
+# 11. PDF Text Selection
+
+Test:
+
+* one character
+* one word
+* sentence
+* multiple lines
+* multiple paragraphs
+* selection across columns
+* selection near page boundary
+* selection near bottom of page
+* selection after zoom
+* selection after rotation
+* selection on OCR text
+* selection containing punctuation
+* selection containing Unicode
+* selection containing emojis
+* selection containing RTL text
+
+---
+
+# 12. PDF Highlight Coordinates
+
+Never store:
+
+`screenX`
+
+`screenY`
+
+as permanent annotation coordinates.
+
+Use document/page coordinates or normalized document coordinates.
+
+The annotation must survive:
+
+* phone resolution changes
+* tablet
+* landscape
+* portrait
+* zoom
+* font/display scaling
+* device density changes
+
+---
+
+# 13. PDF OCR
+
+Scanned PDFs may contain no text layer.
+
+The application must distinguish:
+
+```text
+Selectable PDF
+```
+
+from:
+
+```text
+Image-only PDF
+```
+
+OCR must be:
+
+* optional where appropriate
+* cancellable
+* background processed
+* progress-aware
+* failure-safe
+* memory bounded
+
+OCR failure must not make the PDF unreadable.
+
+---
+
+# 14. OCR Edge Cases
+
+Test:
+
+* poor-quality scans
+* skewed pages
+* rotated scans
+* handwritten content
+* multiple languages
+* mixed languages
+* low contrast
+* dark background
+* noisy scans
+* very large scanned pages
+* blank scans
+
+Never claim OCR text is guaranteed to be accurate.
+
+---
+
+# 15. EPUB Absolute Rule
+
+EPUB MUST NOT be treated as a PDF.
+
+EPUB is generally reflowable.
+
+The app must not permanently assume:
+
+`page 107`
+
+is a universal stable EPUB location.
+
+Use a logical location model such as:
+
+* spine/chapter
+* CFI or equivalent
+* text offset
+* reading progression
+
+---
+
+# 16. EPUB Edge Cases
+
+Test:
+
+* EPUB 2
+* EPUB 3
+* missing cover
+* malformed OPF
+* missing manifest item
+* broken spine
+* missing chapter
+* invalid XHTML
+* complex CSS
+* embedded fonts
+* missing fonts
+* images
+* SVG
+* tables
+* footnotes
+* endnotes
+* internal links
+* external links
+* anchors
+* RTL books
+* vertical writing where supported
+* multilingual books
+* large images
+* very large EPUBs
+* nested folders
+* unusual filenames
+* DRM-protected EPUB
+
+DRM-protected content must not be bypassed.
+
+---
+
+# 17. EPUB CSS
+
+Do not assume CSS is simple.
+
+Account for:
+
+* margins
+* padding
+* font-size
+* line-height
+* columns
+* floats
+* images
+* display modes
+* page breaks
+* widows/orphans where supported
+* writing direction
+
+Unsupported CSS must degrade gracefully rather than destroying the document.
+
+---
+
+# 18. EPUB Reflow
+
+Changing:
+
+* font size
+* font family
+* margins
+* line spacing
+* orientation
+* device size
+
+may change pagination.
+
+Therefore EPUB progress must not depend solely on visual page number.
+
+After typography changes, restore the closest logical reading position.
+
+---
+
+# 19. EPUB Annotation Edge Cases
+
+Annotations must survive:
+
+* font-size changes
+* device rotation
+* margin changes
+* theme changes
+* different screen sizes
+* reflow
+* reopening application
+
+Use text/location information rather than only visual coordinates.
+
+---
+
+# 20. DOC/DOCX Edge Cases
+
+Test:
+
+* old `.doc`
+* `.docx`
+* empty document
+* corrupted document
+* tables
+* nested tables
+* images
+* captions
+* headers
+* footers
+* page breaks
+* section breaks
+* multiple sections
+* different margins
+* different orientations
+* headings
+* numbered lists
+* bullets
+* hyperlinks
+* footnotes
+* endnotes
+* Unicode
+* RTL
+* embedded fonts
+* missing fonts
+* tracked changes
+* comments
+* unsupported Office features
+
+Never silently claim full Word rendering fidelity if the engine doesn't provide it.
+
+---
+
+# 21. DOC/DOCX Pagination
+
+Do not assume page numbers are identical across:
+
+* Android devices
+* fonts
+* screen sizes
+* rendering engines
+* font scaling
+
+If pagination is dynamically calculated, use a logical reading location as the canonical position.
+
+---
+
+# 22. Unsupported Document Features
+
+If something cannot be rendered correctly:
+
+BAD:
+
+Silently omit it.
+
+GOOD:
+
+```text
+Some advanced document formatting could not be reproduced exactly.
+```
+
+The app should preserve the underlying source.
+
+---
+
+# 23. Reader Position
+
+The app must preserve the user's reading location after:
+
+* app close
+* app crash
+* phone restart
+* process death
+* backgrounding
+* orientation change
+* theme change
+* font change
+* reopening the book
+
+Do not rely only on an in-memory variable.
+
+---
+
+# 24. Progress Calculation
+
+Never assume:
+
+```text
+currentPage / totalPages
+```
+
+works for every format.
+
+PDF:
+
+Page-based progress can be used.
+
+EPUB:
+
+Logical location/progression.
+
+DOC/DOCX:
+
+Logical document position, with rendered-page information only where reliable.
+
+---
+
+# 25. Progress Edge Cases
+
+Test:
+
+* empty document
+* one-page document
+* first page
+* last page
+* page 0
+* page > total pages
+* negative page
+* 0% progress
+* 100% progress
+* progress >100%
+* progress <0%
+* reopened book
+* completed book reopened
+* document changed externally
+
+Clamp invalid values.
+
+---
+
+# 26. Completion Logic
+
+Define exactly when a book becomes:
+
+`COMPLETED`
+
+Do not mark it completed merely because the user opened the last page.
+
+For example, use a configurable completion threshold near the end of the document.
+
+If the user deliberately marks it complete, store that separately.
+
+---
+
+# 27. Reading Session Edge Cases
+
+Handle:
+
+* app opened for 1 second
+* app opened but user does not read
+* screen locked
+* phone call
+* notification overlay
+* split screen
+* app backgrounded
+* app killed
+* user changes book
+* user switches speed mode
+* user seeks backwards
+
+Don't count every foreground second as genuine reading time.
+
+---
+
+# 28. Annotation Numbering
+
+Numbers must remain deterministic.
+
+Do not randomly regenerate annotation numbers.
+
+Do not reuse a deleted annotation number unless the product specification explicitly requires it.
+
+References such as:
+
+`Highlight #17`
+
+must remain understandable.
+
+---
+
+# 29. Highlight Edge Cases
+
+Test:
+
+* one word
+* multiple words
+* multi-line
+* multi-page
+* selection at page boundary
+* selection containing Unicode
+* selection containing emojis
+* selection containing RTL text
+* selection after zoom
+* selection after reflow
+* selection after rotation
+* duplicate highlight
+* overlapping highlights
+
+---
+
+# 30. Overlapping Highlights
+
+The app must have a defined policy for:
+
+```text
+Highlight A
+───────────────
+       Highlight B
+       ───────────────
+```
+
+Possible behaviors:
+
+* allow
+* merge
+* warn
+
+Choose explicitly.
+
+Never accidentally overwrite one annotation with another.
+
+---
+
+# 31. Notes
+
+Notes must survive:
+
+* rotation
+* app restart
+* database migration
+* book reopening
+* document reflow
+
+Auto-save should be considered.
+
+If the user leaves an unsaved note, provide a safe recovery mechanism.
+
+---
+
+# 32. Image Annotations
+
+Test:
+
+* very large image
+* huge resolution
+* tiny image
+* transparent image
+* unsupported format
+* EXIF rotation
+* corrupted image
+* insufficient storage
+
+Images must be resized/compressed appropriately.
+
+Never keep enormous original bitmaps in memory unnecessarily.
+
+---
+
+# 33. Crop Edge Cases
+
+Test:
+
+* crop at page edge
+* tiny crop
+* full-page crop
+* crop after zoom
+* crop after rotation
+* crop while document changes
+* crop selection outside bounds
+
+Clamp crop rectangle to the document bounds.
+
+Never allow negative dimensions.
+
+---
+
+# 34. Annotation Deletion
+
+Deletion must:
+
+* require confirmation when appropriate
+* update UI immediately
+* update database
+* clean associated image files
+* support undo
+* not delete original document content
+
+If deleting an annotation with an image, make sure orphaned image files are cleaned eventually.
+
+---
+
+# 35. Search Edge Cases
+
+Test:
+
+* empty query
+* whitespace query
+* very long query
+* Unicode
+* case differences
+* punctuation
+* partial word
+* exact phrase
+* multiple matches
+* no matches
+* OCR text
+* EPUB text
+* DOCX text
+
+Search must never crash on malformed extracted text.
+
+---
+
+# 36. Search Index
+
+The search index must be rebuildable.
+
+If:
+
+```text
+database = healthy
+index = corrupted
+```
+
+the application must be able to recreate the index.
+
+Never make the search index the only source of truth.
+
+---
+
+# 37. Collections
+
+Handle:
+
+* empty collection
+* duplicate book assignment
+* deleted book
+* renamed collection
+* very long collection name
+* Unicode collection name
+* collection containing hundreds/thousands of books
+
+Deleting a collection must not delete books.
+
+---
+
+# 38. Favorites
+
+Favorite state belongs to the application.
+
+It must not alter the original document.
+
+---
+
+# 39. Reading Goals
+
+Handle:
+
+* target date in past
+* target date today
+* target date far future
+* zero pages remaining
+* zero days remaining
+* leap year
+* month boundary
+* year boundary
+* daylight saving changes
+* timezone changes
+* device clock changes
+
+Never divide by zero.
+
+---
+
+# 40. Goal Mathematics
+
+Never produce:
+
+```text
+NaN
+Infinity
+-5 pages/day
+```
+
+Clamp and explicitly handle impossible goals.
+
+Example:
+
+```text
+Book already complete
+```
+
+should not calculate:
+
+```text
+-4 pages/day
+```
+
+---
+
+# 41. Reminder Edge Cases
+
+Handle:
+
+* notification permission denied
+* notification permission later granted
+* reminder disabled
+* reminder edited
+* reminder deleted
+* device reboot
+* timezone change
+* daylight saving transition
+* selected weekdays
+* duplicate reminders
+* invalid time
+* app updated
+* app restored from backup
+
+After reboot/update, reminders should be reconciled.
+
+---
+
+# 42. Notification Rules
+
+Never send duplicate notifications because:
+
+* worker retried
+* device rebooted
+* timezone changed
+* app updated
+
+Use unique work/identifiers.
+
+---
+
+# 43. Notification Permission
+
+If notifications are unavailable:
+
+Do not pretend the reminder was scheduled.
+
+Explain:
+
+```text
+Notifications are disabled.
+Enable them in Android settings to receive reading reminders.
+```
+
+---
+
+# 44. Timezone
+
+Store appropriate timestamps in a consistent representation.
+
+Display according to the user's current timezone.
+
+Don't permanently assume:
+
+```text
+America/New_York
+```
+
+or:
+
+```text
+Asia/Kolkata
+```
+
+unless explicitly selected by the user.
+
+---
+
+# 45. Date Calculations
+
+Test:
+
+* midnight
+* end of month
+* leap day
+* year change
+* timezone crossing
+* daylight saving transition
+* device clock moved backwards
+
+Use proper date/time APIs.
+
+Do not manually calculate dates with milliseconds when calendar semantics are required.
+
+---
+
+# 46. Speed Reading Edge Cases
+
+Test:
+
+* empty text
+* one word
+* one sentence
+* huge paragraph
+* very long word
+* punctuation
+* quotations
+* abbreviations
+* decimals
+* URLs
+* email addresses
+* hyphenated words
+* Unicode
+* emojis
+* RTL text
+* multiple languages
+
+---
+
+# 47. Speed Reading WPM
+
+Never allow:
+
+```text
+0 WPM
+negative WPM
+NaN WPM
+Infinity WPM
+```
+
+unless representing a special UI state.
+
+---
+
+# 48. Speed Reader Position
+
+When entering speed mode:
+
+```text
+normal reader position
+        ↓
+speed reader
+```
+
+When exiting:
+
+```text
+speed reader position
+        ↓
+normal reader
+```
+
+must restore the correct logical position.
+
+Never lose the user's place.
+
+---
+
+# 49. Speed Reader Interruptions
+
+Handle:
+
+* phone call
+* notification
+* screen lock
+* app background
+* Bluetooth event
+* audio focus changes if audio is later supported
+
+Pause safely.
+
+---
+
+# 50. Speed Reader Accuracy
+
+Never silently skip words because of:
+
+* parser bugs
+* tokenizer bugs
+* unsupported characters
+* line breaks
+* OCR extraction errors
+
+The text pipeline should be testable independently.
+
+---
+
+# 51. AI Safety
+
+AI must never:
+
+* delete a book without confirmation
+* delete annotations without confirmation
+* overwrite notes without confirmation
+* modify original documents
+* expose private book content unnecessarily
+* send the entire book to a cloud provider when only a selection is needed
+* fabricate citations
+* claim a page contains text it doesn't contain
+
+---
+
+# 52. AI Context
+
+When answering questions about a book, the AI should distinguish:
+
+```text
+Directly retrieved text
+AI interpretation
+General knowledge
+```
+
+If the requested information cannot be found:
+
+```text
+I couldn't find this information in the available book content.
+```
+
+Never invent it.
+
+---
+
+# 53. AI Tool Permissions
+
+Separate:
+
+READ tools
+
+from:
+
+WRITE tools
+
+from:
+
+DESTRUCTIVE tools.
+
+Example:
+
+```text
+ReadBook
+SearchBook
+GetSelection
+```
+
+can be automatic.
+
+```text
+CreateNote
+CreateBookmark
+```
+
+should require confirmation depending on user settings.
+
+```text
+DeleteBook
+DeleteAllAnnotations
+```
+
+must require explicit confirmation.
+
+---
+
+# 54. AI Network Failure
+
+If AI network access fails:
+
+The reader must continue functioning normally.
+
+Never block:
+
+* PDF reading
+* EPUB reading
+* annotations
+* progress
+* speed reading
+
+because AI is unavailable.
+
+---
+
+# 55. Offline Mode
+
+Test the entire application with airplane mode enabled.
+
+The following must still work:
+
+* library
+* document opening
+* progress
+* annotations
+* bookmarks
+* search after indexing
+* speed reading
+* goals
+* local notifications where scheduled
+* statistics
+
+---
+
+# 56. Database Migration
+
+Every schema change must have:
+
+* migration
+* migration test
+* backward compatibility consideration
+* backup/recovery consideration
+
+Never simply delete the database during development and call the production problem solved.
+
+---
+
+# 57. App Upgrade
+
+Test:
+
+```text
+v0.1 database
+ ↓
+v0.2
+ ↓
+v0.3
+ ↓
+...
+```
+
+Existing:
+
+* books
+* annotations
+* progress
+* goals
+* reminders
+
+must survive upgrades.
+
+---
+
+# 58. Process Death
+
+Android can kill the application process.
+
+Test:
+
+1. open book
+2. navigate
+3. highlight
+4. background app
+5. kill process
+6. reopen
+
+The application must restore a safe state.
+
+---
+
+# 59. Rotation
+
+Every major screen must survive:
+
+```text
+portrait
+→
+landscape
+→
+portrait
+```
+
+without:
+
+* losing text selection
+* losing note text
+* losing page position
+* duplicate navigation
+* duplicate database writes
+
+---
+
+# 60. Multi-window
+
+Test Android split-screen.
+
+The reader must not assume the screen always has phone dimensions.
+
+---
+
+# 61. Tablet
+
+Test:
+
+* small tablet
+* large tablet
+* landscape tablet
+* portrait tablet
+
+Reader should support:
+
+* larger margins
+* optional two-page mode
+* annotation panel
+* navigation rail where appropriate
+
+---
+
+# 62. Foldables
+
+Do not assume a single continuous screen.
+
+The architecture should tolerate:
+
+* configuration changes
+* changing available width
+* posture changes
+
+---
+
+# 63. Accessibility
+
+Test:
+
+* TalkBack
+* font scaling
+* display scaling
+* high contrast
+* reduced motion
+* keyboard navigation
+* touch exploration
+
+Do not communicate state through color alone.
+
+Example:
+
+A yellow highlight should still have semantic information.
+
+---
+
+# 64. Dark Mode
+
+Test:
+
+* light
+* dark
+* AMOLED
+* system theme switching while reader is open
+
+Annotation colors must remain distinguishable.
+
+---
+
+# 65. Theme Changes
+
+Changing theme must not:
+
+* reload entire document unnecessarily
+* lose selection
+* lose position
+* recreate expensive document engine state unnecessarily
+
+---
+
+# 66. Memory Pressure
+
+Test under constrained devices.
+
+The app must gracefully recover from:
+
+* bitmap allocation failures
+* page rendering failures
+* low-memory conditions
+* large image documents
+
+Never crash simply because a document is large.
+
+---
+
+# 67. Storage Full
+
+Handle:
+
+* thumbnail cannot be written
+* annotation image cannot be saved
+* OCR cannot write cache
+* database cannot grow
+
+The user must receive an actionable error.
+
+---
+
+# 68. Cache Corruption
+
+Caches must be disposable.
+
+If cache becomes corrupted:
+
+```text
+delete cache
+rebuild
+continue
+```
+
+Never make the only copy of important application state a cache.
+
+---
+
+# 69. Temporary Files
+
+Every temporary operation must have cleanup.
+
+Examples:
+
+* OCR temporary files
+* imported temporary files
+* rendered pages
+* crop staging
+* image processing
+
+On crash, stale temp files must eventually be cleaned.
+
+---
+
+# 70. Lifecycle
+
+Test:
+
+* onCreate
+* onStart
+* onResume
+* onPause
+* onStop
+* process death
+* restore
+
+No reader state should depend solely on lifecycle callbacks firing perfectly.
+
+---
+
+# 71. Concurrent Operations
+
+Prevent race conditions such as:
+
+```text
+Import book
++
+Delete book
+```
+
+at the same time.
+
+Also:
+
+```text
+Annotation save
++
+Book removal
+```
+
+and:
+
+```text
+Search indexing
++
+Book deletion
+```
+
+Use appropriate transactions/state management.
+
+---
+
+# 72. Rapid User Actions
+
+Test:
+
+* rapidly tapping Next
+* rapidly tapping Previous
+* rapidly pressing Bookmark
+* rapidly pressing Highlight
+* rapidly opening/closing reader
+* rapidly switching books
+* repeatedly saving notes
+
+Debounce or serialize where necessary.
+
+Never create 15 duplicate bookmarks because the user tapped 15 times.
+
+---
+
+# 73. Navigation Race Conditions
+
+Prevent:
+
+```text
+Book A
+→
+Book B
+→
+Book A
+```
+
+from causing asynchronous data from B to appear inside A.
+
+Every asynchronous result must be scoped to the correct book/request.
+
+---
+
+# 74. Background Worker Race Conditions
+
+Example:
+
+```text
+Book imported
+ ↓
+Index worker starts
+ ↓
+User deletes book
+ ↓
+Worker finishes
+```
+
+The worker must detect that the book no longer exists and stop safely.
+
+---
+
+# 75. Database Consistency
+
+Never create:
+
+```text
+annotation row
+```
+
+without ensuring its associated book exists.
+
+Use foreign keys and transactions.
+
+---
+
+# 76. Orphaned Data
+
+Periodically detect:
+
+* annotations without books
+* images without annotations
+* crops without annotations
+* collections referencing deleted books
+* search index records without books
+* progress records without books
+
+Clean safely.
+
+---
+
+# 77. File Orphans
+
+Application storage must periodically detect files that have no database reference.
+
+Do not immediately delete unknown files.
+
+Use:
+
+```text
+candidate orphan
+→ verification
+→ cleanup
+```
+
+to prevent data loss.
+
+---
+
+# 78. External File Changes
+
+The user may replace or modify the original file outside the application.
+
+Detect when possible.
+
+If content changes:
+
+```text
+The document has changed since it was added.
+```
+
+Do not blindly apply old coordinates to a completely different document.
+
+---
+
+# 79. Content Hash Changes
+
+If the original file's hash changes:
+
+```text
+old document
+≠
+new document
+```
+
+Treat it as a version/content-change event.
+
+Annotation compatibility must be evaluated.
+
+---
+
+# 80. Annotation Versioning
+
+For advanced production support, associate annotations with:
+
+```text
+document content hash
+```
+
+This allows the application to determine whether an annotation belongs to the same document version.
+
+---
+
+# 81. Import Cancellation
+
+User must be able to cancel a large import/indexing task.
+
+Cancellation must:
+
+* stop background work
+* clean temporary files
+* not leave half-created database state
+* leave the app usable
+
+---
+
+# 82. App Uninstall/Reinstall
+
+Understand that normal application-private data is removed on uninstall.
+
+If backup/export is supported, it must be explicit and documented.
+
+Never assume application data survives uninstall.
+
+---
+
+# 83. Backup/Restore
+
+If Android backup is enabled, ensure sensitive data and large document copies are treated intentionally.
+
+Do not accidentally backup:
+
+* enormous rendered-page caches
+* temporary files
+* unnecessary AI embeddings
+
+---
+
+# 84. Security — Untrusted Documents
+
+Documents are untrusted input.
+
+The parser must assume:
+
+```text
+PDF = untrusted
+EPUB = untrusted
+DOCX = untrusted
+```
+
+Never execute embedded document content as application code.
+
+External links should require deliberate user interaction.
+
+---
+
+# 85. External Links
+
+A book may contain:
+
+```text
+https://example.com
+```
+
+Do not automatically open it.
+
+Use a safe confirmation/open action.
+
+---
+
+# 86. Malicious Document Handling
+
+The application must not trust:
+
+* embedded scripts
+* malformed XML
+* malicious ZIP structures
+* path traversal entries
+* decompression bombs
+* enormous embedded resources
+
+EPUB/DOCX are ZIP/container-based formats, so extraction paths must be sanitized.
+
+Never allow:
+
+```text
+../../../../some-sensitive-location
+```
+
+to escape the application's controlled directory.
+
+---
+
+# 87. ZIP Bomb Protection
+
+For ZIP-based documents:
+
+Track:
+
+```text
+compressed size
+uncompressed size
+file count
+nested depth
+```
+
+Do not blindly extract unlimited content.
+
+---
+
+# 88. XML Security
+
+For XML-based document formats, disable dangerous external entity/network behavior where the parser allows configuration.
+
+Documents should not cause arbitrary network requests.
+
+---
+
+# 89. Web Rendering Security
+
+If EPUB/XHTML rendering uses WebView or another browser-like component:
+
+* disable unnecessary capabilities
+* isolate content
+* prevent unintended file access
+* control navigation
+* control external URLs
+* avoid exposing application interfaces to untrusted content
+
+---
+
+# 90. Logging
+
+Never log:
+
+* complete book contents
+* private notes
+* AI prompts containing private text
+* API secrets
+* authentication tokens
+* full file paths if unnecessary
+
+Production logs should be minimal and privacy-conscious.
+
+---
+
+# 91. Analytics
+
+If analytics are added:
+
+Do not collect book contents.
+
+Do not collect annotation text.
+
+Do not collect private notes.
+
+Do not collect unnecessary document filenames.
+
+Analytics should be opt-in/appropriately disclosed according to the product's privacy requirements.
+
+---
+
+# 92. Crash Reporting
+
+Crash reports must avoid attaching:
+
+* document contents
+* note text
+* private annotations
+* full sensitive paths
+
+Use sanitized metadata.
+
+---
+
+# 93. Battery
+
+Avoid:
+
+* constant polling
+* continuous background OCR
+* continuous database writes
+* unnecessary page rendering
+* infinite Flow collectors
+* CPU-heavy AI tasks without user action
+
+---
+
+# 94. Network
+
+Core reading must not unexpectedly consume network data.
+
+If cloud AI is enabled:
+
+Clearly indicate network use.
+
+---
+
+# 95. Large Book Import
+
+For a 1GB document:
+
+The UI must remain responsive.
+
+Show:
+
+```text
+Importing...
+Preparing document
+Generating preview
+Indexing text
+```
+
+Never freeze the UI.
+
+---
+
+# 96. Progress During Import
+
+Progress must not lie.
+
+If the exact percentage cannot be calculated:
+
+Use:
+
+```text
+Preparing...
+```
+
+rather than:
+
+```text
+87%
+```
+
+with invented values.
+
+---
+
+# 97. Thumbnail Generation
+
+If thumbnail generation fails:
+
+Do not fail the entire book import.
+
+Fallback:
+
+```text
+generic format-specific cover
+```
+
+The book remains readable.
+
+---
+
+# 98. Metadata
+
+Metadata may be missing.
+
+Never assume:
+
+* author exists
+* title exists
+* publisher exists
+* cover exists
+* date exists
+
+Fallback intelligently:
+
+```text
+filename
+```
+
+for missing title.
+
+---
+
+# 99. Unicode
+
+The entire application must support Unicode.
+
+Test:
+
+* accented characters
+* Chinese
+* Japanese
+* Korean
+* Arabic
+* Hebrew
+* Hindi
+* Telugu
+* Tamil
+* emoji
+* combining characters
+* RTL/LTR mixed content
+
+Never assume ASCII.
+
+---
+
+# 100. RTL
+
+Support books containing RTL content.
+
+Do not hardcode:
+
+```text
+left = previous
+right = next
+```
+
+without considering reading direction.
+
+---
+
+# 101. Fonts
+
+Missing font fallback must be graceful.
+
+Never crash because a book references an unavailable font.
+
+---
+
+# 102. Very Long Text
+
+Do not create a single enormous UI text object containing an entire book.
+
+Chunk content.
+
+This protects:
+
+* memory
+* Compose performance
+* layout performance
+
+---
+
+# 103. Compose Performance
+
+Watch for:
+
+* unnecessary recomposition
+* unstable parameters
+* huge lists
+* rendering entire books
+* bitmap recreation
+* state stored incorrectly
+* expensive calculations during composition
+
+Use profiling rather than guessing.
+
+---
+
+# 104. Main Thread Rule
+
+Never perform these directly on the main thread:
+
+* PDF parsing
+* EPUB extraction
+* DOC parsing
+* hashing huge files
+* OCR
+* image compression
+* database-heavy operations
+* AI requests
+* full-text indexing
+
+---
+
+# 105. Error Messages
+
+Never show:
+
+```text
+Exception: java.lang.IllegalStateException...
+```
+
+to normal users.
+
+Map internal failures to understandable messages.
+
+---
+
+# 106. Developer Diagnostics
+
+Create an internal diagnostics screen/debug mode:
+
+```text
+Document engine
+Database
+Storage
+Cache
+OCR
+Search index
+Notifications
+AI provider
+```
+
+This is extremely useful during production support.
+
+---
+
+# 107. Feature Flags
+
+Use feature flags for risky features:
+
+```text
+PDF_NEW_ENGINE
+EPUB_NEW_LAYOUT
+OCR
+AI
+SPEED_ADAPTIVE
+TWO_PAGE_MODE
+```
+
+This allows gradual rollout.
+
+---
+
+# 108. Dependency Rules
+
+Before adding a library, agent must evaluate:
+
+* license
+* maintenance
+* security history
+* Android compatibility
+* APK size
+* transitive dependencies
+* performance
+* API stability
+* offline behavior
+
+No random GitHub dependency just because it solves one issue.
+
+---
+
+# 109. Licensing
+
+Before release, audit:
+
+* PDF libraries
+* EPUB libraries
+* DOC/DOCX libraries
+* OCR libraries
+* fonts
+* icons
+* AI SDKs
+* image libraries
+
+Keep a third-party license inventory.
+
+---
+
+# 110. No Fake Features
+
+The agent must never create a UI button labeled:
+
+```text
+OCR
+AI
+EPUB
+DOCX
+Cloud Sync
+```
+
+unless the underlying feature actually works.
+
+A disabled/unfinished feature must be explicitly marked or hidden behind a feature flag.
+
+---
+
+# 111. No Silent Fallback
+
+If PDF text selection isn't available:
+
+Do not silently pretend selection succeeded.
+
+If EPUB annotation is approximate:
+
+Tell the user or design the system to preserve it accurately.
+
+---
+
+# 112. Production Test Matrix
+
+At minimum test:
+
+### Android versions
+
+Representative supported Android versions.
+
+### Devices
+
+```text
+low-end phone
+mid-range phone
+high-end phone
+tablet
+large tablet
+foldable if supported
+```
+
+### Display
+
+```text
+small
+normal
+large
+landscape
+portrait
+high density
+low density
+```
+
+### Documents
+
+```text
+small PDF
+large PDF
+scanned PDF
+complex PDF
+EPUB2
+EPUB3
+DOC
+DOCX
+```
+
+---
+
+# 113. Stress Tests
+
+The application must survive:
+
+```text
+2,000-page PDF
+1GB document
+10,000 annotations
+10,000 search results
+1,000 books
+100 collections
+large notes
+large images
+hundreds of reading sessions
+```
+
+Actual supported limits should be measured and documented.
+
+---
+
+# 114. UI Stress Tests
+
+Rapidly:
+
+* swipe 100 pages
+* zoom
+* search
+* switch books
+* rotate
+* background
+* resume
+* open annotation center
+* return to reader
+
+Look for memory leaks and stale state.
+
+---
+
+# 115. Data Integrity Tests
+
+Simulate:
+
+```text
+crash during annotation save
+crash during import
+crash during thumbnail creation
+crash during crop
+crash during OCR
+crash during migration
+```
+
+The database must remain consistent.
+
+---
+
+# 116. Power-Loss Simulation
+
+For important operations:
+
+```text
+operation
+ ↓
+process killed
+ ↓
+restart
+```
+
+Verify no corrupt partial state.
+
+---
+
+# 117. Network-Loss Tests
+
+During AI:
+
+```text
+network connected
+ ↓
+request starts
+ ↓
+network disappears
+```
+
+The application must recover gracefully.
+
+---
+
+# 118. AI Hallucination Tests
+
+Test questions whose answers are not in the book.
+
+Expected:
+
+```text
+Information not found in the available content.
+```
+
+not fabricated answers.
+
+---
+
+# 119. AI Citation Tests
+
+Ask:
+
+> Where did this answer come from?
+
+The system should be able to identify:
+
+```text
+book
+chapter
+page/location
+retrieved passage
+```
+
+when the underlying format supports it.
+
+---
+
+# 120. AI Privacy Tests
+
+Verify:
+
+```text
+Offline mode
+```
+
+does not send content to cloud.
+
+Verify:
+
+```text
+Cloud mode
+```
+
+only sends the intended context.
+
+---
+
+# 121. Agent Coding Boundary
+
+The AI coding agent MUST NOT:
+
+* modify architecture without approval
+* delete tests to make builds pass
+* disable lint rules to hide errors
+* suppress warnings without justification
+* catch `Exception` everywhere
+* use `!!` everywhere to silence nullability
+* use `GlobalScope`
+* launch unscoped coroutines
+* perform blocking I/O on main
+* add arbitrary delays to fix race conditions
+* use sleeps as synchronization
+* duplicate business logic
+* copy/paste entire features instead of using abstractions
+
+---
+
+# 122. Absolutely Prohibited Shortcuts
+
+The agent must never "fix" a problem by:
+
+```text
+removing the feature
+disabling the test
+ignoring the exception
+ignoring the corrupted file
+loading everything into memory
+scanning all storage
+storing everything in SharedPreferences
+storing document content directly in UI state
+using screen coordinates for annotations
+using hardcoded page counts
+using fake progress
+using fake AI responses
+using mock data in production
+```
+
+---
+
+# 123. No Magic Numbers
+
+Avoid unexplained:
+
+```text
+500
+1000
+2000
+3000
+```
+
+Use named configuration:
+
+```kotlin
+const val DEFAULT_PREFETCH_PAGES = ...
+```
+
+Document why the value exists.
+
+---
+
+# 124. No Hardcoded Device Assumptions
+
+Never assume:
+
+```text
+1080x2400
+6.5 inch
+60Hz
+portrait
+one display
+```
+
+The application must adapt.
+
+---
+
+# 125. No Hardcoded Dates
+
+Never calculate goals using hardcoded:
+
+```text
+24 hours
+30 days
+365 days
+```
+
+when calendar semantics matter.
+
+---
+
+# 126. No Hardcoded Page Counts
+
+Never:
+
+```text
+PDF = 100 pages
+EPUB = 500 pages
+```
+
+Use actual document metadata or logical progress.
+
+---
+
+# 127. No Hardcoded Reading Speed
+
+Don't assume:
+
+```text
+200 WPM
+```
+
+is the user's reading speed.
+
+Use configurable defaults and actual session data.
+
+---
+
+# 128. No Destructive Defaults
+
+Defaults should favor:
+
+```text
+preserve data
+preserve original document
+preserve annotations
+preserve progress
+```
+
+rather than deletion.
+
+---
+
+# 129. Every Destructive Action
+
+Potentially destructive actions require:
+
+* clear wording
+* confirmation where appropriate
+* undo where practical
+* correct scope
+
+Example:
+
+```text
+Delete annotation
+```
+
+must not mean:
+
+```text
+Delete entire book
+```
+
+---
+
+# 130. Production Definition of Done
+
+A feature is NOT complete until:
+
+1. Happy path works.
+2. Empty state works.
+3. Loading state works.
+4. Error state works.
+5. Cancellation works where relevant.
+6. Offline behavior is defined.
+7. Process death is tested.
+8. Rotation is tested.
+9. Accessibility is tested.
+10. Large-data behavior is tested.
+11. Database consistency is tested.
+12. Memory behavior is tested.
+13. Security implications are reviewed.
+14. Logs do not expose private content.
+15. Tests exist.
+16. Documentation exists.
+17. No known silent data-loss path exists.
+
+---
+
+# 131. Final AI Agent Gate
+
+Before every pull request, the coding agent MUST answer:
+
+### Data safety
+
+* Can this change lose a book?
+* Can it lose reading progress?
+* Can it lose annotations?
+* Can it modify the original document?
+* Can it create orphaned data?
+
+### Performance
+
+* Does it perform I/O on main?
+* Does it increase memory without a bound?
+* Does it render more document content than necessary?
+* Does it cause unnecessary recomposition?
+* Does it create excessive database writes?
+
+### Document correctness
+
+* Does this work for PDF?
+* EPUB?
+* DOC?
+* DOCX?
+* What differs between them?
+* What happens for malformed input?
+
+### Lifecycle
+
+* What happens after process death?
+* Rotation?
+* Background/foreground?
+* Device restart?
+
+### Security
+
+* Is document content trusted?
+* Can an external link execute unexpectedly?
+* Can a malformed archive escape its directory?
+* Is private content logged?
+* Is private content sent to a server?
+
+### User experience
+
+* What happens when the feature fails?
+* What happens with no data?
+* What happens offline?
+* What happens when permissions are denied?
+* Is the action reversible?
+
+### Testing
+
+* What test proves this works?
+* What edge case is not covered?
+* What regression could this change introduce?
+
+If the answer to any of these is unknown, the implementation is NOT finished.
+
+---
+
+# 132. Highest-Priority Non-Negotiable Rules
+
+If the agent remembers only these rules, they are:
+
+1. **Never scan all device storage.**
+2. **Never modify the original document for normal annotations.**
+3. **Never store screen coordinates as document annotations.**
+4. **Never treat EPUB like PDF.**
+5. **Never assume DOC/DOCX pagination is fixed.**
+6. **Never render an entire large document into memory.**
+7. **Never perform heavy document work on the main thread.**
+8. **Never lose reading position.**
+9. **Never lose annotations.**
+10. **Never delete user files without explicit confirmation.**
+11. **Never fabricate progress.**
+12. **Never silently discard unsupported document content.**
+13. **Never let AI silently perform destructive operations.**
+14. **Never make core reading dependent on internet connectivity.**
+15. **Never ship a feature that only works on the happy path.**
+16. **Never disable tests to make the build pass.**
+17. **Never suppress an exception without understanding it.**
+18. **Never introduce unbounded caches.**
+19. **Never expose private document content through logs/analytics.**
+20. **Never call a feature production-ready until its failure modes have been tested.**
+
+---
+
+# 133. Final Release Gate
+
+Before version 1.0, the team/agent must explicitly sign off on:
+
+DOCUMENTS
+
+* PDF
+* EPUB
+* DOC
+* DOCX
+
+READER
+
+* pagination
+* scrolling
+* zoom
+* selection
+* search
+* TOC
+* progress
+* restoration
+
+ANNOTATIONS
+
+* highlights
+* numbering
+* notes
+* bookmarks
+* images
+* crops
+* deletion
+* undo
+* export
+
+READING
+
+* sessions
+* statistics
+* speed reading
+* WPM
+* comprehension
+
+GOALS
+
+* target dates
+* daily targets
+* selected weekdays
+* reminders
+* streaks
+
+PLATFORM
+
+* Android lifecycle
+* notifications
+* permissions
+* rotation
+* tablet
+* accessibility
+* dark mode
+* offline
+
+SECURITY
+
+* untrusted documents
+* archive extraction
+* external links
+* private data
+* AI data
+* credentials
+
+PERFORMANCE
+
+* startup
+* memory
+* rendering
+* search
+* indexing
+* large documents
+* battery
+
+DATA
+
+* migrations
+* process death
+* corruption recovery
+* backups
+* orphan cleanup
+
+AI
+
+* retrieval accuracy
+* citations
+* privacy
+* hallucination handling
+* tool permissions
+
+Only after all categories have passed should the application be considered production-ready.
+
+### One additional recommendation
+
+I would make the AI agent operate with **three levels of permission**:
+
+```text
+LEVEL 1 — READ
+Inspect files/code/tests and propose changes.
+
+LEVEL 2 — IMPLEMENT
+Modify source code, add tests, run builds.
+
+LEVEL 3 — RELEASE
+Only after explicit human approval:
+database migrations, dependency upgrades,
+release configuration, signing, publishing.
+```
+
+That prevents an autonomous coding agent from making a seemingly harmless change that later causes **data loss, document corruption, dependency problems, or a broken production migration**.
+
+The next artifact should be the **actual "AI Master Build Prompt"** that combines the engineering blueprint + this entire edge-case specification into one persistent system prompt for the coding agent, followed by **Phase 0 → Phase 17 implementation prompts with acceptance criteria and test cases for each phase**.

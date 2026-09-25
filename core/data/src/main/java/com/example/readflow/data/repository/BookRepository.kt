@@ -1,0 +1,103 @@
+package com.example.readflow.data.repository
+
+import com.example.readflow.data.local.BookDao
+import com.example.readflow.data.local.BookEntity
+import com.example.readflow.data.local.Mappers
+import com.example.readflow.data.local.ReadingPositionDao
+import com.example.readflow.data.local.ReadingPositionEntity
+import com.example.readflow.model.Book
+import com.example.readflow.model.ProgressSnapshot
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Library repository (spec F1): books + merged per-book progress. */
+@Singleton
+class BookRepository @Inject constructor(
+    private val bookDao: BookDao,
+    private val positionDao: ReadingPositionDao,
+) {
+    fun observeLibrary(): Flow<List<Book>> =
+        combine(bookDao.observeAll(), positionDao.observeAll()) { books, positions ->
+            val byBook = positions.associateBy { it.bookId }
+            books.map { it.toDomain(byBook[it.id]) }
+        }
+
+    fun observeSearch(query: String): Flow<List<Book>> =
+        combine(bookDao.search(query), positionDao.observeAll()) { books, positions ->
+            val byBook = positions.associateBy { it.bookId }
+            books.map { it.toDomain(byBook[it.id]) }
+        }
+
+    suspend fun get(id: String): Book? = bookDao.getById(id)?.toDomain(positionDao.get(id))
+
+    /** Last persisted reading location for [bookId], if any (spec F3 exact resume). */
+    suspend fun savedLocation(bookId: String): com.example.readflow.model.ReadingLocation? {
+        val json = positionDao.get(bookId)?.locationJson ?: return null
+        return runCatching { Mappers.locationFromJson(json) }.getOrNull()
+    }
+
+    suspend fun getByHash(sha256: String): BookEntity? = bookDao.getByHash(sha256)
+
+    suspend fun insert(entity: BookEntity) = bookDao.insert(entity)
+
+    suspend fun markOpened(id: String, now: Long) = bookDao.markOpened(id, now)
+
+    suspend fun setFavorite(id: String, favorite: Boolean) = bookDao.setFavorite(id, favorite)
+
+    suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String) =
+        bookDao.updateIndex(id, totalPages, totalWords, state)
+
+    suspend fun delete(id: String) = bookDao.deleteById(id)
+
+    suspend fun setCover(id: String, coverPath: String?) = bookDao.setCover(id, coverPath)
+
+    suspend fun savePosition(
+        bookId: String,
+        location: LocationJson,
+        currentPage: Int,
+        fraction: Float,
+        furthestPage: Int,
+        now: Long,
+    ) = positionDao.upsert(
+        ReadingPositionEntity(
+            bookId = bookId,
+            locationJson = location.json,
+            currentPage = currentPage,
+            fraction = fraction,
+            furthestPage = maxOf(furthestPage, currentPage),
+            updatedAt = now,
+        ),
+    )
+
+    private fun BookEntity.toDomain(position: ReadingPositionEntity?): Book {
+        return Book(
+            id = id,
+            title = title,
+            author = author,
+            format = Mappers.formatOf(format),
+            sha256 = sha256,
+            sizeBytes = sizeBytes,
+            storedPath = storedPath,
+            readablePath = readablePath,
+            coverPath = coverPath,
+            totalPages = totalPages,
+            totalWords = totalWords,
+            status = Mappers.statusOf(status),
+            favorite = favorite,
+            importedAt = importedAt,
+            lastOpenedAt = lastOpenedAt,
+            languageTag = languageTag,
+            indexState = Mappers.indexStateOf(indexState),
+            progress = ProgressSnapshot(
+                currentPage = position?.currentPage ?: 0,
+                totalPages = totalPages ?: 0,
+                fraction = position?.fraction ?: 0f,
+            ),
+        )
+    }
+}
+
+/** Thin wrapper so callers don't depend on serialization here. */
+data class LocationJson(val json: String)

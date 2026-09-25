@@ -1,0 +1,109 @@
+package com.example.readflow.data.repository
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+/** Typed app settings (spec F13, §7.3 feature flags). All keys are named config values (rule 13). */
+@Singleton
+class SettingsRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    private object Keys {
+        val THEME = stringPreferencesKey("theme_mode")
+        val READER_THEME = stringPreferencesKey("reader_theme")
+        val FONT_SCALE = intPreferencesKey("font_scale_percent")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val HIGH_CONTRAST = booleanPreferencesKey("high_contrast")
+        val TAP_ZONE_LEFT = intPreferencesKey("tap_zone_left_percent")
+        val TAP_ZONE_RIGHT = intPreferencesKey("tap_zone_right_percent")
+        val LEFT_HANDED = booleanPreferencesKey("left_handed")
+        val SPEED_DEFAULT_WPM = intPreferencesKey("speed_default_wpm")
+        val SPEED_PUNCTUATION = stringPreferencesKey("speed_punctuation_pauses")
+        val FLAG_PDF_NEW_ENGINE = booleanPreferencesKey("flag_pdf_new_engine")
+        val FLAG_EPUB_NEW_LAYOUT = booleanPreferencesKey("flag_epub_new_layout")
+        val FLAG_OCR = booleanPreferencesKey("flag_ocr")
+        val FLAG_SPEED_ADAPTIVE = booleanPreferencesKey("flag_speed_adaptive")
+        val FLAG_TWO_PAGE_MODE = booleanPreferencesKey("flag_two_page_mode")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val IMPORT_MAX_BYTES = longPreferencesKey("import_max_bytes")
+    }
+
+    data class AppSettings(
+        val themeMode: String = "SYSTEM",
+        val readerTheme: String = "LIGHT",
+        val fontScalePercent: Int = 100,
+        val reduceMotion: Boolean = false,
+        val highContrast: Boolean = false,
+        val tapZoneLeftPercent: Int = 25,
+        val tapZoneRightPercent: Int = 25,
+        val leftHanded: Boolean = false,
+        val speedDefaultWpm: Int = 250,
+        val speedPunctuationPauses: String = "NORMAL",
+        val flagPdfNewEngine: Boolean = false,
+        val flagEpubNewLayout: Boolean = false,
+        val flagOcr: Boolean = false,
+        val flagSpeedAdaptive: Boolean = false,
+        val flagTwoPageMode: Boolean = false,
+        val onboardingDone: Boolean = false,
+        val importMaxBytes: Long = DEFAULT_IMPORT_MAX_BYTES,
+    ) {
+        companion object {
+            const val DEFAULT_IMPORT_MAX_BYTES = 1024L * 1024 * 1024 // 1 GB (F1.3)
+        }
+    }
+
+    val settings: Flow<AppSettings> = context.settingsStore.data.map { p ->
+        AppSettings(
+            themeMode = p[Keys.THEME] ?: "SYSTEM",
+            readerTheme = p[Keys.READER_THEME] ?: "LIGHT",
+            fontScalePercent = p[Keys.FONT_SCALE] ?: 100,
+            reduceMotion = p[Keys.REDUCE_MOTION] ?: false,
+            highContrast = p[Keys.HIGH_CONTRAST] ?: false,
+            tapZoneLeftPercent = p[Keys.TAP_ZONE_LEFT] ?: 25,
+            tapZoneRightPercent = p[Keys.TAP_ZONE_RIGHT] ?: 25,
+            leftHanded = p[Keys.LEFT_HANDED] ?: false,
+            speedDefaultWpm = p[Keys.SPEED_DEFAULT_WPM] ?: 250,
+            speedPunctuationPauses = p[Keys.SPEED_PUNCTUATION] ?: "NORMAL",
+            flagPdfNewEngine = p[Keys.FLAG_PDF_NEW_ENGINE] ?: false,
+            flagEpubNewLayout = p[Keys.FLAG_EPUB_NEW_LAYOUT] ?: false,
+            flagOcr = p[Keys.FLAG_OCR] ?: false,
+            flagSpeedAdaptive = p[Keys.FLAG_SPEED_ADAPTIVE] ?: false,
+            flagTwoPageMode = p[Keys.FLAG_TWO_PAGE_MODE] ?: false,
+            onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
+            importMaxBytes = p[Keys.IMPORT_MAX_BYTES] ?: AppSettings.DEFAULT_IMPORT_MAX_BYTES,
+        )
+    }
+
+    suspend fun setTheme(mode: String) = context.settingsStore.edit { it[Keys.THEME] = mode }
+    suspend fun setReaderTheme(theme: String) = context.settingsStore.edit { it[Keys.READER_THEME] = theme }
+    suspend fun setFontScale(percent: Int) = context.settingsStore.edit { it[Keys.FONT_SCALE] = percent }
+    suspend fun setReduceMotion(reduce: Boolean) = context.settingsStore.edit { it[Keys.REDUCE_MOTION] = reduce }
+    suspend fun setHighContrast(on: Boolean) = context.settingsStore.edit { it[Keys.HIGH_CONTRAST] = on }
+    suspend fun setTapZones(left: Int, right: Int) = context.settingsStore.edit {
+        it[Keys.TAP_ZONE_LEFT] = left
+        it[Keys.TAP_ZONE_RIGHT] = right
+    }
+    suspend fun setLeftHanded(on: Boolean) = context.settingsStore.edit { it[Keys.LEFT_HANDED] = on }
+    suspend fun setDefaultWpm(wpm: Int) = context.settingsStore.edit { it[Keys.SPEED_DEFAULT_WPM] = wpm }
+    suspend fun setOnboardingDone(done: Boolean) = context.settingsStore.edit { it[Keys.ONBOARDING_DONE] = done }
+
+    suspend fun setFlagPdfNewEngine(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_PDF_NEW_ENGINE] = on }
+    suspend fun setFlagEpubNewLayout(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_EPUB_NEW_LAYOUT] = on }
+    suspend fun setFlagOcr(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_OCR] = on }
+    suspend fun setFlagSpeedAdaptive(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_SPEED_ADAPTIVE] = on }
+    suspend fun setFlagTwoPageMode(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_TWO_PAGE_MODE] = on }
+}

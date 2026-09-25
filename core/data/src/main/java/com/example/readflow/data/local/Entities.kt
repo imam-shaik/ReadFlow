@@ -1,0 +1,158 @@
+package com.example.readflow.data.local
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.BookFormat
+import com.example.readflow.model.BookStatus
+import com.example.readflow.model.IndexState
+import com.example.readflow.model.PdfAnchor
+import com.example.readflow.model.ReadingLocation
+import com.example.readflow.model.ReflowAnchor
+
+/** All timestamps epoch millis UTC; day semantics also store localDate yyyy-MM-dd + zone (spec §5). */
+
+@Entity(tableName = "books", indices = [Index(value = ["sha256"], unique = true)])
+data class BookEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val author: String?,
+    val format: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val storedPath: String,
+    val readablePath: String?,
+    val coverPath: String?,
+    val totalPages: Int?,
+    val totalWords: Int?,
+    val status: String,
+    val favorite: Boolean,
+    val importedAt: Long,
+    val lastOpenedAt: Long?,
+    val languageTag: String?,
+    val indexState: String,
+)
+
+@Entity(tableName = "reading_position")
+data class ReadingPositionEntity(
+    @PrimaryKey val bookId: String,
+    val locationJson: String,
+    val currentPage: Int,
+    val fraction: Float,
+    val furthestPage: Int,
+    val updatedAt: Long,
+)
+
+@Entity(
+    tableName = "annotations",
+    indices = [Index(value = ["bookId", "type", "sortKey"])],
+)
+data class AnnotationEntity(
+    @PrimaryKey val id: String,
+    val bookId: String,
+    val type: String,
+    val anchorJson: String,
+    val sortKey: Double,
+    val quote: String?,
+    val noteText: String?,
+    val color: Int?,
+    val mediaPath: String?,
+    val label: String?,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deletedAt: Long?,
+)
+
+@Entity(tableName = "reading_sessions", indices = [Index("bookId"), Index("localDate")])
+data class SessionEntity(
+    @PrimaryKey val id: String,
+    val bookId: String,
+    val startedAt: Long,
+    val activeMs: Long,
+    val pagesAdvanced: Int,
+    val uniquePagesRead: Int,
+    val wordsRead: Int,
+    val mode: String,
+    val localDate: String,
+    val zoneId: String,
+    val avgWpm: Int?,
+)
+
+@Entity(tableName = "goals")
+data class GoalEntity(
+    @PrimaryKey val id: String,
+    val bookId: String,
+    val startDate: String,
+    val targetDate: String?,
+    val targetDays: Int?,
+    val readingDaysMask: Int,
+    val startPage: Int,
+    val minutesPerDay: Int?,
+    val status: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey val id: String,
+    val goalId: String?,
+    val bookId: String?,
+    val timeMinutesOfDay: Int,
+    val daysMask: Int,
+    val everyNDays: Int?,
+    val enabled: Boolean,
+    val preciseTime: Boolean,
+    val snoozedUntil: Long?,
+    val skipDate: String?,
+    val lastFiredAt: Long?,
+)
+
+@Entity(tableName = "daily_stats", primaryKeys = ["localDate"])
+data class DailyStatEntity(
+    val localDate: String,
+    val activeMs: Long,
+    val pages: Int,
+    val words: Int,
+    val sessions: Int,
+    val goalMet: Boolean,
+)
+
+@Entity(tableName = "collections")
+data class CollectionEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val createdAt: Long,
+    val sortKey: Int,
+)
+
+@Entity(tableName = "collection_books", primaryKeys = ["collectionId", "bookId"])
+data class CollectionBookCrossRef(
+    val collectionId: String,
+    val bookId: String,
+    val addedAt: Long,
+)
+
+/** Mappers between entities and domain models. */
+object Mappers {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun locationToJson(location: ReadingLocation): String = json.encodeToString(location)
+
+    fun locationFromJson(value: String): ReadingLocation = json.decodeFromString(value)
+
+    fun pdfAnchorToJson(anchor: PdfAnchor): String = json.encodeToString(anchor)
+
+    fun pdfAnchorFromJson(value: String): PdfAnchor = json.decodeFromString(value)
+
+    fun reflowAnchorToJson(anchor: ReflowAnchor): String = json.encodeToString(anchor)
+
+    fun reflowAnchorFromJson(value: String): ReflowAnchor = json.decodeFromString(value)
+
+    fun formatOf(raw: String): BookFormat = runCatching { BookFormat.valueOf(raw) }.getOrDefault(BookFormat.PDF)
+    fun statusOf(raw: String): BookStatus = runCatching { BookStatus.valueOf(raw) }.getOrDefault(BookStatus.NOT_STARTED)
+    fun indexStateOf(raw: String): IndexState = runCatching { IndexState.valueOf(raw) }.getOrDefault(IndexState.PENDING)
+    fun typeOf(raw: String): AnnotationType = runCatching { AnnotationType.valueOf(raw) }.getOrDefault(AnnotationType.HIGHLIGHT)
+}
