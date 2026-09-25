@@ -1,0 +1,49 @@
+name: CI
+
+# MP-1.2 (docs/BUILD_PLAN.md §9.2): every push/PR runs build + tests + guards.
+on:
+  push:
+    branches: [master, main, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle (cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build + unit tests + lint
+        run: ./gradlew assembleDebug testDebugUnitTest lint --console=plain --no-daemon
+
+      # MP-1.3: feature/core:ui must never depend on concrete engines (§4.2, N6).
+      - name: Module dependency rules
+        run: ./gradlew checkModuleDependencies --console=plain
+
+      # N1/N2/D10: the merged manifest must stay free of network/storage/exact-alarm permissions.
+      - name: Manifest guard
+        run: |
+          ./gradlew :app:assembleDebug --console=plain --no-daemon
+          bash scripts/check-manifest.sh debug
+
+      # §7.3: every dependency + licence must be recorded under docs/licenses/.
+      - name: Licence report
+        run: ./gradlew :app:dependencies --configuration debugRuntimeClasspath --console=plain > dependency-report.txt
+      - name: Upload dependency report
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-report
+          path: dependency-report.txt

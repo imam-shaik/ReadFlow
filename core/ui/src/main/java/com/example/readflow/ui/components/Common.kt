@@ -50,10 +50,3 @@ fun EmptyState(
         action?.invoke()
     }
 }
-
-/** Page/percent label — the one canonical progress string (spec F6). */
-fun progressLabel(snapshot: com.example.readflow.model.ProgressSnapshot): String =
-    when {
-        snapshot.totalPages <= 0 -> "—"
-        else -> "Page ${snapshot.currentPage} of ${snapshot.totalPages} · ${snapshot.percent}% · ${snapshot.pagesLeft} left"
-    }

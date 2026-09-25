@@ -30,7 +30,8 @@ dependencies {
     api(libs.lifecycle.runtime.compose)
     api(libs.lifecycle.viewmodel.compose)
     api(libs.annotation)
-    api(project(":core:model"))
+    // No :core:model dependency by design (§4.2): components take primitives/slots
+    // so the design system stays decoupled from domain types.
 
     implementation(libs.compose.ui.tooling.preview)
 
