@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.readflow.model.ReadingPace
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.readerColors
@@ -93,6 +95,7 @@ fun ReaderScreen(
         is ReaderUiState.Error -> ErrorState(
             error = current,
             onRetry = { viewModel.open() },
+            onUnlock = { password -> viewModel.open(password) },
         )
 
         is ReaderUiState.Ready -> ReadyReader(
@@ -134,7 +137,11 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun ErrorState(error: ReaderUiState.Error, onRetry: () -> Unit) {
+private fun ErrorState(
+    error: ReaderUiState.Error,
+    onRetry: () -> Unit,
+    onUnlock: (String) -> Unit,
+) {
     var password by remember { mutableStateOf("") }
     EmptyState(
         title = stringResource(ReaderR.string.reader_unsupported_format),
@@ -149,11 +156,12 @@ private fun ErrorState(error: ReaderUiState.Error, onRetry: () -> Unit) {
                         onValueChange = { password = it },
                         label = { Text(stringResource(ReaderR.string.reader_enter_password)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     TextButton(
-                        onClick = { },
-                        enabled = false,
+                        onClick = { onUnlock(password) },
+                        enabled = password.isNotEmpty(),
                     ) { Text(stringResource(ReaderR.string.reader_unlock)) }
                 }
                 if (error.retryable) {
@@ -196,6 +204,12 @@ private fun ReadyReader(
     )
     val percentLabel = stringResource(ReaderR.string.reader_percent, progress.percent)
     val pagesLeftLabel = stringResource(ReaderR.string.reader_pages_left, progress.pagesLeft)
+    // F6: time-left from the book's word count and the rolling reading speed.
+    val minutesLeft = ReadingPace.minutesLeft(
+        ReadingPace.wordsLeft(state.book.totalWords, progress.fraction),
+        state.estimatedWpm,
+    )
+    val timeLeftLabel = stringResource(ReaderR.string.reader_time_left, minutesLeft)
     var goToOpen by remember { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
@@ -234,7 +248,7 @@ private fun ReadyReader(
                         }
                         IconButton(onClick = onOpenAnnotations) {
                             Icon(
-                                Icons.Default.Numbers,
+                                Icons.Default.CollectionsBookmark,
                                 contentDescription = stringResource(ReaderR.string.reader_open_annotations),
                             )
                         }
@@ -266,7 +280,7 @@ private fun ReadyReader(
                             color = content,
                         )
                         Text(
-                            text = "$percentLabel · $pagesLeftLabel",
+                            text = "$percentLabel · $pagesLeftLabel · $timeLeftLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = content,
                         )
@@ -288,7 +302,9 @@ private fun ReadyReader(
                 .background(background),
             contentAlignment = Alignment.Center,
         ) {
-            val page = progress.currentPage - 1
+            val previousZoneLabel = stringResource(ReaderR.string.reader_previous_page)
+    val nextZoneLabel = stringResource(ReaderR.string.reader_next_page)
+    val page = progress.currentPage - 1
             val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = page) {
                 value = if (page in 0 until progress.totalPages) {
                     renderPage(page, density)
@@ -320,7 +336,7 @@ private fun ReadyReader(
                         .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
                         .fillMaxHeight()
                         .clickable(onClick = onPreviousPage)
-                        .semantics { contentDescription = "Previous page" },
+                        .semantics { contentDescription = previousZoneLabel },
                 )
                 Box(Modifier.weight(centreWeight.toFloat()).fillMaxHeight().clickable(onClick = onToggleChrome))
                 Box(
@@ -328,7 +344,7 @@ private fun ReadyReader(
                         .weight(rightPercent.toFloat().coerceAtLeast(0.01f))
                         .fillMaxHeight()
                         .clickable(onClick = onNextPage)
-                        .semantics { contentDescription = "Next page" },
+                        .semantics { contentDescription = nextZoneLabel },
                 )
             }
         }

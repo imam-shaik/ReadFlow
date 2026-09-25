@@ -4,6 +4,7 @@
     <string name="reader_page_range">%1$d / %2$d</string>
     <string name="reader_percent">%1$d%%</string>
     <string name="reader_pages_left">%1$d left</string>
+    <string name="reader_time_left">~%1$d min left</string>
     <string name="reader_resumed_at_page">Resumed at page %1$d</string>
     <string name="reader_open_annotations">All annotations</string>
     <string name="reader_speed_reading">Speed reading</string>

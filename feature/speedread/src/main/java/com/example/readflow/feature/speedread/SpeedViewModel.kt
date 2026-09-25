@@ -3,7 +3,9 @@ package com.example.readflow.feature.speedread
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.LocationJson
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
@@ -13,6 +15,7 @@ import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.SpeedTiming
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SpeedUiState(
     val loading: Boolean = true,
@@ -60,6 +64,12 @@ class SpeedViewModel @Inject constructor(
     private var session: DocumentSession? = null
     private var playbackJob: Job? = null
 
+    /** F11 exit mapping: the location the current speed window started from. */
+    private var windowStartLocation: ReadingLocation? = null
+
+    /** Last token index already persisted — avoids re-writing the same stop position. */
+    private var persistedIndex: Int = -1
+
     init {
         loadText()
     }
@@ -82,10 +92,13 @@ class SpeedViewModel @Inject constructor(
                     session = s
                     val from = bookRepository.savedLocation(bookId) ?: ReadingLocation.Pdf(0)
                     val window = s.textWindow(from, SPEED_WINDOW_CHARS)
-                    val words = SpeedTiming.tokenize(window.text)
+                    // §7.4: tokenizing a full window is CPU work — never on Main.
+                    val words = withContext(Dispatchers.Default) { SpeedTiming.tokenize(window.text) }
                     if (words.isEmpty()) {
                         _state.update { it.copy(loading = false, message = NO_TEXT_MESSAGE) }
                     } else {
+                        windowStartLocation = from
+                        persistedIndex = -1
                         _state.update { it.copy(loading = false, words = words, index = 0) }
                     }
                 },
@@ -93,7 +106,7 @@ class SpeedViewModel @Inject constructor(
                     _state.update {
                         it.copy(
                             loading = false,
-                            message = (e as? AppError)?.userMessage ?: "Couldn't open this book.",
+                            message = (e as? AppError)?.userMessage ?: GENERIC_OPEN_FAILURE,
                         )
                     }
                 },
@@ -155,6 +168,40 @@ class SpeedViewModel @Inject constructor(
         playbackJob?.cancel()
         playbackJob = null
         _state.update { it.copy(playing = false, warmup = false) }
+        flushExitPosition()
+    }
+
+    /**
+     * F11 exit mapping: persist the reader location for the token on screen, so the
+     * normal reader resumes within ±1 sentence of the stop point. Engines that
+     * cannot map tokens return null and the previously saved position stands.
+     * Also persists the last WPM as the new default (F11.5 user preference).
+     */
+    private fun flushExitPosition() {
+        val snapshot = _state.value
+        val from = windowStartLocation ?: return
+        if (snapshot.words.isEmpty()) return
+        val session = session ?: return
+        val tokenIndex = snapshot.index.coerceIn(0, snapshot.words.lastIndex)
+        if (tokenIndex == persistedIndex) return
+        viewModelScope.launch {
+            val mapped = session.locationAfterTokens(from, tokenIndex)
+            if (mapped != null) {
+                val progress = session.progress.value
+                bookRepository.savePosition(
+                    bookId = bookId,
+                    location = LocationJson(Mappers.locationToJson(mapped)),
+                    currentPage = (mapped as? ReadingLocation.Pdf)?.page?.plus(1)
+                        ?: progress.currentPage,
+                    fraction = progress.fraction,
+                    furthestPage = (mapped as? ReadingLocation.Pdf)?.page?.plus(1)
+                        ?: progress.currentPage,
+                    now = System.currentTimeMillis(),
+                )
+                persistedIndex = tokenIndex
+            }
+            settingsRepository.setDefaultWpm(snapshot.wpm)
+        }
     }
 
     fun stop() {
@@ -197,6 +244,7 @@ class SpeedViewModel @Inject constructor(
         /** One import window keeps memory bounded (spec: unbounded memory is forbidden). */
         const val SPEED_WINDOW_CHARS = 20_000
         const val NO_TEXT_MESSAGE = "This document has no extractable text for speed reading yet."
+        const val GENERIC_OPEN_FAILURE = "Couldn't open this book."
 
         /** Nanoseconds per millisecond for the deadline clock. */
         const val NANOS_PER_MS = 1_000_000L

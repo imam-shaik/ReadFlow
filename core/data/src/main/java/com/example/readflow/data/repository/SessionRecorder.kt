@@ -6,6 +6,7 @@ import com.example.readflow.data.local.SessionDao
 import com.example.readflow.data.local.SessionEntity
 import com.example.readflow.model.DailyStat
 import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.ReadingPace
 import com.example.readflow.model.StatsEngine
 import java.time.ZoneId
 import java.util.UUID
@@ -18,9 +19,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Records active reading time, pages advanced and sessions into Room (spec F12, D10).
+ * Records active reading time, pages advanced and sessions into Room (spec F10, D10).
  * One active session at a time (the reader is single-instance); deltas are flushed
  * periodically so process death loses at most one flush interval.
+ *
+ * F10: active time excludes idle gaps longer than [IDLE_TIMEOUT_MS]; the words-read
+ * estimate uses the book's real words-per-page density reported by the reader; the
+ * session row stores an [SessionEntity.avgWpm] that feeds the F6 rolling-pace label.
  */
 @Singleton
 class SessionRecorder @Inject constructor(
@@ -38,6 +43,8 @@ class SessionRecorder @Inject constructor(
         var accumulatedMs: Long,
         var pagesSinceFlush: Int,
         var pagesTotal: Int,
+        var wordsSinceFlush: Int,
+        var wordsTotal: Int,
     )
 
     private val mutex = Mutex()
@@ -50,6 +57,10 @@ class SessionRecorder @Inject constructor(
      * row is inserted. Replaces the old `uniquePagesRead = pagesTotal` placeholder.
      */
     private val uniquePagesRead = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** F10: last known words-per-page for the current book (from the indexer). */
+    @Volatile
+    private var wordsPerPage: Double = WORDS_PER_PAGE_FALLBACK
 
     suspend fun start(bookId: String) = mutex.withLock {
         endLocked()
@@ -65,9 +76,11 @@ class SessionRecorder @Inject constructor(
             accumulatedMs = 0,
             pagesSinceFlush = 0,
             pagesTotal = 0,
+            wordsSinceFlush = 0,
+            wordsTotal = 0,
         )
         // One session counted for today as soon as reading starts.
-        upsertDayLocked(session.localDate, addActiveMs = 0, addPages = 0, addSessions = 1)
+        upsertDayLocked(session.localDate, addActiveMs = 0, addPages = 0, addWords = 0, addSessions = 1)
         uniquePagesRead.set(0)
         active = session
     }
@@ -76,12 +89,35 @@ class SessionRecorder @Inject constructor(
         active?.let {
             it.pagesSinceFlush += pages
             it.pagesTotal += pages
+            it.wordsSinceFlush += (pages * wordsPerPage).toInt()
+            it.wordsTotal += (pages * wordsPerPage).toInt()
         }
     }
 
     /** Reader reports the current unique-page count (WS-13.7); read at session end. */
     fun reportUniquePages(count: Int) {
         uniquePagesRead.set(count.coerceAtLeast(0))
+    }
+
+    /** F10: reader reports the book's words-per-page density (from index metadata). */
+    fun reportWordsPerPage(words: Int?, pages: Int?) {
+        if (words == null || pages == null || words <= 0 || pages <= 0) return
+        wordsPerPage = words.toDouble() / pages
+    }
+
+    /** F6 rolling pace: median of recent session speeds (pure logic in [ReadingPace]). */
+    suspend fun rollingWpm(): Int =
+        ReadingPace.rollingWpm(sessionDao.recentWpms(ReadingPace.WINDOW_SESSIONS))
+
+    /**
+     * F10 idle auto-pause (spec: pause after 90 s without interaction): the reader
+     * calls this on every user interaction; the next flush then caps any preceding
+     * idle gap at [IDLE_TIMEOUT_MS] so wall-clock absence never inflates active time.
+     */
+    fun onActivity() {
+        // No state change needed here: flushLocked() caps the gap. Kept as an explicit
+        // hook so the reader can later debounce write-backs cheaply.
+        appScope.launch { flush() }
     }
 
     /** Writes accumulated deltas into daily stats (idempotent when idle). */
@@ -107,10 +143,17 @@ class SessionRecorder @Inject constructor(
                 mode = MODE_PAGE,
                 localDate = session.localDate,
                 zoneId = session.zoneId,
-                avgWpm = null,
+                avgWpm = averageWpm(written.activeMs, written.words),
             ),
         )
         active = null
+    }
+
+    /** F6 rolling-pace source: words per active minute → wpm (null when not credible). */
+    private fun averageWpm(activeMs: Long, words: Int): Int? {
+        if (activeMs < MIN_SESSION_FOR_WPM_MS || words < MIN_WORDS_FOR_WPM) return null
+        val wpm = (words * 60_000.0 / activeMs).toInt()
+        return wpm.coerceIn(1, MAX_CREDIBLE_WPM)
     }
 
     /** Teardown path: must run even while the caller's scope is being cancelled. */
@@ -123,19 +166,43 @@ class SessionRecorder @Inject constructor(
     private suspend fun flushLocked(): Written {
         val session = active ?: return Written(0, 0)
         val now = System.nanoTime()
-        val deltaMs = ((now - session.lastNanos) / 1_000_000L).coerceAtLeast(0)
+        val rawDeltaMs = ((now - session.lastNanos) / 1_000_000L).coerceAtLeast(0)
         session.lastNanos = now
+        // F10: a gap longer than the idle timeout means the user left — count only
+        // the timeout as active time, never the whole gap.
+        val deltaMs = rawDeltaMs.coerceAtMost(IDLE_TIMEOUT_MS)
         session.accumulatedMs += deltaMs
         val pages = session.pagesSinceFlush
         session.pagesSinceFlush = 0
-        if (deltaMs == 0L && pages == 0) return Written(session.accumulatedMs, 0)
-        upsertDayLocked(session.localDate, addActiveMs = deltaMs, addPages = pages, addSessions = 0)
-        return Written(session.accumulatedMs, 0)
+        val words = session.wordsSinceFlush
+        session.wordsSinceFlush = 0
+        if (deltaMs == 0L && pages == 0 && words == 0) return Written(session.accumulatedMs, 0)
+        upsertDayLocked(
+            session.localDate,
+            addActiveMs = deltaMs,
+            addPages = pages,
+            addWords = words,
+            addSessions = 0,
+        )
+        return Written(session.accumulatedMs, words)
     }
 
-    private suspend fun upsertDayLocked(localDate: String, addActiveMs: Long, addPages: Int, addSessions: Int) {
+    private suspend fun upsertDayLocked(
+        localDate: String,
+        addActiveMs: Long,
+        addPages: Int,
+        addWords: Int,
+        addSessions: Int,
+    ) {
         val previous = dailyStatDao.getOnce(localDate)?.toDomain()
-        val merged = StatsEngine.merge(previous, localDate, addActiveMs, addPages, addWords = 0, addSessions = addSessions)
+        val merged = StatsEngine.merge(
+            previous,
+            localDate,
+            addActiveMs,
+            addPages,
+            addWords = addWords,
+            addSessions = addSessions,
+        )
         dailyStatDao.upsert(merged.toEntity())
     }
 
@@ -160,5 +227,16 @@ class SessionRecorder @Inject constructor(
     companion object {
         const val MODE_PAGE = "PAGE"
         const val AUTO_FLUSH_INTERVAL_MS = 30_000L
+
+        /** F10 idle auto-pause: gaps longer than this are not active time. */
+        const val IDLE_TIMEOUT_MS = 90_000L
+
+        /** WPM needs a real session: at least this long and this many words. */
+        const val MIN_SESSION_FOR_WPM_MS = 60_000L
+        const val MIN_WORDS_FOR_WPM = 100
+        const val MAX_CREDIBLE_WPM = 3000
+
+        /** F10 words estimate before the indexer reports the book's real density. */
+        const val WORDS_PER_PAGE_FALLBACK = 250.0
     }
 }

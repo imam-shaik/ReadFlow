@@ -96,7 +96,12 @@ internal class PdfSession(
     private var current: ReadingLocation.Pdf = ReadingLocation.Pdf(page = 0)
 
     /** Cached per-page text (WS-7.4 speed reading / search); filled lazily, guarded by mutex. */
-    private val pageTextCache = HashMap<Int, String>()
+    private val pageTextCache = object : LinkedHashMap<Int, String>(
+        TEXT_CACHE_INITIAL_CAPACITY, TEXT_CACHE_LOAD_FACTOR, true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>): Boolean =
+            size > TEXT_CACHE_MAX_ENTRIES
+    }
 
     /** Set once a probe finds the document has no text layer at all (edgecase §111). */
     @Volatile
@@ -175,18 +180,83 @@ internal class PdfSession(
             return TextWindow(text = "", from = from, next = null)
         }
         val builder = StringBuilder()
+        val pageStartOffsets = mutableListOf<Pair<Int, Int>>() // page -> char offset in builder
         var page = startPage.coerceIn(0, renderer.pageCount - 1)
         var next: ReadingLocation? = null
         while (page < renderer.pageCount && builder.length < maxChars) {
             val text = pageText(page)
             if (text == null) break // platform without text APIs — honest empty window
             if (builder.isNotEmpty() && text.isNotEmpty()) builder.append(TEXT_BLOCK_SEPARATOR)
+            if (text.isNotEmpty()) pageStartOffsets += page to builder.length
             builder.append(text)
             page++
         }
         if (page < renderer.pageCount) next = ReadingLocation.Pdf(page = page)
         val windowText = builder.take(minOf(maxChars, builder.length)).toString()
-        return TextWindow(text = windowText, from = from, next = next)
+        return TextWindow(
+            text = windowText,
+            from = from,
+            next = next,
+            tokenLocations = tokenPageLocations(windowText, pageStartOffsets),
+        )
+    }
+
+    /**
+     * F11 exit mapping: whitespace-token index → page. The window text is tokenized
+     * with the same whitespace rule as `SpeedTiming.tokenize` and each token's start
+     * offset is mapped to the page whose text contains it, so the normal reader
+     * resumes within ±1 sentence of where speed reading stopped.
+     */
+    override suspend fun locationAfterTokens(from: ReadingLocation, tokensRead: Int): ReadingLocation? {
+        if (textLayerAbsent || tokensRead < 0) return null
+        var windowFrom: ReadingLocation = from
+        var remaining = tokensRead
+        var guard = 0
+        while (guard < EXIT_WINDOW_MAX_PAGES) {
+            guard++
+            val window = textWindow(windowFrom, EXIT_WINDOW_CHARS)
+            val tokens = window.tokenLocations
+            if (tokens.isEmpty()) return null
+            if (remaining < tokens.size) return tokens[remaining]
+            val nextLocation = window.next ?: return tokens.last()
+            remaining -= tokens.size
+            windowFrom = nextLocation
+        }
+        return null
+    }
+
+    /** Page location per whitespace token, from the token's offset into the window. */
+    private fun tokenPageLocations(
+        windowText: String,
+        pageStartOffsets: List<Pair<Int, Int>>,
+    ): List<ReadingLocation> {
+        if (windowText.isEmpty() || pageStartOffsets.isEmpty()) return emptyList()
+        val locations = mutableListOf<ReadingLocation>()
+        var pageCursor = 0
+        val matchResults = TOKEN_SEPARATOR.findAll(windowText)
+        var tokenStart = 0
+        for (match in matchResults) {
+            if (match.range.first > tokenStart) {
+                while (
+                    pageCursor + 1 < pageStartOffsets.size &&
+                    pageStartOffsets[pageCursor + 1].second <= tokenStart
+                ) {
+                    pageCursor++
+                }
+                locations += ReadingLocation.Pdf(page = pageStartOffsets[pageCursor].first)
+            }
+            tokenStart = match.range.last + 1
+        }
+        if (tokenStart < windowText.length) {
+            while (
+                pageCursor + 1 < pageStartOffsets.size &&
+                pageStartOffsets[pageCursor + 1].second <= tokenStart
+            ) {
+                pageCursor++
+            }
+            locations += ReadingLocation.Pdf(page = pageStartOffsets[pageCursor].first)
+        }
+        return locations
     }
 
     override suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap? =
@@ -246,5 +316,19 @@ internal class PdfSession(
 
         /** Hard cap on returned hits so a common word cannot stall the UI (§7.3). */
         const val SEARCH_MAX_HITS = 200
+
+        /** Bounded page-text cache: a 2 000-page PDF must not cache every page's text (§7.4). */
+        const val TEXT_CACHE_MAX_ENTRIES = 64
+        const val TEXT_CACHE_INITIAL_CAPACITY = 16
+        const val TEXT_CACHE_LOAD_FACTOR = 0.75f
+
+        /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
+        val TOKEN_SEPARATOR = Regex("\\s+")
+
+        /** Window size for exit-mapping walks (matches the speed screen's window contract). */
+        const val EXIT_WINDOW_CHARS = 20_000
+
+        /** Exit-mapping walk guard: one window advances ≥ 1 page, so pageCount bounds it. */
+        const val EXIT_WINDOW_MAX_PAGES = 4_000
     }
 }

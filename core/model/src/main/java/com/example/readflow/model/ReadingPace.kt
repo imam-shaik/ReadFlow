@@ -1,0 +1,49 @@
+package com.example.readflow.model
+
+/**
+ * Reading-pace helpers for the F6 time-remaining labels — pure Kotlin, test-first.
+ *
+ * WPM source (F6): the median of the user's last sessions with a recorded speed;
+ * [WPM_DEFAULT] applies before enough data exists. Sessions without a usable
+ * speed (null or below [WPM_MINcredible]) are ignored so a single idle-heavy
+ * session cannot skew the estimate.
+ */
+object ReadingPace {
+
+    /** Default estimate (F6): 230 wpm until session data says otherwise. */
+    const val WPM_DEFAULT = 230
+
+    /** Sessions below this average are not trusted for pace estimation. */
+    const val WPM_MIN_CREDIBLE = 60
+
+    /** Maximum of the rolling window (F6: median of the last 10 sessions). */
+    const val WINDOW_SESSIONS = 10
+
+    /** Median of the last [WINDOW_SESSIONS] credible values, or [WPM_DEFAULT]. */
+    fun rollingWpm(sessionWpms: List<Int?>): Int {
+        val credible = sessionWpms
+            .asSequence()
+            .filterNotNull()
+            .filter { it >= WPM_MIN_CREDIBLE }
+            .sorted()
+            .take(WINDOW_SESSIONS)
+            .toList()
+        if (credible.isEmpty()) return WPM_DEFAULT
+        return credible[credible.size / 2]
+    }
+
+    /** Minutes left for [wordsLeft] at [wpm] (rounds up; 0 when nothing is left). */
+    fun minutesLeft(wordsLeft: Int, wpm: Int): Int {
+        if (wordsLeft <= 0) return 0
+        val safeWpm = wpm.coerceAtLeast(1)
+        return (wordsLeft + safeWpm - 1) / safeWpm
+    }
+
+    /** Words left in a book with [totalWords] words at [fraction] read (0..1). */
+    fun wordsLeft(totalWords: Int?, fraction: Float): Int {
+        val total = totalWords ?: return 0
+        if (total <= 0) return 0
+        val clamped = fraction.coerceIn(0f, 1f)
+        return (total * (1f - clamped)).toInt().coerceAtLeast(0)
+    }
+}

@@ -187,6 +187,13 @@ interface SessionDao {
 
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<SessionEntity>>
+
+    /** F6 rolling pace: most recent recorded session speeds (nulls excluded). */
+    @Query(
+        "SELECT avgWpm FROM reading_sessions WHERE avgWpm IS NOT NULL " +
+            "ORDER BY startedAt DESC LIMIT :limit",
+    )
+    suspend fun recentWpms(limit: Int): List<Int>
 }
 
 @Dao

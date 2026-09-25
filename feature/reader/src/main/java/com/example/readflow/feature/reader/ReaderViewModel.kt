@@ -18,6 +18,7 @@ import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
+import com.example.readflow.model.ReadingPace
 import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -36,6 +37,8 @@ sealed interface ReaderUiState {
         val book: Book,
         val progress: ProgressSnapshot,
         val settings: SettingsSnapshot,
+        /** F6 time-left estimate source: rolling wpm from recent sessions. */
+        val estimatedWpm: Int = ReadingPace.WPM_DEFAULT,
         val savedMessage: String? = null,
     ) : ReaderUiState
 
@@ -69,6 +72,9 @@ class ReaderViewModel @Inject constructor(
     private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 
+    /** F6: rolling reading speed for the "~N min left" label (loaded on open). */
+    private var estimatedWpm: Int = ReadingPace.WPM_DEFAULT
+
     /** Fires once whenever position restore happens, so the UI can show "resumed" (F3). */
     private val _resumedAtPage = MutableStateFlow<Int?>(null)
     val resumedAtPage: StateFlow<Int?> = _resumedAtPage.asStateFlow()
@@ -99,6 +105,9 @@ class ReaderViewModel @Inject constructor(
 
     private var uniqueTracker: UniquePages.Tracker = UniquePages.Tracker()
 
+    /** F6: the furthest page reached this session (persisted as max(saved, current)). */
+    private var furthestPage: Int = 0
+
     init {
         open(password = null)
     }
@@ -119,6 +128,9 @@ class ReaderViewModel @Inject constructor(
                     session = s
                     bookRepository.markOpened(bookId, System.currentTimeMillis())
                     sessionRecorder.start(bookId)
+                    // F10: real words-per-page density feeds the words-read estimate.
+                    sessionRecorder.reportWordsPerPage(book.totalWords, book.totalPages)
+                    estimatedWpm = sessionRecorder.rollingWpm()
                     flushJob?.cancel()
                     flushJob = viewModelScope.launch {
                         while (true) {
@@ -139,6 +151,7 @@ class ReaderViewModel @Inject constructor(
                                 book = ready?.book ?: book,
                                 progress = snapshot,
                                 settings = ready?.settings ?: settings.toSnapshot(),
+                                estimatedWpm = estimatedWpm,
                             )
                         }
                     }
@@ -154,6 +167,9 @@ class ReaderViewModel @Inject constructor(
             )
         }
     }
+
+    /** F10 idle auto-pause: any user interaction re-arms the active-time clock. */
+    fun onUserActivity() = sessionRecorder.onActivity()
 
     fun previousPage() = step(-1)
 
@@ -183,6 +199,7 @@ class ReaderViewModel @Inject constructor(
         val forward = location.page > ((s.currentLocation() as? ReadingLocation.Pdf)?.page ?: 0)
         viewModelScope.launch {
             s.goTo(location)
+            furthestPage = maxOf(furthestPage, location.page + 1)
             schedulePersist(s, location)
             sessionRecorder.pageAdvanced()
             // WS-13.7: forward navigation off a page credits it when shown long enough.
@@ -221,7 +238,7 @@ class ReaderViewModel @Inject constructor(
             location = LocationJson(Mappers.locationToJson(location)),
             currentPage = snapshot.currentPage,
             fraction = snapshot.fraction,
-            furthestPage = snapshot.currentPage,
+            furthestPage = maxOf(this.furthestPage, snapshot.currentPage),
             now = System.currentTimeMillis(),
         )
     }

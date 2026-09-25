@@ -48,6 +48,13 @@ interface DocumentSession : AutoCloseable {
     /** Plain text for speed reading, starting at [from], up to [maxChars]. */
     suspend fun textWindow(from: ReadingLocation, maxChars: Int): TextWindow
 
+    /**
+     * Location after advancing [tokensRead] whitespace tokens from [from] — maps a
+     * speed-reading stop position back to a reader position (F11 exit mapping).
+     * Returns null when the engine cannot map tokens (caller keeps the saved position).
+     */
+    suspend fun locationAfterTokens(from: ReadingLocation, tokensRead: Int): ReadingLocation? = null
+
     /** Render a normalized page region (PDF crop); reflow engines return null (view capture used). */
     suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap?
 
