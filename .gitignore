@@ -12,3 +12,7 @@ captures/
 *.keystore
 !debug.keystore
 spike/app/build/
+# JVM crash / replay dumps from OOM'd Gradle daemons (never commit)
+hs_err_pid*.log
+replay_pid*.log
+*.hprof

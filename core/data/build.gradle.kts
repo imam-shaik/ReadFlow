@@ -18,19 +18,28 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // Room migration tests read exported schemas from test assets (WS-5.2).
+    // Room migration tests (instrumented, WS-5.2) read exported schemas from assets.
     sourceSets {
-        getByName("test") {
-            assets.srcDir("$projectDir/schemas")
+        getByName("androidTest") {
+            assets.directories.add("$projectDir/schemas")
         }
     }
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // Robolectric loads a full android-all image per test JVM; the 512 MB
+            // default OOMs the DAO suite (verified: "Java heap space"). AGP 9 unit-test
+            // tasks are AndroidUnitTest (not Gradle Test), so the DSL below is the only
+            // place the forked JVM heap is honoured.
+            all { test ->
+                test.maxHeapSize = TEST_JVM_HEAP
+            }
         }
     }
 }
+
+private val TEST_JVM_HEAP = "2g"
 
 // Export Room schemas alongside the module so migrations are reviewable (spec F12.6).
 ksp {
