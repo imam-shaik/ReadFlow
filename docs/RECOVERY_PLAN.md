@@ -14,7 +14,7 @@
 
 ---
 
-## WS-0 — Unblock the environment ☐
+## WS-0 — Unblock the environment ☑
 | # | Step | Evidence |
 |---|---|---|
 | 0.1 | Free ≥ 10 GB disk (Gradle 9.6 zip ~700 MB; full build several GB). Clean `~/.gradle/wrapper` partials + old builds. | `df -h` shows free space |
@@ -37,7 +37,7 @@
 
 ---
 
-## WS-2 — Typography & bundled fonts (blocking premium UI everywhere)
+## WS-2 — Typography & bundled fonts (blocking premium UI everywhere) ☑ ☑
 | # | Step |
 |---|---|
 | 2.1 | Bundle OFL fonts (Literata, Inter; optional Atkinson Hyperlegible) in `core/ui/src/main/res/font/`; record licences in `docs/licenses/` |
@@ -48,7 +48,7 @@
 
 ---
 
-## WS-3 — Design system completion (spec §7.1)
+## WS-3 — Design system completion (spec §7.1) ◐ (tokens + components ☑; hero-screen adoption pending)
 | # | Step |
 |---|---|
 | 3.1 | `Motion.kt` in `core/ui`: fast 120 ms / standard 250 ms / emphasized 400 ms tokens; spring configs (0.8/Medium sheets, 0.6/MediumLow feedback); `rememberReducedMotion()` reading Settings + `ANIMATOR_DURATION_SCALE == 0` |
@@ -76,7 +76,7 @@ Per ADR-001 outcomes; sequence below assumes AndroidX PDF passes + Readium passe
 
 ---
 
-## WS-5 — Data layer hardening (spec §5)
+## WS-5 — Data layer hardening (spec §5) ◐ (5.1, 5.3–5.5 ☑; 5.2 migration harness pending)
 | # | Step |
 |---|---|
 | 5.1 | DAO tests (in-memory Room): books/positions/annotations/sessions/goals/reminders/daily-stats/collections CRUD + flows |
