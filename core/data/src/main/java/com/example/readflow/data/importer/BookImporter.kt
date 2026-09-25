@@ -12,6 +12,7 @@ import com.example.readflow.model.BookFormat
 import com.example.readflow.model.BookStatus
 import com.example.readflow.model.IndexState
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
@@ -41,8 +42,6 @@ class BookImporter @Inject constructor(
         runCatching {
             val name = queryDisplayName(uri) ?: "document"
             val size = querySize(uri)
-            val format = formatOf(name, context.contentResolver.getType(uri))
-                ?: throw AppError.Unsupported("ReadFlow can't import “$name”. Try PDF, EPUB, DOC or DOCX.")
             val maxBytes = settingsRepository.settings.first().importMaxBytes
             if (size != null && size > maxBytes) throw AppError.TooLarge()
             if (size != null && fileStore.freeSpaceBytes() < size + MIN_FREE_SPACE_MARGIN_BYTES) {
@@ -50,8 +49,10 @@ class BookImporter @Inject constructor(
             }
 
             val id = UUID.randomUUID().toString()
-            val ext = format.extension
-            val target = fileStore.bookFile(id, ext)
+            // Extension is only a hint for the stored filename; the format is decided
+            // by content sniffing after the atomic copy (F1.1 — mislabelled files).
+            val hintExt = FileSniffer.extensionOf(name) ?: UNKNOWN_EXTENSION
+            val target = fileStore.bookFile(id, hintExt)
 
             val (hash, storedBytes) = try {
                 val input = context.contentResolver.openInputStream(uri)
@@ -70,8 +71,24 @@ class BookImporter @Inject constructor(
                 throw AppError.TooLarge()
             }
 
+            // Content decides (F1.1): header magic for PDF/DOC, ZIP members for EPUB/DOCX.
+            val verdict = target.inputStream().use { FileSniffer.sniffHeader(it) }
+            val format: BookFormat = when (verdict) {
+                is FileSniffer.HeaderVerdict.Match -> verdict.format
+                FileSniffer.HeaderVerdict.ZipContainer ->
+                    (FileSniffer.sniffZipFile(target) as? FileSniffer.HeaderVerdict.Match)?.format
+                        ?: throw AppError.Unsupported(
+                            "ReadFlow can't import “$name”. Try PDF, EPUB, DOC or DOCX.",
+                        )
+                else -> throw AppError.Unsupported(
+                    "ReadFlow can't import “$name”. Try PDF, EPUB, DOC or DOCX.",
+                )
+            }
+
+            val storedPath = alignExtension(target, id, format.extension)
+
             bookDao.getByHash(hash)?.let {
-                target.delete()
+                File(storedPath).delete()
                 return@runCatching ImportOutcome.Duplicate
             }
 
@@ -82,8 +99,8 @@ class BookImporter @Inject constructor(
                 format = format.name,
                 sha256 = hash,
                 sizeBytes = storedBytes,
-                storedPath = target.absolutePath,
-                readablePath = uri.toString(),
+                storedPath = storedPath,
+                readablePath = null,
                 coverPath = null,
                 totalPages = null,
                 totalWords = null,
@@ -97,6 +114,17 @@ class BookImporter @Inject constructor(
             bookDao.insert(entity)
             ImportOutcome.Imported(id)
         }
+    }
+
+    /**
+     * Renames the stored copy to match the sniffed format when the hint was wrong.
+     * Returns the final absolute path (original on rename failure — cosmetic only).
+     */
+    private fun alignExtension(current: File, id: String, extension: String): String {
+        if (current.extension == extension) return current.absolutePath
+        val renamed = fileStore.bookFile(id, extension)
+        if (current.renameTo(renamed)) return renamed.absolutePath
+        return current.absolutePath
     }
 
     private fun queryDisplayName(uri: Uri): String? =
@@ -116,10 +144,11 @@ class BookImporter @Inject constructor(
         }
 
     private fun formatOf(name: String, mime: String?): BookFormat? {
+        // Retained for picker-side pre-filtering only; import decisions use FileSniffer.
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return when {
-            ext == "pdf" || mime == "application/pdf" -> BookFormat.PDF
-            ext == "epub" || mime == "application/epub+zip" -> BookFormat.EPUB
+            ext == "pdf" || mime == MIME_PDF -> BookFormat.PDF
+            ext == "epub" || mime == MIME_EPUB -> BookFormat.EPUB
             ext == "docx" || mime == MIME_DOCX -> BookFormat.DOCX
             ext == "doc" || mime == MIME_DOC -> BookFormat.DOC
             else -> null
@@ -133,6 +162,9 @@ class BookImporter @Inject constructor(
     }
 
     companion object {
+        /** Stored-copy extension when the picked name has none (replaced post-sniff). */
+        const val UNKNOWN_EXTENSION = "bin"
+
         const val MIME_DOC = "application/msword"
         const val MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         const val MIME_PDF = "application/pdf"
