@@ -52,6 +52,16 @@ interface BookDao {
     @Query("SELECT COUNT(*) FROM books")
     suspend fun count(): Int
 
+    /** WS-6.3: books still awaiting metadata indexing (import marks them PENDING). */
+    @Query("SELECT * FROM books WHERE indexState = 'PENDING' ORDER BY importedAt ASC")
+    suspend fun pendingIndex(): List<BookEntity>
+
+    /** WS-6.3: inline "Indexing… n of M" for the library. */
+    @Query(
+        "UPDATE books SET indexProgress = :position, indexProgressTotal = :total WHERE id = :id",
+    )
+    suspend fun setIndexProgress(id: String, position: Int, total: Int)
+
     @Query("UPDATE books SET coverPath = :coverPath WHERE id = :id")
     suspend fun setCover(id: String, coverPath: String?)
 }

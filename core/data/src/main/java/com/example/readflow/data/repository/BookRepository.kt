@@ -12,6 +12,15 @@ import kotlinx.coroutines.flow.combine
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Named keys for the indexing pass surfaced to the UI (WS-6.3, rule 13). */
+object IndexProgress {
+    const val KEY_POSITION = "position"
+    const val KEY_TOTAL = "total"
+    const val KEY_BOOK_ID = "bookId"
+    const val KEY_INDEXED = "indexed"
+    const val KEY_FAILED = "failed"
+}
+
 /** Library repository (spec F1): books + merged per-book progress. */
 @Singleton
 class BookRepository @Inject constructor(
@@ -48,6 +57,14 @@ class BookRepository @Inject constructor(
 
     suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String) =
         bookDao.updateIndex(id, totalPages, totalWords, state)
+
+    /** WS-6.3: books still awaiting metadata indexing. */
+    suspend fun pendingIndexBooks(): List<Book> =
+        bookDao.pendingIndex().map { it.toDomain(positionDao.get(it.id)) }
+
+    /** WS-6.3: inline indexing position for the library UI. */
+    suspend fun setIndexProgress(id: String, position: Int, total: Int) =
+        bookDao.setIndexProgress(id, position, total)
 
     suspend fun delete(id: String) = bookDao.deleteById(id)
 
@@ -90,6 +107,8 @@ class BookRepository @Inject constructor(
             lastOpenedAt = lastOpenedAt,
             languageTag = languageTag,
             indexState = Mappers.indexStateOf(indexState),
+            indexProgress = indexProgress,
+            indexProgressTotal = indexProgressTotal,
             progress = ProgressSnapshot(
                 currentPage = position?.currentPage ?: 0,
                 totalPages = totalPages ?: 0,

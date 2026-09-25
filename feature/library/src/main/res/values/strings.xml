@@ -7,7 +7,7 @@
     <string name="library_empty_title">No books yet</string>
     <string name="library_empty_body">Import a PDF, EPUB, DOC or DOCX — files stay on your device.</string>
     <string name="library_no_results_title">No matches</string>
-    <string name="library_no_results_body">Try a different title or author.</string>
+    <string name="library_no_results_body">Try a different title, author or filter.</string>
     <string name="book_action_open">Open</string>
     <string name="book_action_favorite">Favorite</string>
     <string name="book_action_unfavorite">Remove favorite</string>
@@ -22,4 +22,36 @@
     <string name="library_summary_duplicates">%1$d already in your library</string>
     <string name="library_summary_failed_reason">Failed: %1$s</string>
     <string name="library_summary_done">Done</string>
+
+    <!-- F1.4 sort / filter / grid / multi-select -->
+    <string name="library_sort">Sort</string>
+    <string name="library_sort_recent">Recent</string>
+    <string name="library_sort_title">Title</string>
+    <string name="library_sort_author">Author</string>
+    <string name="library_sort_progress">Progress</string>
+    <string name="library_sort_added">Date added</string>
+    <string name="library_filter">Filter</string>
+    <string name="library_filter_all">All</string>
+    <string name="library_filter_reading">Reading</string>
+    <string name="library_filter_not_started">Not started</string>
+    <string name="library_filter_finished">Finished</string>
+    <string name="library_filter_favorites">Favorites</string>
+    <string name="library_view_toggle">Toggle list / grid view</string>
+    <string name="library_select_mode">Select books</string>
+    <string name="library_selection_count">%1$d selected</string>
+    <string name="library_selection_delete">Delete selected</string>
+    <string name="library_selection_favorite">Favorite selected</string>
+    <string name="library_selection_unfavorite">Unfavorite selected</string>
+    <string name="library_selection_cancel">Cancel selection</string>
+    <string name="library_delete_confirm_title">Delete %1$d books?</string>
+    <string name="library_delete_confirm_body">Your files are not affected — only the copies in ReadFlow are removed.</string>
+    <string name="library_delete_confirm_action">Delete</string>
+
+    <!-- F6 card progress label + indexing state (WS-6.3/6.5) -->
+    <string name="book_card_progress">%1$d / %2$d pages · %3$d%% · %4$d left · ~%5$s left</string>
+    <string name="book_card_progress_pages">%1$d / %2$d pages · %3$d%% · %4$d left</string>
+    <string name="book_card_indexing">Indexing… %1$d of %2$d</string>
+    <string name="book_card_index_failed">Couldn\'t index this book</string>
+    <string name="book_time_hours_minutes">%1$d h %2$d min</string>
+    <string name="book_time_minutes">~%1$d min</string>
 </resources>

@@ -30,6 +30,10 @@ data class Book(
     val lastOpenedAt: Long?,
     val languageTag: String?,
     val indexState: IndexState,
+    /** WS-6.3: 1-based position within the current indexing pass; null when idle. */
+    val indexProgress: Int? = null,
+    /** WS-6.3: total books in the current indexing pass; null when idle. */
+    val indexProgressTotal: Int? = null,
     val progress: ProgressSnapshot,
 ) {
     val pagesLeft: Int get() = progress.pagesLeft

@@ -24,10 +24,15 @@ class ReadFlowApplication : Application(), Configuration.Provider {
             .setWorkerFactory(workerFactory)
             .build()
 
+    @Inject
+    lateinit var indexScheduler: com.example.readflow.data.worker.IndexScheduler
+
     override fun onCreate() {
         super.onCreate()
         createReminderChannel()
         scheduleAnnotationPurge()
+        // WS-6.3: anything left PENDING (import interrupted, first run) indexes now.
+        indexScheduler.requestIndexing()
     }
 
     /**

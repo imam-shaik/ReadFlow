@@ -34,6 +34,10 @@ data class BookEntity(
     val lastOpenedAt: Long?,
     val languageTag: String?,
     val indexState: String,
+    /** WS-6.3: 1-based position within the current indexing pass; null when idle. */
+    val indexProgress: Int?,
+    /** WS-6.3: total books in the current indexing pass. */
+    val indexProgressTotal: Int?,
 )
 
 @Entity(tableName = "reading_position")

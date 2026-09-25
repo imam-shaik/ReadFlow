@@ -110,6 +110,8 @@ class BookImporter @Inject constructor(
                 lastOpenedAt = null,
                 languageTag = null,
                 indexState = IndexState.PENDING.name,
+                indexProgress = null,
+                indexProgressTotal = null,
             )
             bookDao.insert(entity)
             ImportOutcome.Imported(id)

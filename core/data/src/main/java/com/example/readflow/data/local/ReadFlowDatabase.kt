@@ -26,7 +26,7 @@ class Converters {
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -42,5 +42,16 @@ abstract class ReadFlowDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "readflow.db"
+
+        /**
+         * v1 → v2 (WS-6.3): indexing progress columns on `books`. Additive
+         * columns with defaults — no data moves, no back-fill needed.
+         */
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN indexProgress INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE books ADD COLUMN indexProgressTotal INTEGER DEFAULT NULL")
+            }
+        }
     }
 }

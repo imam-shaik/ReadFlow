@@ -48,4 +48,10 @@ object EngineModule {
         pdf: PdfEngineFactory,
         reflow: ReflowEngineFactory,
     ): DocumentEngineFactory = FormatAwareEngineFactory(pdf, reflow)
+
+    @Provides
+    @Singleton
+    fun provideBookIndexer(
+        indexer: DocumentBookIndexer,
+    ): com.example.readflow.data.worker.BookIndexer = indexer
 }

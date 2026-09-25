@@ -2,10 +2,14 @@ package com.example.readflow.feature.library
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,21 +19,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +56,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +69,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -59,9 +80,13 @@ import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
 import com.example.readflow.model.EmptyReason
+import com.example.readflow.model.IndexState
+import com.example.readflow.model.LibraryFilter
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ResultState
+import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
-import java.io.File
+import com.example.readflow.ui.components.FormatChip
 import com.example.readflow.feature.library.R as LibraryR
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,17 +128,45 @@ fun LibraryScreen(
         }
     }
 
+    var deleteDialogForSelection by remember { mutableStateOf(false) }
+    if (deleteDialogForSelection) {
+        ConfirmDialog(
+            title = stringResource(LibraryR.string.library_delete_confirm_title, state.selectedIds.size),
+            body = stringResource(LibraryR.string.library_delete_confirm_body),
+            confirmLabel = stringResource(LibraryR.string.library_delete_confirm_action),
+            onConfirm = {
+                deleteDialogForSelection = false
+                viewModel.deleteSelection()
+            },
+            onDismiss = { deleteDialogForSelection = false },
+            dismissLabel = stringResource(LibraryR.string.library_summary_done),
+        )
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(LibraryR.string.library_title)) },
-                actions = {
-                    IconButton(onClick = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) }) {
-                        Icon(Icons.Default.Upload, contentDescription = stringResource(LibraryR.string.library_import))
-                    }
-                },
-            )
+            if (state.selectedIds.isNotEmpty()) {
+                SelectionBar(
+                    count = state.selectedIds.size,
+                    onFavorite = { viewModel.setFavoritesForSelection(favorite = true) },
+                    onDelete = { deleteDialogForSelection = true },
+                    onCancel = viewModel::clearSelection,
+                )
+            } else {
+                LibraryTopBar(
+                    gridView = state.gridView,
+                    onToggleGrid = { viewModel.setGridView(!state.gridView) },
+                    onSort = viewModel::setSort,
+                    sort = state.sort,
+                    statusFilter = state.statusFilter,
+                    onStatusFilter = viewModel::setStatusFilter,
+                    formats = BookFormat.entries.toSet(),
+                    activeFormats = emptySet(),
+                    onToggleFormat = viewModel::toggleFormatFilter,
+                    onImport = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) },
+                )
+            }
         },
         floatingActionButton = {
             if (state.books is ResultState.Success || state.books is ResultState.Empty) {
@@ -148,6 +201,10 @@ fun LibraryScreen(
                     },
                     singleLine = true,
                 )
+                FilterRow(
+                    statusFilter = state.statusFilter,
+                    onStatusFilter = viewModel::setStatusFilter,
+                )
             }
 
             when (val books = state.books) {
@@ -155,19 +212,23 @@ fun LibraryScreen(
                     CircularProgressIndicator()
                 }
 
-                is ResultState.Success -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(books.data, key = { it.id }) { book ->
-                        BookRow(
-                            book = book,
-                            onClick = { onOpenBook(book.id) },
-                            onToggleFavorite = { viewModel.toggleFavorite(book) },
-                            onDelete = { viewModel.deleteBook(book) },
+                is ResultState.Success -> {
+                    if (state.gridView) {
+                        BookGrid(
+                            books = books.data,
+                            selectedIds = state.selectedIds,
+                            selectionMode = state.selectedIds.isNotEmpty(),
+                            onOpenBook = onOpenBook,
+                            onToggleSelect = viewModel::toggleSelected,
+                        )
+                    } else {
+                        BookList(
+                            books = books.data,
+                            selectedIds = state.selectedIds,
+                            selectionMode = state.selectedIds.isNotEmpty(),
+                            onOpenBook = onOpenBook,
+                            onToggleSelect = viewModel::toggleSelected,
+                            onToggleFavorite = viewModel::toggleFavorite,
                         )
                     }
                 }
@@ -187,7 +248,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                         action = {
                             if (noBooks) {
-                                androidx.compose.material3.TextButton(
+                                TextButton(
                                     onClick = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) },
                                 ) {
                                     Text(stringResource(LibraryR.string.library_import))
@@ -206,6 +267,475 @@ fun LibraryScreen(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryTopBar(
+    gridView: Boolean,
+    onToggleGrid: () -> Unit,
+    onSort: (LibraryFilter.Sort) -> Unit,
+    sort: LibraryFilter.Sort,
+    statusFilter: LibraryFilter.StatusFilter,
+    onStatusFilter: (LibraryFilter.StatusFilter) -> Unit,
+    formats: Set<BookFormat>,
+    activeFormats: Set<BookFormat>,
+    onToggleFormat: (BookFormat) -> Unit,
+    onImport: () -> Unit,
+) {
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = { Text(stringResource(LibraryR.string.library_title)) },
+        actions = {
+            IconButton(onClick = onToggleGrid) {
+                Icon(
+                    if (gridView) Icons.Default.ViewList else Icons.Default.GridView,
+                    contentDescription = stringResource(LibraryR.string.library_view_toggle),
+                )
+            }
+            Box {
+                IconButton(onClick = { sortMenuOpen = true }) {
+                    Icon(Icons.Default.Sort, contentDescription = stringResource(LibraryR.string.library_sort))
+                }
+                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                    LibraryFilter.Sort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when (option) {
+                                        LibraryFilter.Sort.RECENT -> stringResource(LibraryR.string.library_sort_recent)
+                                        LibraryFilter.Sort.TITLE -> stringResource(LibraryR.string.library_sort_title)
+                                        LibraryFilter.Sort.AUTHOR -> stringResource(LibraryR.string.library_sort_author)
+                                        LibraryFilter.Sort.PROGRESS -> stringResource(LibraryR.string.library_sort_progress)
+                                        LibraryFilter.Sort.ADDED -> stringResource(LibraryR.string.library_sort_added)
+                                    },
+                                )
+                            },
+                            trailingIcon = {
+                                if (option == sort) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                sortMenuOpen = false
+                                onSort(option)
+                            },
+                        )
+                    }
+                }
+            }
+            Box {
+                IconButton(onClick = { filterMenuOpen = true }) {
+                    Icon(Icons.Default.FilterList, contentDescription = stringResource(LibraryR.string.library_filter))
+                }
+                DropdownMenu(expanded = filterMenuOpen, onDismissRequest = { filterMenuOpen = false }) {
+                    LibraryFilter.StatusFilter.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when (option) {
+                                        LibraryFilter.StatusFilter.ALL -> stringResource(LibraryR.string.library_filter_all)
+                                        LibraryFilter.StatusFilter.READING -> stringResource(LibraryR.string.library_filter_reading)
+                                        LibraryFilter.StatusFilter.NOT_STARTED -> stringResource(LibraryR.string.library_filter_not_started)
+                                        LibraryFilter.StatusFilter.FINISHED -> stringResource(LibraryR.string.library_filter_finished)
+                                        LibraryFilter.StatusFilter.FAVORITES -> stringResource(LibraryR.string.library_filter_favorites)
+                                    },
+                                )
+                            },
+                            trailingIcon = {
+                                if (option == statusFilter) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                filterMenuOpen = false
+                                onStatusFilter(option)
+                            },
+                        )
+                    }
+                    formats.forEach { format ->
+                        DropdownMenuItem(
+                            text = { Text(format.label) },
+                            trailingIcon = {
+                                if (format in activeFormats) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                filterMenuOpen = false
+                                onToggleFormat(format)
+                            },
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onImport) {
+                Icon(Icons.Default.Upload, contentDescription = stringResource(LibraryR.string.library_import))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionBar(
+    count: Int,
+    onFavorite: () -> Unit,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(stringResource(LibraryR.string.library_selection_count, count)) },
+        navigationIcon = {
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(LibraryR.string.library_selection_cancel))
+            }
+        },
+        actions = {
+            IconButton(onClick = onFavorite) {
+                Icon(Icons.Default.Star, contentDescription = stringResource(LibraryR.string.library_selection_favorite))
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = stringResource(LibraryR.string.library_selection_delete))
+            }
+        },
+    )
+}
+
+@Composable
+private fun FilterRow(
+    statusFilter: LibraryFilter.StatusFilter,
+    onStatusFilter: (LibraryFilter.StatusFilter) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = statusFilter == LibraryFilter.StatusFilter.ALL,
+            onClick = { onStatusFilter(LibraryFilter.StatusFilter.ALL) },
+            label = { Text(stringResource(LibraryR.string.library_filter_all)) },
+        )
+        FilterChip(
+            selected = statusFilter == LibraryFilter.StatusFilter.READING,
+            onClick = { onStatusFilter(LibraryFilter.StatusFilter.READING) },
+            label = { Text(stringResource(LibraryR.string.library_filter_reading)) },
+        )
+        FilterChip(
+            selected = statusFilter == LibraryFilter.StatusFilter.FINISHED,
+            onClick = { onStatusFilter(LibraryFilter.StatusFilter.FINISHED) },
+            label = { Text(stringResource(LibraryR.string.library_filter_finished)) },
+        )
+        FilterChip(
+            selected = statusFilter == LibraryFilter.StatusFilter.FAVORITES,
+            onClick = { onStatusFilter(LibraryFilter.StatusFilter.FAVORITES) },
+            label = { Text(stringResource(LibraryR.string.library_filter_favorites)) },
+        )
+    }
+}
+
+@Composable
+private fun BookList(
+    books: List<Book>,
+    selectedIds: Set<String>,
+    selectionMode: Boolean,
+    onOpenBook: (String) -> Unit,
+    onToggleSelect: (String?) -> Unit,
+    onToggleFavorite: (Book) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(books, key = { it.id }) { book ->
+            BookRow(
+                book = book,
+                selected = book.id in selectedIds,
+                selectionMode = selectionMode,
+                onClick = {
+                    if (selectionMode) onToggleSelect(book.id) else onOpenBook(book.id)
+                },
+                onLongClick = { onToggleSelect(book.id) },
+                onToggleFavorite = { onToggleFavorite(book) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BookGrid(
+    books: List<Book>,
+    selectedIds: Set<String>,
+    selectionMode: Boolean,
+    onOpenBook: (String) -> Unit,
+    onToggleSelect: (String?) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(GRID_MIN_WIDTH_DP.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        gridItems(books, key = { it.id }) { book ->
+            GridBookCard(
+                book = book,
+                selected = book.id in selectedIds,
+                selectionMode = selectionMode,
+                onClick = {
+                    if (selectionMode) onToggleSelect(book.id) else onOpenBook(book.id)
+                },
+                onLongClick = { onToggleSelect(book.id) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BookRow(
+    book: Book,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleFavorite: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val progressText = progressLabelFor(book)
+    val a11y = buildString {
+        append(book.title)
+        book.author?.let { append(", $it") }
+        progressText?.let { append(". $it") }
+        if (selected) append(", selected")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .semantics(mergeDescendants = true) { contentDescription = a11y },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverThumb(book)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = book.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val author = book.author
+            if (!author.isNullOrBlank()) {
+                Text(
+                    text = author,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = progressText
+                    ?: stringResource(LibraryR.string.book_not_started),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (selectionMode) {
+            Checkbox(checked = selected, onCheckedChange = { onClick() })
+        } else {
+            if (book.favorite) {
+                Icon(
+                    Icons.Default.Favorite,
+                    contentDescription = stringResource(LibraryR.string.book_action_unfavorite),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable(onClick = onToggleFavorite),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(LibraryR.string.library_select_mode))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (book.favorite) stringResource(LibraryR.string.book_action_unfavorite)
+                                else stringResource(LibraryR.string.book_action_favorite),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (book.favorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleFavorite()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(LibraryR.string.book_action_delete)) },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onClick()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GridBookCard(
+    book: Book,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val progressText = progressLabelFor(book)
+    val a11y = buildString {
+        append(book.title)
+        book.author?.let { append(", $it") }
+        progressText?.let { append(". $it") }
+        if (selected) append(", selected")
+    }
+    Column(
+        modifier = Modifier
+            .then(
+                if (selected) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
+                } else {
+                    Modifier
+                },
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(4.dp)
+            .semantics(mergeDescendants = true) { contentDescription = a11y },
+    ) {
+        CoverThumb(book, fillMaxWidth = true)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = book.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FormatChip(book.format.label)
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = { onClick() })
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = progressText ?: stringResource(LibraryR.string.book_not_started),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
+    val size = if (fillMaxWidth) {
+        Modifier.fillMaxWidth().height(GRID_COVER_HEIGHT_DP.dp)
+    } else {
+        Modifier.width(LIST_COVER_WIDTH_DP.dp).height(LIST_COVER_HEIGHT_DP.dp)
+    }
+    if (book.coverPath != null) {
+        AsyncImage(
+            model = java.io.File(book.coverPath),
+            contentDescription = null,
+            modifier = size,
+        )
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = size,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.AutoMirrored.Filled.InsertDriveFile,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * F6 card label: `n / N pages · 42 % · 147 left · ~2 h 18 min`, the indexing
+ * state (WS-6.3) or null when the book has not been started.
+ */
+@Composable
+private fun progressLabelFor(book: Book): String? {
+    if (book.indexState == IndexState.FAILED) {
+        return stringResource(LibraryR.string.book_card_index_failed)
+    }
+    book.indexProgress?.let { position ->
+        return stringResource(
+            LibraryR.string.book_card_indexing,
+            position,
+            book.indexProgressTotal ?: position,
+        )
+    }
+    if (book.progress.currentPage <= 0) return null
+    val totalPages = book.progress.totalPages
+    if (totalPages <= 0) return null
+    val pagesLeft = ProgressMath.pagesLeft(book.progress.currentPage, totalPages)
+    val percent = ProgressMath.percent(book.progress.fraction)
+    val wordsLeft = ProgressMath.wordsLeft(book.totalWords, book.progress.fraction)
+    val minutes = ProgressMath.timeLeftMinutes(wordsLeft, ProgressMath.DEFAULT_READING_WPM)
+    return if (minutes > 0) {
+        if (minutes >= MINUTES_PER_HOUR) {
+            stringResource(
+                LibraryR.string.book_card_progress,
+                book.progress.currentPage,
+                totalPages,
+                percent,
+                pagesLeft,
+                stringResource(LibraryR.string.book_time_hours_minutes, minutes / MINUTES_PER_HOUR, minutes % MINUTES_PER_HOUR),
+            )
+        } else {
+            stringResource(
+                LibraryR.string.book_card_progress,
+                book.progress.currentPage,
+                totalPages,
+                percent,
+                pagesLeft,
+                stringResource(LibraryR.string.book_time_minutes, minutes),
+            )
+        }
+    } else {
+        stringResource(
+            LibraryR.string.book_card_progress_pages,
+            book.progress.currentPage,
+            totalPages,
+            percent,
+            pagesLeft,
+        )
     }
 }
 
@@ -242,121 +772,21 @@ private fun ImportSummaryContent(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        androidx.compose.material3.Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(LibraryR.string.library_summary_done))
         }
     }
 }
 
-@Composable
-private fun BookRow(
-    book: Book,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (book.coverPath != null) {
-            AsyncImage(
-                model = File(book.coverPath),
-                contentDescription = null,
-                modifier = Modifier
-                    .width(48.dp)
-                    .height(64.dp),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .width(48.dp)
-                    .height(64.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.InsertDriveFile,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        val author = book.author
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = book.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!author.isNullOrBlank()) {
-                Text(
-                    text = author,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (book.progress.currentPage <= 0) {
-                    stringResource(LibraryR.string.book_not_started)
-                } else {
-                    stringResource(LibraryR.string.book_progress_percent, book.percent)
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (book.favorite) {
-            Icon(
-                Icons.Default.Favorite,
-                contentDescription = stringResource(LibraryR.string.book_action_unfavorite),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable(onClick = onToggleFavorite),
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        Box {
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Default.MoreVert, contentDescription = null)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (book.favorite) stringResource(LibraryR.string.book_action_unfavorite)
-                            else stringResource(LibraryR.string.book_action_favorite),
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (book.favorite) Icons.Default.FavoriteBorder else Icons.Default.Favorite,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        menuOpen = false
-                        onToggleFavorite()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(LibraryR.string.book_action_delete)) },
-                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                )
-            }
-        }
-    }
-}
+/** Grid tile minimum width (rule 13 — named layout constant). */
+private const val GRID_MIN_WIDTH_DP = 150
+
+/** Grid cover height. */
+private const val GRID_COVER_HEIGHT_DP = 160
+
+/** List cover size. */
+private const val LIST_COVER_WIDTH_DP = 48
+private const val LIST_COVER_HEIGHT_DP = 64
+
+/** Minutes per hour for the time-left label. */
+private const val MINUTES_PER_HOUR = 60
