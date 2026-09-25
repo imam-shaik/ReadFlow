@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.example.readflow.data.worker.AnnotationPurgeWorker
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -23,6 +27,17 @@ class ReadFlowApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         createReminderChannel()
+        scheduleAnnotationPurge()
+    }
+
+    /**
+     * F9.6: physical purge + media cleanup happens on the next cold start after the
+     * 24-hour Undo window. Unique work with KEEP policy — cold starts never stack jobs.
+     */
+    private fun scheduleAnnotationPurge() {
+        val request = OneTimeWorkRequestBuilder<AnnotationPurgeWorker>().build()
+        WorkManager.getInstance(this)
+            .enqueueUniqueWork(AnnotationPurgeWorker.UNIQUE_NAME, ExistingWorkPolicy.KEEP, request)
     }
 
     private fun createReminderChannel() {

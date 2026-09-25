@@ -4,6 +4,7 @@ import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.model.Annotation
+import com.example.readflow.model.AnnotationNumbering
 import com.example.readflow.model.AnnotationType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -97,13 +98,14 @@ class AnnotationRepository @Inject constructor(
     }
 
     private fun List<AnnotationEntity>.withNumbers(): List<Annotation> {
-        val counters = mutableMapOf<AnnotationType, Int>()
-        return map { entity ->
-            val type = Mappers.typeOf(entity.type)
-            val next = (counters[type] ?: 0) + 1
-            counters[type] = next
-            entity.toDomain(next)
-        }
+        // Pure numbering (D9): identical result to SQL ROW_NUMBER on every API level.
+        val numbers = AnnotationNumbering.numbers(
+            items = this,
+            typeOf = { Mappers.typeOf(it.type) },
+            sortKeyOf = { it.sortKey },
+            createdAtOf = { it.createdAt },
+        )
+        return mapIndexed { index, entity -> entity.toDomain(numbers[index]) }
     }
 
     private fun AnnotationEntity.toDomain(number: Int) = Annotation(
