@@ -27,6 +27,15 @@ data class LibraryUiState(
     val books: ResultState<List<Book>> = ResultState.Loading,
     val importInFlight: Boolean = false,
     val message: String? = null,
+    /** F1.2 import summary sheet: "3 added, 1 duplicate, 1 failed: why". */
+    val importSummary: ImportSummary? = null,
+)
+
+/** Outcome roll-up for a batch import (F1.2). */
+data class ImportSummary(
+    val added: Int,
+    val duplicates: Int,
+    val failures: List<String>,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -36,6 +45,7 @@ class LibraryViewModel @Inject constructor(
     private val importer: BookImporter,
     private val fileStore: com.example.readflow.data.files.FileStore,
     private val engineFactory: com.example.readflow.document.DocumentEngineFactory,
+    private val importIntentBus: com.example.readflow.data.importer.ImportIntentBus,
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
@@ -46,9 +56,12 @@ class LibraryViewModel @Inject constructor(
 
     private val _importInFlight = MutableStateFlow(false)
     private val _message = MutableStateFlow<String?>(null)
+    private val _importSummary = MutableStateFlow<ImportSummary?>(null)
 
     val uiState: StateFlow<LibraryUiState> =
-        combine(queryFlow, booksFlow, _importInFlight, _message) { q, books, importing, message ->
+        combine(queryFlow, booksFlow, _importInFlight, _message, _importSummary) {
+                q, books, importing, message, summary,
+            ->
             LibraryUiState(
                 query = q,
                 books = when {
@@ -58,9 +71,22 @@ class LibraryViewModel @Inject constructor(
                 },
                 importInFlight = importing,
                 message = message,
+                importSummary = summary,
             )
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
+
+    init {
+        // "Open with" / "Share to" (F1.1): consume URIs posted by MainActivity.
+        viewModelScope.launch {
+            importIntentBus.uris.collect { uris ->
+                if (uris != null) {
+                    importIntentBus.consume()
+                    importBooks(uris)
+                }
+            }
+        }
+    }
 
     fun setQuery(value: String) {
         queryFlow.value = value
@@ -70,27 +96,40 @@ class LibraryViewModel @Inject constructor(
         _message.value = null
     }
 
-    fun importBook(uri: Uri) {
+    fun importBook(uri: Uri) = importBooks(listOf(uri))
+
+    fun importBooks(uris: List<Uri>) {
         if (_importInFlight.value) return
         _importInFlight.value = true
         viewModelScope.launch {
-            val result = importer.import(uri)
-            _importInFlight.value = false
-            result.fold(
-                onSuccess = { outcome ->
-                    when (outcome) {
-                        is BookImporter.ImportOutcome.Imported -> {
-                            _message.value = null
-                            bookRepository.get(outcome.bookId)?.let { generateCover(it) }
+            var added = 0
+            var duplicates = 0
+            val failures = mutableListOf<String>()
+            uris.forEach { uri ->
+                importer.import(uri).fold(
+                    onSuccess = { outcome ->
+                        when (outcome) {
+                            is BookImporter.ImportOutcome.Imported -> {
+                                added++
+                                _message.value = null
+                                bookRepository.get(outcome.bookId)?.let { generateCover(it) }
+                            }
+                            BookImporter.ImportOutcome.Duplicate -> duplicates++
                         }
-                        BookImporter.ImportOutcome.Duplicate -> _message.value = DUPLICATE_MESSAGE
-                    }
-                },
-                onFailure = { e ->
-                    _message.value = (e as? AppError)?.userMessage ?: IMPORT_FAILED_MESSAGE
-                },
-            )
+                    },
+                    onFailure = { e ->
+                        failures.add((e as? AppError)?.userMessage ?: IMPORT_FAILED_MESSAGE)
+                    },
+                )
+            }
+            _importInFlight.value = false
+            _importSummary.value = ImportSummary(added, duplicates, failures)
         }
+    }
+
+    /** Dismisses the summary sheet after the user acknowledges it. */
+    fun consumeImportSummary() {
+        _importSummary.value = null
     }
 
     /**

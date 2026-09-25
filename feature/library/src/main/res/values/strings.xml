@@ -17,4 +17,9 @@
     <string name="library_duplicate">This book is already in your library.</string>
     <string name="library_import_failed">Import failed. Please try again.</string>
     <string name="library_error_title">Something went wrong</string>
+    <string name="library_summary_title">Import complete</string>
+    <string name="library_summary_added">%1$d added</string>
+    <string name="library_summary_duplicates">%1$d already in your library</string>
+    <string name="library_summary_failed_reason">Failed: %1$s</string>
+    <string name="library_summary_done">Done</string>
 </resources>

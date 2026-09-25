@@ -34,6 +34,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -73,8 +74,8 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let(viewModel::importBook) }
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> if (uris.isNotEmpty()) viewModel.importBooks(uris) }
 
     val duplicateMessage = stringResource(LibraryR.string.library_duplicate)
     val importFailed = stringResource(LibraryR.string.library_import_failed)
@@ -89,6 +90,16 @@ fun LibraryScreen(
                 },
             )
             viewModel.consumeMessage()
+        }
+    }
+
+    // F1.2 import summary sheet: "3 added, 1 duplicate, 1 failed: why".
+    state.importSummary?.let { summary ->
+        ModalBottomSheet(onDismissRequest = viewModel::consumeImportSummary) {
+            ImportSummaryContent(
+                summary = summary,
+                onDismiss = viewModel::consumeImportSummary,
+            )
         }
     }
 
@@ -194,6 +205,45 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ImportSummaryContent(
+    summary: ImportSummary,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(LibraryR.string.library_summary_title),
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            text = stringResource(LibraryR.string.library_summary_added, summary.added),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (summary.duplicates > 0) {
+            Text(
+                text = stringResource(LibraryR.string.library_summary_duplicates, summary.duplicates),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        summary.failures.forEach { failure ->
+            Text(
+                text = stringResource(LibraryR.string.library_summary_failed_reason, failure),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        androidx.compose.material3.Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(LibraryR.string.library_summary_done))
         }
     }
 }

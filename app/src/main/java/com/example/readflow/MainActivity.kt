@@ -1,17 +1,19 @@
 package com.example.readflow
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.ui.theme.ReadFlowTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -22,11 +24,15 @@ import kotlinx.coroutines.flow.stateIn
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
     @Inject lateinit var settingsRepository: SettingsRepository
+
+    @Inject lateinit var importIntentBus: ImportIntentBus
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleImportIntent(intent)
         val settingsFlow: StateFlow<SettingsRepository.AppSettings> =
             settingsRepository.settings.stateIn(
                 scope = lifecycleScope,
@@ -59,11 +65,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTask launchMode: "Open with" while running arrives here.
+        handleImportIntent(intent)
+    }
+
+    /**
+     * F1.1 "Open with" (ACTION_VIEW) and "Share to" (ACTION_SEND / SEND_MULTIPLE):
+     * every matching intent imports exactly the referenced file(s), nothing else.
+     * Content URIs only — other schemes are rejected (security, §7.3).
+     */
+    private fun handleImportIntent(intent: Intent?) {
+        if (intent == null) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
+            )
+            Intent.ACTION_SEND_MULTIPLE ->
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    .orEmpty()
+            else -> emptyList()
+        }
+        val contentUris = uris.filter { it.scheme == ContentSchemes.CONTENT }
+        if (contentUris.isNotEmpty()) importIntentBus.post(contentUris)
+    }
+
     /** Named theme-mode constants (rule 13) — values match SettingsRepository keys. */
     private object ThemeModes {
         const val LIGHT = "LIGHT"
         const val DARK = "DARK"
         const val SYSTEM = "SYSTEM"
+    }
+
+    private object ContentSchemes {
+        const val CONTENT = "content"
     }
 
     private companion object {
