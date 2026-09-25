@@ -1,0 +1,156 @@
+package com.example.readflow.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** F1.4 sort / filter acceptance: every rule tested against deterministic fixtures. */
+class LibraryFilterTest {
+
+    private fun book(
+        id: String,
+        title: String,
+        author: String? = null,
+        format: BookFormat = BookFormat.PDF,
+        favorite: Boolean = false,
+        status: BookStatus = BookStatus.READING,
+        lastOpenedAt: Long? = null,
+        importedAt: Long = 0L,
+        fraction: Float = 0f,
+    ): Book = Book(
+        id = id,
+        title = title,
+        author = author,
+        format = format,
+        sha256 = id,
+        sizeBytes = 1L,
+        storedPath = "/$id",
+        readablePath = null,
+        coverPath = null,
+        totalPages = 100,
+        totalWords = null,
+        status = status,
+        favorite = favorite,
+        importedAt = importedAt,
+        lastOpenedAt = lastOpenedAt,
+        languageTag = null,
+        indexState = IndexState.READY,
+        progress = ProgressSnapshot(currentPage = (fraction * 100).toInt(), totalPages = 100, fraction = fraction),
+    )
+
+    @Test
+    fun `recent sorts by last opened with never opened last`() {
+        val books = listOf(
+            book("a", "A", lastOpenedAt = 100L),
+            book("b", "B", lastOpenedAt = 300L),
+            book("c", "C", lastOpenedAt = null),
+        )
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection())
+        assertEquals(listOf("b", "a", "c"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `added sorts by import time descending`() {
+        val books = listOf(
+            book("old", "Old", importedAt = 10L),
+            book("new", "New", importedAt = 20L),
+        )
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.ADDED))
+        assertEquals(listOf("new", "old"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `title sort is case insensitive`() {
+        val books = listOf(book("b", "banana"), book("a", "Apple"), book("c", "cherry"))
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.TITLE))
+        assertEquals(listOf("a", "b", "c"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `author sort falls back to title when author missing`() {
+        val books = listOf(
+            book("x", "Zeta", author = "Brown"),
+            book("y", "Alpha", author = null),
+        )
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.AUTHOR))
+        assertEquals(listOf("y", "x"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `progress sort puts most advanced first`() {
+        val books = listOf(
+            book("low", "Low", fraction = 0.1f),
+            book("high", "High", fraction = 0.9f),
+        )
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.PROGRESS))
+        assertEquals(listOf("high", "low"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `status filters bucket correctly`() {
+        val reading = book("r", "R", status = BookStatus.READING)
+        val notStarted = book("n", "N", status = BookStatus.NOT_STARTED)
+        val finished = book("f", "F", status = BookStatus.COMPLETED)
+        val books = listOf(reading, notStarted, finished)
+
+        val readingOnly = LibraryFilter.appliedTo(books, LibraryFilter.Selection(status = LibraryFilter.StatusFilter.READING))
+        assertEquals(listOf("r"), readingOnly.map { it.id })
+
+        val notStartedOnly = LibraryFilter.appliedTo(books, LibraryFilter.Selection(status = LibraryFilter.StatusFilter.NOT_STARTED))
+        assertEquals(listOf("n"), notStartedOnly.map { it.id })
+
+        val finishedOnly = LibraryFilter.appliedTo(books, LibraryFilter.Selection(status = LibraryFilter.StatusFilter.FINISHED))
+        assertEquals(listOf("f"), finishedOnly.map { it.id })
+    }
+
+    @Test
+    fun `favorites filter keeps only favorites`() {
+        val books = listOf(book("f", "F", favorite = true), book("p", "P", favorite = false))
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(status = LibraryFilter.StatusFilter.FAVORITES))
+        assertEquals(listOf("f"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `format filter intersects with status filter`() {
+        val books = listOf(
+            book("pf", "Pf", format = BookFormat.PDF, favorite = true),
+            book("ef", "Ef", format = BookFormat.EPUB, favorite = true),
+            book("pn", "Pn", format = BookFormat.PDF, favorite = false),
+        )
+        val sorted = LibraryFilter.appliedTo(
+            books,
+            LibraryFilter.Selection(
+                status = LibraryFilter.StatusFilter.FAVORITES,
+                formats = setOf(BookFormat.PDF),
+            ),
+        )
+        assertEquals(listOf("pf"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `selection reports filtering state`() {
+        val plain = LibraryFilter.Selection()
+        assertFalse(plain.isFiltering)
+        val filtering = LibraryFilter.Selection(formats = setOf(BookFormat.EPUB))
+        assertTrue(filtering.isFiltering)
+    }
+
+    @Test
+    fun `toggle adds removes and clear works`() {
+        var selected = setOf("a")
+        selected = LibraryFilter.toggled(selected, "b")
+        assertEquals(setOf("a", "b"), selected)
+        selected = LibraryFilter.toggled(selected, "a")
+        assertEquals(setOf("b"), selected)
+        selected = LibraryFilter.toggled(selected, null)
+        assertEquals(setOf("b"), selected)
+    }
+
+    @Test
+    fun `sort is stable for equal keys`() {
+        val books = listOf(book("a", "Same"), book("b", "Same"), book("c", "Same"))
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.RECENT))
+        assertEquals(listOf("a", "b", "c"), sorted.map { it.id })
+    }
+}
