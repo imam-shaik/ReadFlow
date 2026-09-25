@@ -3,9 +3,7 @@ package com.example.readflow.document.pdf
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresApi
-import androidx.annotation.RequiresExtension
 import com.example.readflow.model.AppError
 
 /**
@@ -23,20 +21,20 @@ internal object PdfCapabilities {
     /** First API level whose `PdfRenderer` accepts [android.graphics.pdf.LoadParams]. */
     const val PASSWORD_MIN_SDK = Build.VERSION_CODES.VANILLA_ICE_CREAM // 35
 
-    /** API level where the rewritten PdfRenderer ships in the platform image. */
+    /**
+     * API level where `PdfRenderer` itself gains text APIs (getTextContents /
+     * searchText). The extension-13 backport lives on the SEPARATE
+     * PdfRendererPreV class, not on PdfRenderer — lint caught this exactly;
+     * supporting that backport belongs to the WS-1/ADR-001 engine decision.
+     */
     const val TEXT_PLATFORM_MIN_SDK = Build.VERSION_CODES.VANILLA_ICE_CREAM // 35
 
-    /** Extension version of the framework-pdf mainline module that adds text APIs on API 31+. */
+    /** Extension version that WOULD add text APIs via PdfRendererPreV (API 31+). */
     const val TEXT_EXTENSION_VERSION = 13
 
     fun supportsPassword(): Boolean = Build.VERSION.SDK_INT >= PASSWORD_MIN_SDK
 
-    fun supportsText(): Boolean =
-        Build.VERSION.SDK_INT >= TEXT_PLATFORM_MIN_SDK ||
-            (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= TEXT_EXTENSION_VERSION
-                )
+    fun supportsText(): Boolean = Build.VERSION.SDK_INT >= TEXT_PLATFORM_MIN_SDK
 
     /**
      * Opens [pfd] as a [PdfRenderer], supplying [password] when the platform
@@ -53,10 +51,6 @@ internal object PdfCapabilities {
         } else {
             PdfRenderer(pfd)
         }
-
-    /** Guard for text call sites; lint-required annotation lives on the caller. */
-    @RequiresExtension(extension = Build.VERSION_CODES.S, version = TEXT_EXTENSION_VERSION)
-    fun textAvailableBelowPlatformSdk(): Boolean = true
 
     fun passwordUnsupportedError(): AppError =
         if (supportsPassword()) {

@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import androidx.annotation.RequiresExtension
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.SearchHit
@@ -117,7 +116,6 @@ internal class PdfSession(
         publishProgress()
     }
 
-    @RequiresExtension(extension = Build.VERSION_CODES.S, version = PdfCapabilities.TEXT_EXTENSION_VERSION)
     private fun extractPageText(pageIndex: Int): String? {
         if (!PdfCapabilities.supportsText()) return null
         renderer.openPage(pageIndex).use { page ->
@@ -137,7 +135,6 @@ internal class PdfSession(
         }
     }
 
-    @RequiresExtension(extension = Build.VERSION_CODES.S, version = PdfCapabilities.TEXT_EXTENSION_VERSION)
     private fun searchPage(pageIndex: Int, query: String): List<SearchHit> {
         if (!PdfCapabilities.supportsText()) return emptyList()
         val hits = mutableListOf<SearchHit>()

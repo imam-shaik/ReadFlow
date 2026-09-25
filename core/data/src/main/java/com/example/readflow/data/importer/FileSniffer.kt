@@ -59,7 +59,23 @@ object FileSniffer {
     }
 
     /** Convenience: reads up to [HEADER_SCAN_BYTES] from [input] and classifies. */
-    fun sniffHeader(input: InputStream): HeaderVerdict = sniffHeader(input.readNBytes(HEADER_SCAN_BYTES))
+    fun sniffHeader(input: InputStream): HeaderVerdict = sniffHeader(readUpTo(input, HEADER_SCAN_BYTES))
+
+    /**
+     * Reads up to [max] bytes from [input] (API-28-safe replacement for
+     * `InputStream.readNBytes`, which is API 33+ — lint error otherwise).
+     * Blocks until [max] bytes are read, the stream ends, or read returns 0/-1.
+     */
+    private fun readUpTo(input: InputStream, max: Int): ByteArray {
+        val buffer = ByteArray(max)
+        var offset = 0
+        while (offset < max) {
+            val read = input.read(buffer, offset, max - offset)
+            if (read <= 0) break
+            offset += read
+        }
+        return if (offset == max) buffer else buffer.copyOf(offset)
+    }
 
     /** Disambiguates a ZIP-family container from its local copy (EPUB vs DOCX). */
     fun sniffZipFile(file: File): HeaderVerdict = runCatching {
@@ -67,7 +83,7 @@ object FileSniffer {
             val epubEntry = zip.getEntry(EPUB_MIMETYPE_MEMBER)
             if (epubEntry != null) {
                 val content = zip.getInputStream(epubEntry).use {
-                    it.readNBytes(EPUB_MIMETYPE_CONTENT.length)
+                    readUpTo(it, EPUB_MIMETYPE_CONTENT.length)
                 }
                 if (content.toString(Charsets.US_ASCII).trim() == EPUB_MIMETYPE_CONTENT) {
                     return@runCatching HeaderVerdict.Match(BookFormat.EPUB)

@@ -2,6 +2,7 @@ package com.example.readflow
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -80,17 +81,34 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
-            Intent.ACTION_SEND -> listOfNotNull(
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java),
-            )
-            Intent.ACTION_SEND_MULTIPLE ->
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    .orEmpty()
+            Intent.ACTION_SEND -> listOfNotNull(streamExtra(intent))
+            Intent.ACTION_SEND_MULTIPLE -> streamListExtra(intent)
             else -> emptyList()
         }
         val contentUris = uris.filter { it.scheme == ContentSchemes.CONTENT }
         if (contentUris.isNotEmpty()) importIntentBus.post(contentUris)
     }
+
+    /**
+     * EXTRA_STREAM readers. The typed overloads (`getParcelableExtra(name, Class)`)
+     * are API 33+; below that the pre-33 untyped variants are the only option and
+     * carry a @Deprecated suppression (lint: NewApi).
+     */
+    private fun streamExtra(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    private fun streamListExtra(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        }
 
     /** Named theme-mode constants (rule 13) — values match SettingsRepository keys. */
     private object ThemeModes {
