@@ -1,5 +1,9 @@
 package com.example.readflow.feature.speedread
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
@@ -17,6 +23,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -29,15 +36,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.readflow.model.RsvpTimeline
+import com.example.readflow.model.SpeedTiming
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.speedread.R as SpeedR
+
+/** WPM step per swipe-up/down (F11.6: ±25 WPM). */
+private const val SWIPE_WPM_STEP = 25
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,32 +110,95 @@ fun SpeedReadingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = if (state.done) {
-                        stringResource(SpeedR.string.speed_done)
-                    } else {
-                        stringResource(
-                            SpeedR.string.speed_word_progress,
-                            state.index + 1,
-                            state.words.size,
+                // Top row: progress + warm-up badge.
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (state.done) {
+                            stringResource(SpeedR.string.speed_done)
+                        } else {
+                            stringResource(
+                                SpeedR.string.speed_word_progress,
+                                state.index + 1,
+                                state.words.size,
+                            )
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.warmup) {
+                        Text(
+                            text = stringResource(SpeedR.string.speed_warmup),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
                         )
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                    }
+                }
 
+                // RSVP display with fixed centre guide + ORP emphasis (F11.3).
+                val word = state.currentWord
+                val orp = state.orpIndex
+                val annotated: AnnotatedString = remember(word, orp) {
+                    buildAnnotatedString {
+                        if (word.isEmpty() || orp <= 0) {
+                            append(word)
+                        } else {
+                            append(word.take(orp))
+                            withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                                append(word.substring(orp, orp + 1))
+                            }
+                            append(word.drop(orp + 1))
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
+                        .height(220.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { viewModel.togglePlay() },
+                                onDoubleTap = { viewModel.stop() },
+                                onLongPress = { viewModel.previousWord() },
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures { change, amount ->
+                                if (amount < -SWIPE_WPM_STEP.toFloat()) {
+                                    viewModel.setWpm(state.wpm + SWIPE_WPM_STEP)
+                                    change.consume()
+                                } else if (amount > SWIPE_WPM_STEP.toFloat()) {
+                                    viewModel.setWpm(state.wpm - SWIPE_WPM_STEP)
+                                    change.consume()
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, amount ->
+                                if (amount > SWIPE_WPM_STEP.toFloat()) {
+                                    viewModel.previousWord()
+                                    change.consume()
+                                } else if (amount < -SWIPE_WPM_STEP.toFloat()) {
+                                    viewModel.nextWord()
+                                    change.consume()
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = state.currentWord,
-                        style = MaterialTheme.typography.displayLarge,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        // Fixed centre guide tick above the ORP letter.
+                        Box(
+                            modifier = Modifier
+                                .size(width = 2.dp, height = 12.dp)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.displayMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
 
                 Column(Modifier.fillMaxWidth()) {
@@ -135,9 +219,58 @@ fun SpeedReadingScreen(
                     Slider(
                         value = state.wpm.toFloat(),
                         onValueChange = { viewModel.setWpm(it.toInt()) },
-                        valueRange = com.example.readflow.model.SpeedTiming.MIN_WPM.toFloat()
-                            ..com.example.readflow.model.SpeedTiming.MAX_WPM.toFloat(),
+                        valueRange = RsvpTimeline.MIN_WPM.toFloat()..RsvpTimeline.MAX_WPM.toFloat(),
                     )
+                    // F11.2 tiered presets.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RsvpTimeline.Preset.entries.forEach { preset ->
+                            AssistChip(
+                                onClick = { viewModel.applyPreset(preset) },
+                                label = {
+                                    Text(
+                                        when (preset) {
+                                            RsvpTimeline.Preset.BEGINNER -> stringResource(SpeedR.string.speed_preset_beginner)
+                                            RsvpTimeline.Preset.INTERMEDIATE -> stringResource(SpeedR.string.speed_preset_intermediate)
+                                            RsvpTimeline.Preset.ADVANCED -> stringResource(SpeedR.string.speed_preset_advanced)
+                                            RsvpTimeline.Preset.EXPERT -> stringResource(SpeedR.string.speed_preset_expert)
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // F11.3 grouping selector 1–5.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(SpeedR.string.speed_grouping),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        (SpeedTiming.MIN_GROUPING..SpeedTiming.MAX_GROUPING).forEach { size ->
+                            AssistChip(
+                                onClick = { viewModel.setGrouping(size) },
+                                label = { Text(stringResource(SpeedR.string.speed_grouping_value, size)) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    // F11.8 honesty notice above ~900 wpm.
+                    if (state.wpm >= RsvpTimeline.COMPREHENSION_NOTICE_WPM) {
+                        Text(
+                            text = stringResource(SpeedR.string.speed_too_fast_notice, RsvpTimeline.COMPREHENSION_NOTICE_WPM),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
 
                 Row(

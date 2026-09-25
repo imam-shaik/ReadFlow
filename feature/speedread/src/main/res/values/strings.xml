@@ -11,4 +11,13 @@
     <string name="speed_loading">Extracting text…</string>
     <string name="speed_back">Back</string>
     <string name="speed_done">Finished</string>
+    <string name="speed_grouping">Words at once</string>
+    <string name="speed_grouping_value">%1$d</string>
+    <string name="speed_preset_beginner">Beginner</string>
+    <string name="speed_preset_intermediate">Intermediate</string>
+    <string name="speed_preset_advanced">Advanced</string>
+    <string name="speed_preset_expert">Expert</string>
+    <string name="speed_warmup">Warm-up</string>
+    <string name="speed_too_fast_notice">Above %1$d wpm comprehension drops — check yourself regularly.</string>
+    <string name="speed_gesture_hint">Tap centre to play/pause · swipe up/down for speed · left/right for words</string>
 </resources>

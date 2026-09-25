@@ -8,6 +8,7 @@ import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.model.AppError
+import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.SpeedTiming
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class SpeedUiState(
@@ -26,10 +28,16 @@ data class SpeedUiState(
     val words: List<String> = emptyList(),
     val index: Int = 0,
     val playing: Boolean = false,
-    val wpm: Int = SpeedTiming.DEFAULT_WPM,
+    val wpm: Int = RsvpTimeline.DEFAULT_WPM,
     val pauses: SpeedTiming.PauseLevel = SpeedTiming.PauseLevel.NORMAL,
     val message: String? = null,
     val done: Boolean = false,
+    /** F11.3 grouping: tokens shown per display step (1–5). */
+    val grouping: Int = 1,
+    /** F11.3: index of the ORP letter inside [currentWord] (fixed centre guide). */
+    val orpIndex: Int = 0,
+    /** F11.5 warm-up: true while the 70→100 % ramp is active. */
+    val warmup: Boolean = false,
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
@@ -60,7 +68,7 @@ class SpeedViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(loading = true, message = null) }
             val settings = settingsRepository.settings.first()
-            val baseWpm = SpeedTiming.clampWpm(settings.speedDefaultWpm)
+            val baseWpm = RsvpTimeline.clampWpm(settings.speedDefaultWpm)
             _state.update { it.copy(wpm = baseWpm) }
 
             val book = bookRepository.get(bookId)
@@ -97,33 +105,62 @@ class SpeedViewModel @Inject constructor(
         if (_state.value.playing) pause() else play()
     }
 
+    /**
+     * §6.1 deadline scheduler: each chunk's display deadline is an absolute
+     * sum from the playback anchor (`anchorMs + Σ chunk delays`). No measured
+     * latency is ever added to the schedule, so per-token drift cannot
+     * accumulate (< 5 % over 5 min acceptance). Pausing/resuming or changing
+     * the WPM re-anchors the schedule at the cursor.
+     */
     fun play() {
         val snapshot = _state.value
         if (snapshot.loading || snapshot.words.isEmpty()) return
         _state.update { it.copy(playing = true, done = false) }
         playbackJob = viewModelScope.launch {
-            var i = _state.value.index
             val words = _state.value.words
-            while (i < words.size) {
-                val word = words[i]
-                _state.update { it.copy(index = i) }
-                delay(SpeedTiming.delayMsFor(word, _state.value.wpm, _state.value.pauses))
-                i++
+            val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
+            val anchorMs = System.nanoTime() / NANOS_PER_MS
+            val warmupStartMs = anchorMs
+            var scheduledMs = 0L
+            var step = _state.value.index
+            while (isActive && step < words.size) {
+                val chunkEnd = minOf(step + grouping, words.size)
+                val chunk = words.subList(step, chunkEnd)
+                val nowMs = System.nanoTime() / NANOS_PER_MS
+                val warmupActive = nowMs - warmupStartMs < RsvpTimeline.WARMUP_DURATION_MS
+                val effectiveWpm = if (warmupActive) {
+                    RsvpTimeline.warmupWpm(_state.value.wpm, nowMs - warmupStartMs)
+                } else {
+                    _state.value.wpm
+                }
+                _state.update {
+                    it.copy(
+                        index = step,
+                        orpIndex = RsvpTimeline.orpIndex(chunk.first()),
+                        warmup = warmupActive,
+                    )
+                }
+                scheduledMs += chunk.sumOf { RsvpTimeline.delayMsFor(it, effectiveWpm) }
+                val remaining = anchorMs + scheduledMs - System.nanoTime() / NANOS_PER_MS
+                if (remaining > 0) delay(remaining)
+                step = chunkEnd
             }
-            _state.update { it.copy(playing = false, done = true, index = words.lastIndex) }
+            if (words.isNotEmpty()) {
+                _state.update { it.copy(playing = false, done = true, index = words.lastIndex, warmup = false) }
+            }
         }
     }
 
     fun pause() {
         playbackJob?.cancel()
         playbackJob = null
-        _state.update { it.copy(playing = false) }
+        _state.update { it.copy(playing = false, warmup = false) }
     }
 
     fun stop() {
         playbackJob?.cancel()
         playbackJob = null
-        _state.update { it.copy(playing = false, index = 0, done = false) }
+        _state.update { it.copy(playing = false, index = 0, done = false, warmup = false) }
     }
 
     fun nextWord() {
@@ -137,8 +174,17 @@ class SpeedViewModel @Inject constructor(
     }
 
     fun setWpm(wpm: Int) {
+        _state.update { it.copy(wpm = RsvpTimeline.clampWpm(wpm)) }
+    }
+
+    /** F11.2 tiered presets. */
+    fun applyPreset(preset: RsvpTimeline.Preset) {
+        setWpm(preset.wpm)
+    }
+
+    fun setGrouping(size: Int) {
         pause()
-        _state.update { it.copy(wpm = SpeedTiming.clampWpm(wpm)) }
+        _state.update { it.copy(grouping = RsvpTimeline.chunkSize(size)) }
     }
 
     override fun onCleared() {
@@ -151,5 +197,8 @@ class SpeedViewModel @Inject constructor(
         /** One import window keeps memory bounded (spec: unbounded memory is forbidden). */
         const val SPEED_WINDOW_CHARS = 20_000
         const val NO_TEXT_MESSAGE = "This document has no extractable text for speed reading yet."
+
+        /** Nanoseconds per millisecond for the deadline clock. */
+        const val NANOS_PER_MS = 1_000_000L
     }
 }
