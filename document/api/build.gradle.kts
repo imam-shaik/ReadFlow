@@ -20,6 +20,9 @@ android {
 dependencies {
     api(project(":core:model"))
     api(libs.coroutines.android)
+    // ReaderFragmentHost surface — lets engines hand the UI an embeddable reader
+    // fragment without leaking any engine type (spec F4, N6).
+    api(libs.fragment.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

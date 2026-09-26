@@ -1,5 +1,6 @@
 package com.example.readflow
 
+import android.content.Context
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.pdf.PdfEngineFactory
@@ -10,6 +11,7 @@ import com.example.readflow.model.BookFormat
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
@@ -40,7 +42,9 @@ object EngineModule {
     fun providePdfEngineFactory(): PdfEngineFactory = PdfEngineFactory()
 
     @Provides
-    fun provideReflowEngineFactory(): ReflowEngineFactory = ReflowEngineFactory()
+    fun provideReflowEngineFactory(
+        @ApplicationContext context: Context,
+    ): ReflowEngineFactory = ReflowEngineFactory(context)
 
     @Provides
     @Singleton

@@ -23,7 +23,10 @@ dependencies {
 
     api(project(":document:api"))
     api(libs.readium.shared)
+    api(libs.readium.streamer)
     api(libs.readium.navigator)
+    // Engine-owned reader fragment is surfaced through the androidx FragmentFactory API.
+    api(libs.fragment.ktx)
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
     implementation(libs.annotation)

@@ -40,6 +40,13 @@ interface DocumentSession : AutoCloseable {
     val toc: List<TocItem>
     val progress: StateFlow<ProgressSnapshot>
 
+    /**
+     * Engine-owned reader surface for toolkit-rendered formats (EPUB — F4/N6).
+     * Null when the engine renders through [renderRegion] (PDF). `feature/reader`
+     * embeds it in a plain container; no engine type crosses the boundary.
+     */
+    val readerFragmentHost: ReaderFragmentHost? get() = null
+
     fun currentLocation(): ReadingLocation
     suspend fun goTo(location: ReadingLocation)
 

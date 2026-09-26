@@ -1,21 +1,339 @@
 package com.example.readflow.document.reflow
 
+import android.content.Context
+import androidx.fragment.app.FragmentFactory
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.ReaderFragmentHost
+import com.example.readflow.document.SearchHit
+import com.example.readflow.document.TextWindow
+import com.example.readflow.document.TocItem
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
-import com.example.readflow.model.BookFormat
+import com.example.readflow.model.NormRect
+import com.example.readflow.model.ProgressSnapshot
+import com.example.readflow.model.ReadingLocation
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.readium.r2.navigator.epub.EpubNavigatorFactory
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
+import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.LocatorCollection
+import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.services.content.Content
+import org.readium.r2.shared.publication.services.content.content
+import org.readium.r2.shared.publication.services.positions
+import org.readium.r2.shared.publication.services.search.search
+import org.readium.r2.shared.util.FileExtension
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.format.FormatHints
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.mediatype.MediaType
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.DefaultPublicationParser
 
 /**
- * Reflow engine entry point (spec §4.3, D7): Readium-backed sessions for EPUB.
- * The Readium navigator integration lands in MP-7; until then opening honestly
- * reports the typed Unsupported error instead of faking a reader.
+ * Reflow engine (spec F4, D4, D7): Readium-backed sessions for EPUB (and the
+ * converted DOCX/DOC EPUBs — WS-4.5/4.6).
+ *
+ * D7: pages for reflowable books are Readium positions — stable across font size
+ * changes. N4: the reading location is a serialized Readium Locator
+ * ([Locator.toJSON] / `Locator.fromJSON`) persisted through the existing
+ * [com.example.readflow.data.repository.BookRepository.savePosition] path.
+ *
+ * N6: nothing Readium-typed leaves this module; `feature/reader` embeds the
+ * navigator through the [ReaderFragmentHost] surface on [DocumentSession].
  */
-class ReflowEngineFactory : DocumentEngineFactory {
+class ReflowEngineFactory(
+    private val context: Context,
+) : DocumentEngineFactory {
+
     override suspend fun open(book: Book, password: String?): Result<DocumentSession> =
-        when (book.format) {
-            BookFormat.EPUB ->
-                Result.failure(AppError.Unsupported("EPUB books can't be opened yet in this build."))
-            else -> Result.failure(AppError.Unsupported())
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(book.storedPath)
+                if (!file.exists()) throw AppError.NotFound()
+                EpubSession(context, book.id, file, password).also { it.prepare() }
+            }.recoverCatching { e ->
+                when (e) {
+                    is AppError -> throw e
+                    is CancellationException -> throw e
+                    else -> throw AppError.Io(cause = e)
+                }
+            }
         }
+}
+
+internal class EpubSession(
+    context: Context,
+    override val bookId: String,
+    file: File,
+    private val password: String?,
+) : DocumentSession {
+
+    private val file: File = file
+    private val appContext: Context = context.applicationContext
+    private val httpClient = DefaultHttpClient()
+    private val assetRetriever = AssetRetriever(appContext.contentResolver, httpClient)
+    private val publicationOpener = PublicationOpener(
+        publicationParser = DefaultPublicationParser(
+            context = appContext,
+            httpClient = httpClient,
+            assetRetriever = assetRetriever,
+            pdfFactory = null,
+        ),
+    )
+
+    lateinit var publication: Publication
+        private set
+
+    /** Engine-owned reader host (F4/N6), lazily bound to this live session. */
+    internal val host: ReflowReaderFragmentHost by lazy {
+        ReflowReaderFragmentHost(appContext, this)
+    }
+
+    override val readerFragmentHost: ReaderFragmentHost? get() = host
+
+    private var positionsList: List<Locator> = emptyList()
+    private val _progress = MutableStateFlow(ProgressSnapshot.empty())
+    override val progress: StateFlow<ProgressSnapshot> = _progress.asStateFlow()
+
+    @Volatile
+    private var currentLocator: Locator? = null
+
+    private var navigator: EpubNavigatorFragment? = null
+
+    /** Parse the publication + resolve positions; called once after construction. */
+    suspend fun prepare() {
+        val hints = FormatHints(listOf(MediaType.EPUB), listOf(FileExtension(EPUB_EXTENSION)))
+        val asset = assetRetriever.retrieve(file, hints)
+            .getOrNull()
+            ?: throw AppError.Corrupt(cause = Exception(CORRUPT_ASSET_MESSAGE))
+        publication = publicationOpener.open(
+            asset = asset,
+            credentials = password,
+            allowUserInteraction = false,
+        ).fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                throw when (error) {
+                    is PublicationOpener.OpenError.Reading ->
+                        AppError.Corrupt(cause = Exception(error.message))
+                    is PublicationOpener.OpenError.FormatNotSupported ->
+                        AppError.Unsupported(error.message)
+                }
+            },
+        )
+        if (publication.readingOrder.isEmpty()) {
+            throw AppError.Corrupt(CORRUPT_EMPTY_MESSAGE)
+        }
+        positionsList = publication.positions()
+        publishProgress(currentLocator)
+    }
+
+    override val toc: List<TocItem> by lazy {
+        publication.tableOfContents.map { link ->
+            TocItem(
+                title = link.title.orEmpty(),
+                location = ReadingLocation.Reflow(
+                    locatorJson = Locator(
+                        href = publication.url(link),
+                        mediaType = link.mediaType ?: MediaType.XHTML,
+                    ).toJSON().toString(),
+                    position = 0,
+                    totalProgression = 0f,
+                ),
+            )
+        }
+    }
+
+    override fun currentLocation(): ReadingLocation {
+        val locator = currentLocator
+            ?: return ReadingLocation.Reflow(locatorJson = "", position = 0, totalProgression = 0f)
+        return locator.toReadingLocation()
+    }
+
+    override suspend fun goTo(location: ReadingLocation) = withContext(Dispatchers.Default) {
+        val reflow = location as? ReadingLocation.Reflow ?: return@withContext
+        if (reflow.locatorJson.isEmpty()) return@withContext
+        val locator = Locator.fromJSON(JSONObject(reflow.locatorJson)) ?: return@withContext
+        navigator?.go(locator)
+        currentLocator = locator
+        publishProgress(locator)
+    }
+
+    override suspend fun search(query: String): List<SearchHit> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val iterator = publication.search(query) ?: return@withContext emptyList()
+        try {
+            val hits = mutableListOf<SearchHit>()
+            while (hits.size < SEARCH_MAX_HITS) {
+                val collection: LocatorCollection = iterator.next().getOrNull() ?: break
+                for (locator in collection.locators) {
+                    hits += SearchHit(
+                        location = locator.toReadingLocation(),
+                        excerpt = locator.text?.highlight.orEmpty()
+                            .ifEmpty { locator.text?.before.orEmpty() },
+                        pageLabel = positionLabel(locator),
+                    )
+                    if (hits.size >= SEARCH_MAX_HITS) break
+                }
+            }
+            hits
+        } finally {
+            iterator.close()
+        }
+    }
+
+    override suspend fun textWindow(from: ReadingLocation, maxChars: Int): TextWindow =
+        withContext(Dispatchers.Default) {
+            @Suppress("USELESS_ELVIS")
+            val start = locatorFromLocation(from)
+            val content = publication.content(
+                start ?: Locator(href = publication.url(publication.readingOrder.first()), mediaType = MediaType.XHTML),
+            ) ?: return@withContext TextWindow("", from, null)
+            val builder = StringBuilder()
+            var lastLocator: Locator? = null
+            for (element in content) {
+                val text = (element as? Content.TextualElement)?.text ?: continue
+                builder.append(text).append(TEXT_BLOCK_SEPARATOR)
+                lastLocator = element.locator
+                if (builder.length >= maxChars) break
+            }
+            TextWindow(
+                text = builder.take(minOf(maxChars, builder.length)).toString(),
+                from = from,
+                next = lastLocator?.toReadingLocation(),
+            )
+        }
+
+    override suspend fun locationAfterTokens(from: ReadingLocation, tokensRead: Int): ReadingLocation? =
+        withContext(Dispatchers.Default) {
+            val start = locatorFromLocation(from) ?: startContentLocator()
+            val content = publication.content(start) ?: return@withContext null
+            var index = 0
+            for (element in content) {
+                val text = (element as? Content.TextualElement)?.text ?: continue
+                val tokens = text.trim().split(TOKEN_SEPARATOR).filter { it.isNotBlank() }
+                if (index + tokens.size > tokensRead) {
+                    return@withContext element.locator.toReadingLocation()
+                }
+                index += tokens.size
+            }
+            null
+        }
+
+    override suspend fun renderRegion(page: Int, region: NormRect, scale: Float) = null
+
+    override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int) = false
+
+    override suspend fun removeHighlight(id: String) = Unit
+
+    // ---- navigator wiring (engine-internal) -----------------------------
+
+    /** Factory for the engine-owned navigator fragment (restores across process death). */
+    fun createFragmentFactory(initialLocator: Locator?): FragmentFactory {
+        val navigatorFactory = EpubNavigatorFactory(publication)
+        val locator = initialLocator ?: currentLocator ?: startLocator()
+        return navigatorFactory.createFragmentFactory(
+            initialLocator = locator,
+            listener = navigatorListener,
+        )
+    }
+
+    /** Start-of-book locator for a first open (reading order is non-empty — see prepare). */
+    private fun startLocator(): Locator = startContentLocator()
+
+    fun attachNavigator(navigator: EpubNavigatorFragment) {
+        this.navigator = navigator
+    }
+
+    fun onLocatorChanged(locator: Locator) {
+        currentLocator = locator
+        publishProgress(locator)
+    }
+
+    /** Initial locator for the navigator handoff (engine-internal). */
+    internal fun currentLocatorOrNull(): Locator? = currentLocator
+
+    private val navigatorListener = object : EpubNavigatorFragment.Listener {
+        override fun onJumpToLocator(locator: Locator) {
+            currentLocator = locator
+            publishProgress(locator)
+        }
+
+        override fun onExternalLinkActivated(url: org.readium.r2.shared.util.AbsoluteUrl) {
+            // N1: the app has no INTERNET permission — surface to the UI, which
+            // confirms and hands the link to the system browser (spec F4).
+            host.emitExternalLink(url.toString())
+        }
+    }
+
+    // ---- helpers --------------------------------------------------------
+
+    private fun locatorFromLocation(location: ReadingLocation): Locator? = when (location) {
+        is ReadingLocation.Reflow ->
+            if (location.locatorJson.isEmpty()) null
+            else Locator.fromJSON(JSONObject(location.locatorJson))
+        is ReadingLocation.Pdf -> null
+    }
+
+    /** Default start locator (reading order non-empty — enforced in prepare). */
+    private fun startContentLocator(): Locator =
+        Locator(
+            href = publication.url(publication.readingOrder.first()),
+            mediaType = MediaType.XHTML,
+        )
+
+    private fun publishProgress(locator: Locator?) {
+        val total = positionsList.size
+        val position = locator?.locations?.position ?: 0
+        val fraction = locator?.locations?.totalProgression
+            ?: (if (total > 0) position.toDouble() / total else 0.0)
+        _progress.value = ProgressSnapshot(
+            currentPage = position.coerceAtLeast(0) + 1,
+            totalPages = total,
+            fraction = fraction.toFloat().coerceIn(0f, 1f),
+        )
+    }
+
+    private fun Locator.toReadingLocation(): ReadingLocation.Reflow =
+        ReadingLocation.Reflow(
+            locatorJson = toJSON().toString(),
+            position = locations.position ?: 0,
+            totalProgression = (locations.totalProgression ?: 0.0).toFloat(),
+        )
+
+    private fun positionLabel(locator: Locator): String =
+        if (positionsList.isEmpty()) {
+            POSITION_LABEL_UNKNOWN
+        } else {
+            "${(locator.locations.position ?: 0) + 1}"
+        }
+
+    override fun close() {
+        runCatching { publication.close() }
+        navigator = null
+    }
+
+    companion object {
+        const val TEXT_BLOCK_SEPARATOR = "\n"
+        const val SEARCH_MAX_HITS = 200
+        const val EPUB_EXTENSION = "epub"
+
+        /** Label when positions are unavailable (never a fake page number, F6). */
+        const val POSITION_LABEL_UNKNOWN = "—"
+
+        const val CORRUPT_ASSET_MESSAGE = "Could not read the EPUB file."
+        const val CORRUPT_EMPTY_MESSAGE = "This EPUB has no readable content."
+
+        /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
+        val TOKEN_SEPARATOR = Regex("\\s+")
+    }
 }

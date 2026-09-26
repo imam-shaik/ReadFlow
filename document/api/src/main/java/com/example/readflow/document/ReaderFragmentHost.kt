@@ -1,0 +1,50 @@
+package com.example.readflow.document
+
+import android.os.Bundle
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
+/**
+ * Engine-owned reader fragment host (spec F4, N6).
+ *
+ * Reflowable content is rendered by a toolkit fragment (Readium) that belongs to
+ * the engine, never to the UI. The engine exposes this minimal host surface on its
+ * [DocumentSession]; `feature/reader` obtains it from the session and embeds it in
+ * a plain container. This keeps `feature:*` free of any engine dependency while
+ * still showing real content.
+ */
+interface ReaderFragmentHost {
+    /**
+     * Create the engine's reader view inside [activity] under [containerId].
+     * [animatedPageTurns] (F8) lets the UI apply the reduced-motion setting
+     * without the engine needing to know about app settings.
+     */
+    fun install(
+        activity: FragmentActivity,
+        containerId: Int,
+        savedInstanceState: Bundle? = null,
+        animatedPageTurns: Boolean = true,
+    )
+
+    /** True once [install] succeeded and the content view is live. */
+    val isInstalled: Boolean
+
+    /**
+     * External links the engine intercepted (N1 — ReadFlow never loads the network,
+     * the toolkit WebView blocks non-local loads). The UI confirms with the user,
+     * then opens the link in the system browser (spec F4).
+     */
+    val externalLinkRequests: Flow<String> get() = emptyFlow()
+
+    /**
+     * Taps in the central zone — the toolkit owns edge-tap page turns; the UI
+     * toggles its chrome overlay on centre taps (spec F7).
+     */
+    val centreTapRequests: Flow<Unit> get() = emptyFlow()
+
+    companion object {
+        /** Required Bundle/args key for [androidx.fragment.app.FragmentFactory] restoration. */
+        const val ARG_BOOK_ID = "bookId"
+    }
+}

@@ -13,6 +13,7 @@ import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
@@ -56,6 +57,8 @@ data class SettingsSnapshot(
     val tapZoneRightPercent: Int,
     val leftHanded: Boolean,
     val volumeKeyTurn: Boolean,
+    /** F8: non-essential motion is removed when the user asks for reduced motion. */
+    val reduceMotion: Boolean,
 )
 
 @HiltViewModel
@@ -108,6 +111,12 @@ class ReaderViewModel @Inject constructor(
     /** F6: the furthest page reached this session (persisted as max(saved, current)). */
     private var furthestPage: Int = 0
 
+    /** F4/N6: EPUB sessions expose an engine-owned reader surface; PDF does not. */
+    val readerHost: ReaderFragmentHost? get() = session?.readerFragmentHost
+
+    /** Whether the current format renders through the engine host (EPUB) or bitmaps (PDF). */
+    val usesEngineHost: Boolean get() = session?.readerFragmentHost != null
+
     init {
         open(password = null)
     }
@@ -141,7 +150,15 @@ class ReaderViewModel @Inject constructor(
                     val saved = bookRepository.savedLocation(bookId)
                     if (saved != null) {
                         runCatching { s.goTo(saved) }
-                        _resumedAtPage.value = (saved as? ReadingLocation.Pdf)?.page?.plus(1)
+                        _resumedAtPage.value = when (saved) {
+                            is ReadingLocation.Pdf -> saved.page + 1
+                            is ReadingLocation.Reflow ->
+                                if (snapshotProgressOf(s).totalPages > 0) {
+                                    snapshotProgressOf(s).currentPage
+                                } else {
+                                    null
+                                }
+                        }
                     }
                     progressJob?.cancel()
                     progressJob = viewModelScope.launch {
@@ -243,6 +260,8 @@ class ReaderViewModel @Inject constructor(
         )
     }
 
+    private fun snapshotProgressOf(s: DocumentSession) = s.progress.value
+
     /** Renders one page; scale is in page-pixel units (density-scaled). Cached in-memory. */
     suspend fun renderPage(page: Int, scale: Float): Bitmap? {
         val s = session ?: return null
@@ -277,6 +296,7 @@ class ReaderViewModel @Inject constructor(
             tapZoneRightPercent = tapZoneRightPercent,
             leftHanded = leftHanded,
             volumeKeyTurn = VOLUME_KEY_TURN_DEFAULT,
+            reduceMotion = reduceMotion,
         )
 
     override fun onCleared() {

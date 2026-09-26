@@ -79,6 +79,8 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.hilt.androidx.work)
     implementation(libs.hilt.navigation.compose)
+    // MainActivity hosts engine-owned reader fragments (F4/N6).
+    implementation(libs.fragment.ktx)
     ksp(libs.hilt.compiler)
     ksp(libs.hilt.androidx.compiler)
 
