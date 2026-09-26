@@ -186,6 +186,43 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    // ---- F9.2: highlights from text selection ------------------------------
+
+    /**
+     * Creates a highlight from the current text selection (reflow) or at the
+     * current page (PDF, page-level). Persists via AnnotationRepository (D8/D9),
+     * renders the decoration through the engine, then clears the selection.
+     */
+    fun createHighlight(color: Int) {
+        val s = session ?: return
+        viewModelScope.launch {
+            // Reflow: anchor the selected text; PDF: page-level anchor.
+            val location = s.currentSelection() ?: s.currentLocation()
+            val snapshot = s.progress.value
+            val created = annotationRepository.create(
+                bookId = bookId,
+                type = AnnotationType.HIGHLIGHT,
+                anchorJson = anchorJsonFor(location),
+                sortKey = sortKeyFor(location, snapshot),
+                quote = null,
+                color = color,
+            )
+            s.applyHighlight(created.id, location, color)
+            s.clearSelection()
+        }
+    }
+
+    /** Deletes a highlight: row (soft, undoable) + decoration removal. */
+    fun deleteHighlight(annotation: Annotation) {
+        viewModelScope.launch {
+            annotationRepository.softDelete(annotation.id)
+            session?.removeHighlight(annotation.id)
+        }
+    }
+
+    // ---- F7: table of contents & in-book search ---------------------------
+
+
     // ---- F7: table of contents & in-book search ---------------------------
 
     private val _toc = MutableStateFlow<List<TocItem>>(emptyList())

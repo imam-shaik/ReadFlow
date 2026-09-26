@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.Search
@@ -143,6 +145,7 @@ fun ReaderScreen(
             onSearchQuery = viewModel::onSearchQuery,
             onCloseSearch = viewModel::closeSearch,
             onGoToLocation = viewModel::goToLocation,
+            onCreateHighlight = viewModel::createHighlight,
         )
 
         // Show the resume toast only over the ready reader.
@@ -257,10 +260,12 @@ private fun ReadyReader(
     onSearchQuery: (String) -> Unit,
     onCloseSearch: () -> Unit,
     onGoToLocation: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onCreateHighlight: (Int) -> Unit,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var highlightBarOpen by remember { mutableStateOf(false) }
     val bookmarkOn = isBookmarked(bookmarks)
     val progress = state.progress
     val settings = state.settings
@@ -349,6 +354,14 @@ private fun ReadyReader(
                             Icon(
                                 Icons.Default.EditNote,
                                 contentDescription = stringResource(ReaderR.string.reader_add_note),
+                            )
+                        }
+                        // F9.2: highlight entry point — opens the colour toolbar
+                        // anchored at the current selection (reflow) or page (PDF).
+                        IconButton(onClick = { highlightBarOpen = true }) {
+                            Icon(
+                                Icons.Default.FormatColorFill,
+                                contentDescription = stringResource(ReaderR.string.reader_highlight),
                             )
                         }
                         // F7: TOC + search entries in the top bar (F7 top-bar spec).
@@ -491,6 +504,17 @@ private fun ReadyReader(
         NoteDialog(
             onSave = { text -> noteOpen = false; onSaveNote(text) },
             onDismiss = { noteOpen = false },
+        )
+    }
+
+    // F9.2: five highlight colours (yellow/blue/green/purple/red per spec).
+    if (highlightBarOpen) {
+        HighlightColourBar(
+            onPick = { colour ->
+                highlightBarOpen = false
+                onCreateHighlight(colour)
+            },
+            onDismiss = { highlightBarOpen = false },
         )
     }
 
@@ -637,6 +661,48 @@ private fun PdfPageArea(
             CircularProgressIndicator()
         }
     }
+}
+
+/** F9.2 highlight colours (spec: yellow, blue, green, purple, red). */
+private val HIGHLIGHT_COLOURS = listOf(
+    0xFFFFEB3B.toInt() to "yellow",
+    0xFF64B5F6.toInt() to "blue",
+    0xFF81C784.toInt() to "green",
+    0xFFBA68C8.toInt() to "purple",
+    0xFFE57373.toInt() to "red",
+)
+
+/** F9.2: colour picker row for new highlights; labels serve TalkBack (N7). */
+@Composable
+private fun HighlightColourBar(
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(ReaderR.string.reader_highlight)) },
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HIGHLIGHT_COLOURS.forEach { (colour, name) ->
+                    Box(
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .size(48.dp)
+                            .background(
+                                color = androidx.compose.ui.graphics.Color(colour),
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            )
+                            .clickable(onClick = { onPick(colour) })
+                            .semantics { contentDescription = name },
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+        },
+    )
 }
 
 /** F7: TOC bottom sheet — flat list of the engine's TOC entries, tap to jump. */

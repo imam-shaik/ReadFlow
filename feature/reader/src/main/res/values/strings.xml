@@ -32,6 +32,7 @@
     <string name="reader_add_note">Add note</string>
     <string name="reader_note_hint">Note</string>
     <string name="reader_save">Save</string>
+    <string name="reader_highlight">Highlight</string>
     <string name="reader_search">Search in book</string>
     <string name="reader_toc">Table of contents</string>
     <string name="reader_search_hint">Search this book</string>

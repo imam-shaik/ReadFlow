@@ -75,6 +75,16 @@ interface DocumentSession : AutoCloseable {
     /** Apply a highlight decoration for the active engine; returns engine-specific token. */
     suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean
     suspend fun removeHighlight(id: String)
+
+    /**
+     * F9.2: the current text selection as an anchor location (reflow engines
+     * return the selection locator); null when nothing is selected or the
+     * format cannot select text (scanned PDFs — honest null, edgecase §111).
+     */
+    suspend fun currentSelection(): ReadingLocation? = null
+
+    /** Clears the active text selection, if the engine supports one. */
+    fun clearSelection() = Unit
 }
 
 /**

@@ -29,6 +29,8 @@ import org.readium.r2.shared.publication.LocatorCollection
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.content
+import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.DecorationChange
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.publication.services.search.search
@@ -239,9 +241,74 @@ internal class EpubSession(
         fitting
     }
 
-    override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int) = false
+    /**
+     * F9.2: highlight decorations in the `annotations` group. Per the Decorator
+     * API, [applyDecorations] declares the **current state** of the group — the
+     * navigator diffs it, so additions and removals both work by re-declaring.
+     */
+    private val highlightDecorations = LinkedHashMap<String, Decoration>()
 
-    override suspend fun removeHighlight(id: String) = Unit
+    override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean {
+        val locator = locatorFromLocation(location) ?: return false
+        val navigator = navigator ?: return false
+        highlightDecorations[id] = Decoration(
+            id = id,
+            locator = locator,
+            style = Decoration.Style.Highlight(tint = color, isActive = true),
+        )
+        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
+        return true
+    }
+
+    override suspend fun removeHighlight(id: String) {
+        val navigator = navigator ?: return
+        highlightDecorations.remove(id)
+        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
+    }
+
+    /** Restores persisted highlights after the navigator is attached (process death). */
+    suspend fun restoreHighlights(items: List<HighlightRestore>) {
+        val navigator = navigator ?: return
+        items.forEach { item ->
+            locatorFromLocation(item.location)?.let { locator ->
+                highlightDecorations[item.id] = Decoration(
+                    id = item.id,
+                    locator = locator,
+                    style = Decoration.Style.Highlight(tint = item.color, isActive = true),
+                )
+            }
+        }
+        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
+    }
+
+    /** Engine-internal restore payload (id + location + tint). */
+    internal class HighlightRestore(val id: String, val location: ReadingLocation, val color: Int)
+
+    /** F9.2: current text selection as an anchor location (null when none). */
+    override suspend fun currentSelection(): ReadingLocation? {
+        val locator = navigator?.currentSelection()?.locator ?: return null
+        return locator.toReadingLocation()
+    }
+
+    override fun clearSelection() {
+        navigator?.clearSelection()
+    }
+
+    /** F9.2: surface decoration taps (mini-menu entry point) to the host. */
+    fun addDecorationActivatedListener(listener: (String) -> Unit) {
+        val navigator = navigator ?: return
+        navigator.addDecorationListener(
+            DECORATION_GROUP_ANNOTATIONS,
+            object : org.readium.r2.navigator.DecorableNavigator.Listener {
+                override fun onDecorationActivated(
+                    event: org.readium.r2.navigator.DecorableNavigator.OnActivatedEvent,
+                ): Boolean {
+                    listener(event.decoration.id)
+                    return true
+                }
+            },
+        )
+    }
 
     // ---- navigator wiring (engine-internal) -----------------------------
 
@@ -334,6 +401,9 @@ internal class EpubSession(
         const val TEXT_BLOCK_SEPARATOR = "\n"
         const val SEARCH_MAX_HITS = 200
         const val EPUB_EXTENSION = "epub"
+
+        /** Decoration group names per spec F9.2/F7/F11. */
+        const val DECORATION_GROUP_ANNOTATIONS = "annotations"
 
         /** Label when positions are unavailable (never a fake page number, F6). */
         const val POSITION_LABEL_UNKNOWN = "—"
