@@ -42,7 +42,9 @@ class ReminderWorker @AssistedInject constructor(
         if (!reminder.enabled) return@withContext Result.success()
 
         val today = GoalEngine.today()
-        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask)) {
+        // N8/F12.3: an explicitly skipped day never notifies; max one per day.
+        val skippedToday = reminder.skipDate == today.toString()
+        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask) && !skippedToday) {
             showNotification(reminderId, reminder.bookId)
         }
         reminderDao.markFired(reminderId, System.currentTimeMillis())
@@ -82,6 +84,26 @@ class ReminderWorker @AssistedInject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // F12.4: Snooze 30 min / 1 h + Skip today — honest, quiet, always available.
+        val snooze30 = PendingIntent.getBroadcast(
+            context,
+            (reminderId + ACTION_SNOOZE_SUFFIX).hashCode(),
+            snoozeIntent(context, reminderId, SNOOZE_30_MIN_MS),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val snooze60 = PendingIntent.getBroadcast(
+            context,
+            (reminderId + ACTION_SNOOZE_60_SUFFIX).hashCode(),
+            snoozeIntent(context, reminderId, SNOOZE_60_MIN_MS),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val skip = PendingIntent.getBroadcast(
+            context,
+            (reminderId + ACTION_SKIP_SUFFIX).hashCode(),
+            skipIntent(context, reminderId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(context.getString(com.example.readflow.data.R.string.reminder_title))
@@ -89,11 +111,27 @@ class ReminderWorker @AssistedInject constructor(
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
+            .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_snooze_30), snooze30)
+            .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_snooze_60), snooze60)
+            .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_skip_today), skip)
             .setAutoCancel(true)
             .build()
 
         notificationManager.notify(reminderId.hashCode(), notification)
     }
+
+    private fun snoozeIntent(context: Context, reminderId: String, delayMs: Long) =
+        Intent(context, ReminderActionReceiver::class.java).apply {
+            action = ReminderActionReceiver.ACTION_SNOOZE
+            putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
+            putExtra(ReminderActionReceiver.EXTRA_SNOOZE_MS, delayMs)
+        }
+
+    private fun skipIntent(context: Context, reminderId: String) =
+        Intent(context, ReminderActionReceiver::class.java).apply {
+            action = ReminderActionReceiver.ACTION_SKIP
+            putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
+        }
 
     private fun ensureChannel(notificationManager: NotificationManager) {
         if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) return
@@ -110,5 +148,14 @@ class ReminderWorker @AssistedInject constructor(
     companion object {
         const val KEY_REMINDER_ID = "reminder_id"
         const val CHANNEL_ID = "reading_reminders"
+
+        /** PendingIntent request-key suffixes (keep IDs distinct per action). */
+        const val ACTION_SNOOZE_SUFFIX = "_snooze30"
+        const val ACTION_SNOOZE_60_SUFFIX = "_snooze60"
+        const val ACTION_SKIP_SUFFIX = "_skip"
+
+        /** F12.4 snooze options. */
+        const val SNOOZE_30_MIN_MS = 30L * 60 * 1000
+        const val SNOOZE_60_MIN_MS = 60L * 60 * 1000
     }
 }

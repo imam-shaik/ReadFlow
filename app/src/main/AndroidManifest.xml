@@ -62,6 +62,12 @@
             </intent-filter>
         </activity>
 
+        <!-- F12.4 notification actions (snooze/skip): explicitly-intent-only;
+             not exported — external apps cannot inject actions (§7.3). -->
+        <receiver
+            android:name="com.example.readflow.data.worker.ReminderActionReceiver"
+            android:exported="false" />
+
         <!-- WorkManager is configured by ReadFlowApplication (HiltWorkerFactory);
              the default on-demand initializer must not run first. -->
         <provider
