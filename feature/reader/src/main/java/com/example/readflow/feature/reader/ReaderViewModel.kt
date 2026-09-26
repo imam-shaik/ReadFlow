@@ -188,6 +188,27 @@ class ReaderViewModel @Inject constructor(
 
     // ---- F9.2: highlights from text selection ------------------------------
 
+    /** Re-applies every persisted highlight of this book to the fresh session. */
+    private fun restoreHighlights(s: DocumentSession) {
+        viewModelScope.launch {
+            runCatching {
+                annotationRepository.observeAllTypes(bookId).first()
+                    .filter { it.type == AnnotationType.HIGHLIGHT && it.deletedAt == null }
+                    .forEach { annotation ->
+                        val location = Mappers.locationFromJson(
+                            when (val raw = annotation.anchorJson) {
+                                "" -> return@forEach
+                                else -> raw
+                            },
+                        )
+                        annotation.color?.let { colour ->
+                            s.applyHighlight(annotation.id, location, colour)
+                        }
+                    }
+            }
+        }
+    }
+
     /**
      * Creates a highlight from the current text selection (reflow) or at the
      * current page (PDF, page-level). Persists via AnnotationRepository (D8/D9),
@@ -353,6 +374,8 @@ class ReaderViewModel @Inject constructor(
                     }
                     // F7: TOC is available as soon as the session is prepared.
                     _toc.value = runCatching { s.toc }.getOrDefault(emptyList())
+                    // F9.2: persisted highlights re-render in the navigator.
+                    restoreHighlights(s)
                 },
                 onFailure = { e ->
                     val appError = e as? AppError
