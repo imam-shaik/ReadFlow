@@ -15,6 +15,8 @@ import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.ReaderFragmentHost
+import com.example.readflow.document.SearchHit
+import com.example.readflow.document.TocItem
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.AppError
@@ -184,6 +186,55 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    // ---- F7: table of contents & in-book search ---------------------------
+
+    private val _toc = MutableStateFlow<List<TocItem>>(emptyList())
+
+    /** TOC of the open document (PDF: outline if available; reflow: headings). */
+    val toc: StateFlow<List<TocItem>> = _toc.asStateFlow()
+
+    /** F7 search: incremental query → engine hits with snippets and page labels. */
+    private val _searchResults = MutableStateFlow<List<SearchHit>>(emptyList())
+    val searchResults: StateFlow<List<SearchHit>> = _searchResults.asStateFlow()
+
+    private val _searchActive = MutableStateFlow(false)
+    val searchActive: StateFlow<Boolean> = _searchActive.asStateFlow()
+
+    private var searchJob: Job? = null
+
+    fun onSearchQuery(query: String) {
+        val s = session ?: return
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchResults.value = emptyList()
+            return
+        }
+        searchJob = viewModelScope.launch {
+            val hits = runCatching { s.search(query) }.getOrDefault(emptyList())
+            _searchResults.value = hits
+        }
+    }
+
+    fun closeSearch() {
+        _searchActive.value = false
+        _searchResults.value = emptyList()
+    }
+
+    fun openSearch() {
+        _searchActive.value = true
+    }
+
+    /** Jump to a search hit / TOC entry — both carry a ReadingLocation. */
+    fun goToLocation(location: ReadingLocation) {
+        val s = session ?: return
+        viewModelScope.launch {
+            s.goTo(location)
+            val snapshot = s.progress.value
+            furthestPage = maxOf(furthestPage, snapshot.currentPage)
+            schedulePersist(s, location as? ReadingLocation.Pdf ?: return@launch)
+        }
+    }
+
     private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
         is ReadingLocation.Pdf -> "p${location.page + 1}"
         is ReadingLocation.Reflow -> "r${location.totalProgression}".replace('.', '_')
@@ -263,6 +314,8 @@ class ReaderViewModel @Inject constructor(
                             )
                         }
                     }
+                    // F7: TOC is available as soon as the session is prepared.
+                    _toc.value = runCatching { s.toc }.getOrDefault(emptyList())
                 },
                 onFailure = { e ->
                     val appError = e as? AppError

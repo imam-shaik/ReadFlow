@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,7 +24,9 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Numbers
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -32,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -46,6 +51,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -63,8 +69,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.flow.StateFlow as VmStateFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.ui.components.EmptyState
@@ -127,6 +135,11 @@ fun ReaderScreen(
             isBookmarked = viewModel::bookmarkedAtCurrentLocation,
             onToggleBookmark = viewModel::toggleBookmark,
             onSaveNote = viewModel::saveNote,
+            toc = viewModel.toc,
+            searchResults = viewModel.searchResults,
+            onSearchQuery = viewModel::onSearchQuery,
+            onCloseSearch = viewModel::closeSearch,
+            onGoToLocation = viewModel::goToLocation,
         )
 
         // Show the resume toast only over the ready reader.
@@ -236,8 +249,15 @@ private fun ReadyReader(
     isBookmarked: (List<com.example.readflow.model.Annotation>) -> Boolean,
     onToggleBookmark: () -> Unit,
     onSaveNote: (String) -> Unit,
+    toc: StateFlow<List<com.example.readflow.document.TocItem>>,
+    searchResults: StateFlow<List<com.example.readflow.document.SearchHit>>,
+    onSearchQuery: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    onGoToLocation: (com.example.readflow.model.ReadingLocation) -> Unit,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
+    var tocOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     val bookmarkOn = isBookmarked(bookmarks)
     val progress = state.progress
     val settings = state.settings
@@ -326,6 +346,19 @@ private fun ReadyReader(
                             Icon(
                                 Icons.Default.EditNote,
                                 contentDescription = stringResource(ReaderR.string.reader_add_note),
+                            )
+                        }
+                        // F7: TOC + search entries in the top bar (F7 top-bar spec).
+                        IconButton(onClick = { searchOpen = true }) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = stringResource(ReaderR.string.reader_search),
+                            )
+                        }
+                        IconButton(onClick = { tocOpen = true }) {
+                            Icon(
+                                Icons.Default.MenuBook,
+                                contentDescription = stringResource(ReaderR.string.reader_toc),
                             )
                         }
                         IconButton(onClick = onOpenAnnotations) {
@@ -457,6 +490,32 @@ private fun ReadyReader(
             onDismiss = { noteOpen = false },
         )
     }
+
+    if (tocOpen) {
+        TocSheet(
+            toc = toc.collectAsStateWithLifecycle().value,
+            onJump = { location ->
+                tocOpen = false
+                onGoToLocation(location)
+            },
+            onDismiss = { tocOpen = false },
+        )
+    }
+
+    if (searchOpen) {
+        SearchSheet(
+            onQuery = onSearchQuery,
+            results = searchResults.collectAsStateWithLifecycle().value,
+            onJump = { location ->
+                searchOpen = false
+                onGoToLocation(location)
+            },
+            onClose = {
+                searchOpen = false
+                onCloseSearch()
+            },
+        )
+    }
 }
 
 /** F9.3: standalone note editor — max 10 000 chars, empty text disables save. */
@@ -555,6 +614,94 @@ private fun PdfPageArea(
     }
 }
 
+/** F7: TOC bottom sheet — flat list of the engine's TOC entries, tap to jump. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TocSheet(
+    toc: List<com.example.readflow.document.TocItem>,
+    onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        if (toc.isEmpty()) {
+            Text(
+                text = stringResource(ReaderR.string.reader_toc_empty),
+                modifier = Modifier.padding(24.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            LazyColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+            ) {
+                items(toc, key = { it.title + it.location.hashCode() }) { entry ->
+                    TextButton(
+                        onClick = { onJump(entry.location) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = entry.title.ifBlank { stringResource(ReaderR.string.reader_toc_entry_blank) },
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** F7: search bottom sheet — incremental query, snippet + page label, tap to jump. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchSheet(
+    onQuery: (String) -> Unit,
+    results: List<com.example.readflow.document.SearchHit>,
+    onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onClose: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onClose) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                onQuery(it)
+            },
+            label = { Text(stringResource(ReaderR.string.reader_search_hint)) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp,
+            ),
+        ) {
+            items(results, key = { it.location.hashCode() + it.excerpt.hashCode() }) { hit ->
+                TextButton(
+                    onClick = { onJump(hit.location) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            text = hit.excerpt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = MAX_SEARCH_SNIPPET_LINES,
+                        )
+                        Text(
+                            text = stringResource(ReaderR.string.reader_search_page, hit.pageLabel),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * F4/N6: native container filled by the engine's reader host. Installs once per
  * host instance; taps/gestures inside belong to the engine (its input listeners
@@ -587,6 +734,7 @@ private fun EngineReaderContainer(
 }
 
 private const val MAX_PAGE_INPUT_CHARS = 6
+private const val MAX_SEARCH_SNIPPET_LINES = 3
 private const val NOTE_MAX_CHARS = 10_000
 private const val MIN_NOTE_LINES = 4
 private const val MAX_NOTE_LINES = 10

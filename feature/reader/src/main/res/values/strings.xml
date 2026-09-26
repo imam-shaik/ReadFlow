@@ -32,4 +32,10 @@
     <string name="reader_add_note">Add note</string>
     <string name="reader_note_hint">Note</string>
     <string name="reader_save">Save</string>
+    <string name="reader_search">Search in book</string>
+    <string name="reader_toc">Table of contents</string>
+    <string name="reader_search_hint">Search this book</string>
+    <string name="reader_search_page">Page %1$s</string>
+    <string name="reader_toc_empty">This book has no table of contents.</string>
+    <string name="reader_toc_entry_blank">Untitled section</string>
 </resources>
