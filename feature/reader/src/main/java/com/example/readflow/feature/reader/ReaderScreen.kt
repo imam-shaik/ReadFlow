@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
@@ -120,6 +123,10 @@ fun ReaderScreen(
             readerHost = viewModel.readerHost,
             animatedPageTurns = !current.settings.reduceMotion,
             onExternalLink = { url -> externalLinkToConfirm = url },
+            bookmarks = viewModel.bookmarks.collectAsStateWithLifecycle().value,
+            isBookmarked = viewModel::bookmarkedAtCurrentLocation,
+            onToggleBookmark = viewModel::toggleBookmark,
+            onSaveNote = viewModel::saveNote,
         )
 
         // Show the resume toast only over the ready reader.
@@ -225,7 +232,13 @@ private fun ReadyReader(
     readerHost: com.example.readflow.document.ReaderFragmentHost?,
     animatedPageTurns: Boolean,
     onExternalLink: (String) -> Unit,
+    bookmarks: List<com.example.readflow.model.Annotation>,
+    isBookmarked: (List<com.example.readflow.model.Annotation>) -> Boolean,
+    onToggleBookmark: () -> Unit,
+    onSaveNote: (String) -> Unit,
 ) {
+    var noteOpen by remember { mutableStateOf(false) }
+    val bookmarkOn = isBookmarked(bookmarks)
     val progress = state.progress
     val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
@@ -296,6 +309,23 @@ private fun ReadyReader(
                             Icon(
                                 Icons.Default.Numbers,
                                 contentDescription = stringResource(ReaderR.string.reader_go_to_page),
+                            )
+                        }
+                        // F9.8: bookmark toggle with state-dependent icon + label (N7).
+                        IconButton(onClick = onToggleBookmark) {
+                            Icon(
+                                if (bookmarkOn) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = stringResource(
+                                    if (bookmarkOn) ReaderR.string.reader_remove_bookmark
+                                    else ReaderR.string.reader_add_bookmark,
+                                ),
+                            )
+                        }
+                        // F9.3: standalone note pinned at the current position.
+                        IconButton(onClick = { noteOpen = true }) {
+                            Icon(
+                                Icons.Default.EditNote,
+                                contentDescription = stringResource(ReaderR.string.reader_add_note),
                             )
                         }
                         IconButton(onClick = onOpenAnnotations) {
@@ -420,6 +450,44 @@ private fun ReadyReader(
             onDismiss = { goToOpen = false },
         )
     }
+
+    if (noteOpen) {
+        NoteDialog(
+            onSave = { text -> noteOpen = false; onSaveNote(text) },
+            onDismiss = { noteOpen = false },
+        )
+    }
+}
+
+/** F9.3: standalone note editor — max 10 000 chars, empty text disables save. */
+@Composable
+private fun NoteDialog(
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(ReaderR.string.reader_add_note)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { if (it.length <= NOTE_MAX_CHARS) text = it },
+                label = { Text(stringResource(ReaderR.string.reader_note_hint)) },
+                minLines = MIN_NOTE_LINES,
+                maxLines = MAX_NOTE_LINES,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = text.isNotBlank(),
+                onClick = { onSave(text.trim()) },
+            ) { Text(stringResource(ReaderR.string.reader_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -519,4 +587,7 @@ private fun EngineReaderContainer(
 }
 
 private const val MAX_PAGE_INPUT_CHARS = 6
+private const val NOTE_MAX_CHARS = 10_000
+private const val MIN_NOTE_LINES = 4
+private const val MAX_NOTE_LINES = 10
 private const val RESUME_SNACK_MS = 2_000L

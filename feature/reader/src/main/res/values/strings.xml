@@ -27,4 +27,9 @@
     <string name="reader_external_link_title">Open external link?</string>
     <string name="reader_external_link_body">This link opens outside ReadFlow in your browser:\n\n%1$s</string>
     <string name="reader_external_link_open">Open in browser</string>
+    <string name="reader_add_bookmark">Add bookmark</string>
+    <string name="reader_remove_bookmark">Remove bookmark</string>
+    <string name="reader_add_note">Add note</string>
+    <string name="reader_note_hint">Note</string>
+    <string name="reader_save">Save</string>
 </resources>

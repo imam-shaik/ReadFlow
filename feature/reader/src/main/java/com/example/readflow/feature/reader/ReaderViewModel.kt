@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.local.Mappers
+import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.LocationJson
 import com.example.readflow.data.repository.SessionRecorder
@@ -14,21 +15,28 @@ import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.ReaderFragmentHost
+import com.example.readflow.model.Annotation
+import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
+import com.example.readflow.model.PdfAnchor
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.ReadingPace
+import com.example.readflow.model.ReflowAnchor
 import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface ReaderUiState {
@@ -65,6 +73,7 @@ data class SettingsSnapshot(
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val bookRepository: BookRepository,
+    private val annotationRepository: AnnotationRepository,
     private val engineFactory: DocumentEngineFactory,
     private val sessionRecorder: SessionRecorder,
     private val settingsRepository: SettingsRepository,
@@ -116,6 +125,88 @@ class ReaderViewModel @Inject constructor(
 
     /** Whether the current format renders through the engine host (EPUB) or bitmaps (PDF). */
     val usesEngineHost: Boolean get() = session?.readerFragmentHost != null
+
+    // ---- F9.8/F9.3: bookmarks & notes at the current position -------------
+
+    /** Bookmarks for this book, keyed by id; the UI checks membership for the toggle state. */
+    val bookmarks: StateFlow<List<Annotation>> = annotationRepository
+        .observe(bookId, AnnotationType.BOOKMARK)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** True when a bookmark exists at the current location (top-bar toggle state). */
+    fun bookmarkedAtCurrentLocation(bookmarks: List<Annotation>): Boolean {
+        val s = session ?: return false
+        val location = s.currentLocation()
+        val key = anchorKeyOf(location)
+        return bookmarks.any { it.label == key }
+    }
+
+    /** F9.8: toggle a bookmark at the current position (auto-labelled, D9 numbering). */
+    fun toggleBookmark() {
+        val s = session ?: return
+        val location = s.currentLocation()
+        val key = anchorKeyOf(location)
+        val snapshot = s.progress.value
+        viewModelScope.launch {
+            val existing = bookmarks.value.firstOrNull { it.label == key }
+            if (existing != null) {
+                annotationRepository.softDelete(existing.id)
+            } else {
+                annotationRepository.create(
+                    bookId = bookId,
+                    type = AnnotationType.BOOKMARK,
+                    anchorJson = anchorJsonFor(location),
+                    sortKey = sortKeyFor(location, snapshot),
+                    quote = null,
+                    label = key,
+                )
+            }
+        }
+    }
+
+    /** F9.3: save a standalone note pinned at the current position. */
+    fun saveNote(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.length > MAX_NOTE_CHARS) return
+        val s = session ?: return
+        val location = s.currentLocation()
+        val snapshot = s.progress.value
+        viewModelScope.launch {
+            annotationRepository.create(
+                bookId = bookId,
+                type = AnnotationType.NOTE,
+                anchorJson = anchorJsonFor(location),
+                sortKey = sortKeyFor(location, snapshot),
+                quote = null,
+                noteText = trimmed,
+            )
+        }
+    }
+
+    private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
+        is ReadingLocation.Pdf -> "p${location.page + 1}"
+        is ReadingLocation.Reflow -> "r${location.totalProgression}".replace('.', '_')
+    }
+
+    private fun anchorJsonFor(location: ReadingLocation): String = when (location)
+        {
+        is ReadingLocation.Pdf -> Mappers.pdfAnchorToJson(
+            PdfAnchor(page = location.page, rects = emptyList(), quote = null),
+        )
+        is ReadingLocation.Reflow -> Mappers.reflowAnchorToJson(
+            ReflowAnchor(locatorJson = location.locatorJson),
+        )
+    }
+
+    /** D9 reading-order key: PDF page + offset; reflow totalProgression (0..1). */
+    private fun sortKeyFor(location: ReadingLocation, snapshot: ProgressSnapshot): Double =
+        when (location) {
+            is ReadingLocation.Pdf -> location.page.toDouble()
+            is ReadingLocation.Reflow ->
+                if (location.totalProgression > 0.0) location.totalProgression.toDouble()
+                else snapshot.fraction.toDouble()
+        }
 
     init {
         open(password = null)
@@ -324,6 +415,9 @@ class ReaderViewModel @Inject constructor(
 
         /** Volume-key page turning is on by default (WS-9.5); wired to settings in WS-14.3. */
         const val VOLUME_KEY_TURN_DEFAULT = true
+
+        /** F9.3 note cap (spec: max 10 000 chars). */
+        const val MAX_NOTE_CHARS = 10_000
 
         const val GENERIC_OPEN_FAILURE = "Couldn't open this document."
     }
