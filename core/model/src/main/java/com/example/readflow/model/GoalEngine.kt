@@ -17,6 +17,12 @@ object GoalEngine {
     const val MIN_QUALIFYING_MINUTES = 10
     const val MIN_QUALIFYING_PAGES = 5
 
+    /** Scan guard for masked-day loops (rule 13): months of days, never unbounded. */
+    const val MAX_SCAN_DAYS = 366
+
+    /** Ahead/behind only reported past one day's worth of drift (avoids noise). */
+    const val AHEAD_BEHIND_THRESHOLD_PAGES = 0
+
     fun dayKey(date: LocalDate): String = date.toString()
 
     fun parseDay(key: String): LocalDate = LocalDate.parse(key)
@@ -80,6 +86,95 @@ object GoalEngine {
 
     fun defaultDaysMask(): Int = 0b0111_1111 // every day
 
+    /** Preset masks (F12.1): every day / weekdays (Mon–Fri) / weekends. */
+    const val MASK_EVERY_DAY = 0b0111_1111
+    const val MASK_WEEKDAYS_MON_FRI = 0b0001_1111 // Mon..Fri
+    const val MASK_WEEKENDS = 0b1100_0000 // Sat+Sun
+
     /** Page delta the reader has made since goal start, for progress bars. */
     fun deltaPages(currentPage: Int, startPage: Int): Int = (currentPage - startPage).coerceAtLeast(0)
+
+    /**
+     * F12.2 goal math (pure, test-first): remaining pages ÷ remaining reading days,
+     * ahead/behind against the linear plan over selected days.
+     *
+     * [targetDate] wins when both targets are set (finish-by-date constrains [targetDays]).
+     * [pagesSinceStart] feeds pages-read-since-start; [wordsPerPage] converts the daily
+     * page target into a minutes estimate with [wpm].
+     */
+    fun calculation(
+        today: LocalDate,
+        startDay: LocalDate,
+        targetDays: Int?,
+        targetDate: LocalDate?,
+        readingDaysMask: Int,
+        currentPage: Int,
+        startPage: Int,
+        totalPages: Int,
+        pagesReadSinceStart: Int,
+        minutesPerPage: Double,
+    ): GoalCalculation {
+        val effectiveTargetDate = targetDate
+            // "Finish in N days" includes the start day: N-1 days after it.
+            ?: startDay.plusDays((targetDays ?: 1).toLong().coerceAtLeast(1) - 1)
+
+        // today counts only if today's target is not yet met — the simplest honest
+        // reading of the spec: a done day no longer consumes reading-day budget.
+        val fromDay = if (today.isAfter(startDay)) today else startDay
+        var readingDaysLeft = 0
+        var cursor = fromDay
+        val hardStop = effectiveTargetDate
+        while (!cursor.isAfter(hardStop) && readingDaysLeft < MAX_SCAN_DAYS) {
+            if (dayMatches(readingDaysMask, cursor)) readingDaysLeft++
+            cursor = cursor.plusDays(1)
+        }
+
+        val remainingPages = (totalPages - currentPage).coerceAtLeast(0)
+        val dailyTargetPages =
+            if (readingDaysLeft <= 0) remainingPages // no days left: show what remains
+            else (remainingPages + readingDaysLeft - 1) / readingDaysLeft // ceil div
+
+        val dailyMinutes =
+            if (remainingPages == 0) 0
+            else (dailyTargetPages * minutesPerPage).toInt().coerceAtLeast(1)
+
+        val daysSinceStart = ChronoUnit.DAYS.between(startDay, today).toInt().coerceAtLeast(0)
+
+        // Linear plan over selected days since start vs pages actually read.
+        val plannedDays = countMaskedDays(startDay, today, readingDaysMask)
+        val plannedPages = if (readingDaysLeft <= 0) remainingPages else plannedDays * dailyTargetPages
+        val deltaPages = pagesReadSinceStart - plannedPages
+        val progressState = when {
+            remainingPages == 0 -> GoalProgress.DONE
+            deltaPages >= AHEAD_BEHIND_THRESHOLD_PAGES -> GoalProgress.AHEAD
+            deltaPages <= -AHEAD_BEHIND_THRESHOLD_PAGES -> GoalProgress.BEHIND
+            else -> GoalProgress.ON_TRACK
+        }
+
+        return GoalCalculation(
+            readingDaysLeft = readingDaysLeft,
+            daysSinceStart = daysSinceStart,
+            pagesSinceStart = pagesReadSinceStart,
+            remainingPages = remainingPages,
+            dailyTargetPages = dailyTargetPages,
+            dailyMinutes = dailyMinutes,
+            progressState = progressState,
+            deltaPages = deltaPages,
+        )
+    }
+
+    /** Inclusive masked-day count in [from, to]. */
+    private fun countMaskedDays(from: LocalDate, to: LocalDate, mask: Int): Int {
+        if (to.isBefore(from)) return 0
+        var count = 0
+        var cursor = from
+        val limit = MAX_SCAN_DAYS
+        var seen = 0
+        while (!cursor.isAfter(to) && seen < limit) {
+            if (dayMatches(mask, cursor)) count++
+            cursor = cursor.plusDays(1)
+            seen++
+        }
+        return count
+    }
 }

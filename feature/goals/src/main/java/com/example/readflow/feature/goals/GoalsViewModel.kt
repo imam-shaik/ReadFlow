@@ -117,13 +117,23 @@ class GoalsViewModel @Inject constructor(
             GoalsUiState(goals = goals, books = books, stats = stats)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GoalsUiState())
 
-    fun createGoal(bookId: String, targetDays: Int, minutesPerDay: Int?, reminderTimeMinutes: Int? = null) {
+    /**
+     * F12.1: create a goal with a user-chosen reading-day mask (chips in the wizard).
+     * Reminders default to the same days as the goal (F12.3) unless overridden.
+     */
+    fun createGoal(
+        bookId: String,
+        targetDays: Int,
+        minutesPerDay: Int?,
+        reminderTimeMinutes: Int? = null,
+        readingDaysMask: Int = GoalEngine.defaultDaysMask(),
+    ) {
         viewModelScope.launch {
             val goal = goalRepository.create(
                 bookId = bookId,
                 startDate = GoalEngine.dayKey(GoalEngine.today()),
                 targetDays = targetDays,
-                readingDaysMask = GoalEngine.defaultDaysMask(),
+                readingDaysMask = readingDaysMask,
                 startPage = 0,
                 minutesPerDay = minutesPerDay,
             )
@@ -132,7 +142,7 @@ class GoalsViewModel @Inject constructor(
                     goalId = goal.id,
                     bookId = bookId,
                     timeMinutesOfDay = reminderTimeMinutes,
-                    daysMask = GoalEngine.defaultDaysMask(),
+                    daysMask = readingDaysMask,
                 )
                 reminderScheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminder.id)
             }

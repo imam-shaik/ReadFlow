@@ -23,6 +23,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.goals.R as GoalsR
@@ -119,8 +121,8 @@ fun GoalsScreen(
     if (dialogOpen) {
         NewGoalDialog(
             books = state.books,
-            onCreate = { bookId, days, minutes, reminderMinutes ->
-                viewModel.createGoal(bookId, days, minutes, reminderMinutes)
+            onCreate = { bookId, days, minutes, reminderMinutes, mask ->
+                viewModel.createGoal(bookId, days, minutes, reminderMinutes, mask)
                 dialogOpen = false
             },
             onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
@@ -187,11 +189,63 @@ private fun GoalCard(
     }
 }
 
+/**
+ * F12.1 reading-day selection: Mon–Sun filter chips + Every-day / Weekdays /
+ * Weekends presets. Mask semantics shared with [GoalEngine.dayMatches].
+ */
+@Composable
+private fun ReadingDaysPicker(
+    mask: Int,
+    onChange: (Int) -> Unit,
+) {
+    val dayLabels = listOf(
+        GoalsR.string.goal_day_m to 0,
+        GoalsR.string.goal_day_t to 1,
+        GoalsR.string.goal_day_w to 2,
+        GoalsR.string.goal_day_t2 to 3,
+        GoalsR.string.goal_day_f to 4,
+        GoalsR.string.goal_day_s to 5,
+        GoalsR.string.goal_day_s2 to 6,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = mask == GoalEngine.MASK_EVERY_DAY,
+                onClick = { onChange(GoalEngine.MASK_EVERY_DAY) },
+                label = { Text(stringResource(GoalsR.string.goal_days_every)) },
+            )
+            FilterChip(
+                selected = mask == GoalEngine.MASK_WEEKDAYS_MON_FRI,
+                onClick = { onChange(GoalEngine.MASK_WEEKDAYS_MON_FRI) },
+                label = { Text(stringResource(GoalsR.string.goal_days_weekdays)) },
+            )
+            FilterChip(
+                selected = mask == GoalEngine.MASK_WEEKENDS,
+                onClick = { onChange(GoalEngine.MASK_WEEKENDS) },
+                label = { Text(stringResource(GoalsR.string.goal_days_weekends)) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            dayLabels.forEach { (labelRes, bit) ->
+                val selected = (mask shr bit) and 1 == 1
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        val updated = if (selected) mask and (1 shl bit).inv() else mask or (1 shl bit)
+                        onChange(updated)
+                    },
+                    label = { Text(stringResource(labelRes)) },
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NewGoalDialog(
     books: List<com.example.readflow.model.Book>,
-    onCreate: (bookId: String, days: Int, minutes: Int?, reminderMinutes: Int?) -> Unit,
+    onCreate: (bookId: String, days: Int, minutes: Int?, reminderMinutes: Int?, mask: Int) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -202,6 +256,8 @@ private fun NewGoalDialog(
     var reminderEnabled by remember { mutableStateOf(false) }
     var reminderHour by remember { mutableStateOf("20") }
     var reminderMinute by remember { mutableStateOf("00") }
+    // F12.1: reading days — chips per weekday, presets for common patterns.
+    var readingDaysMask by remember { mutableStateOf(GoalEngine.MASK_EVERY_DAY) }
     var expanded by remember { mutableStateOf(false) }
     val days = daysText.toIntOrNull()
     val canCreate = selectedBookId != null && days != null && days > 0
@@ -267,6 +323,10 @@ private fun NewGoalDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                ReadingDaysPicker(
+                    mask = readingDaysMask,
+                    onChange = { readingDaysMask = it },
+                )
                 OutlinedTextField(
                     value = minutesText,
                     onValueChange = { input -> minutesText = input.filter(Char::isDigit).take(3) },
@@ -325,6 +385,7 @@ private fun NewGoalDialog(
                             days ?: return@Button,
                             minutesText.toIntOrNull(),
                             if (reminderEnabled) reminderMinutes else null,
+                            readingDaysMask,
                         )
                     },
                 ) {

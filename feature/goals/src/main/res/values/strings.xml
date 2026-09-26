@@ -26,4 +26,14 @@
     <string name="stats_empty_title">No reading data yet</string>
     <string name="stats_empty_body">Open a book and read — minutes, pages and streaks show up here.</string>
     <string name="stats_day_minutes">%1$d min</string>
+    <string name="goal_days_every">Every day</string>
+    <string name="goal_days_weekdays">Weekdays</string>
+    <string name="goal_days_weekends">Weekends</string>
+    <string name="goal_day_m">M</string>
+    <string name="goal_day_t">T</string>
+    <string name="goal_day_w">W</string>
+    <string name="goal_day_t2">T</string>
+    <string name="goal_day_f">F</string>
+    <string name="goal_day_s">S</string>
+    <string name="goal_day_s2">S</string>
 </resources>
