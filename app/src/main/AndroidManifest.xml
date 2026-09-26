@@ -68,6 +68,19 @@
             android:name="com.example.readflow.data.worker.ReminderActionReceiver"
             android:exported="false" />
 
+        <!-- F12.5 reliability: re-arm reminders after reboot/update/clock or
+             timezone changes. BOOT_COMPLETED is a protected broadcast; others too. -->
+        <receiver
+            android:name="com.example.readflow.data.worker.ReminderRescheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+
         <!-- WorkManager is configured by ReadFlowApplication (HiltWorkerFactory);
              the default on-demand initializer must not run first. -->
         <provider

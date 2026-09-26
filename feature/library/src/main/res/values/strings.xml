@@ -46,6 +46,10 @@
     <string name="library_delete_confirm_title">Delete %1$d books?</string>
     <string name="library_delete_confirm_body">Your files are not affected — only the copies in ReadFlow are removed.</string>
     <string name="library_delete_confirm_action">Delete</string>
+    <string name="library_remove_body">Remove from ReadFlow. Your original file is not affected.</string>
+    <string name="library_remove_with_notes">Remove book and its notes</string>
+    <string name="library_remove_keep_notes">Remove book, keep notes archive</string>
+    <string name="library_remove_cancel">Cancel</string>
 
     <!-- F6 card progress label + indexing state (WS-6.3/6.5) -->
     <string name="book_card_progress">%1$d / %2$d pages · %3$d%% · %4$d left · ~%5$s left</string>

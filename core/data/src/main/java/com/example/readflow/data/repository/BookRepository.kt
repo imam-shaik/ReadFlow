@@ -1,10 +1,12 @@
 package com.example.readflow.data.repository
 
+import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.BookDao
 import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReadingPositionEntity
+import com.example.readflow.data.local.SessionDao
 import com.example.readflow.model.Book
 import com.example.readflow.model.ProgressSnapshot
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +28,8 @@ object IndexProgress {
 class BookRepository @Inject constructor(
     private val bookDao: BookDao,
     private val positionDao: ReadingPositionDao,
+    private val annotationDao: AnnotationDao,
+    private val sessionDao: SessionDao,
 ) {
     fun observeLibrary(): Flow<List<Book>> =
         combine(bookDao.observeAll(), positionDao.observeAll()) { books, positions ->
@@ -67,6 +71,30 @@ class BookRepository @Inject constructor(
         bookDao.setIndexProgress(id, position, total)
 
     suspend fun delete(id: String) = bookDao.deleteById(id)
+
+    /**
+     * F1.6 full removal: book row, reading position, sessions, and the app-private
+     * files (stored copy, cover, converted cache). [deleteNotes] decides whether
+     * annotations (and their media files) go too — "keep notes archive" leaves the
+     * rows in place (they are scoped by bookId and never resurface in the UI).
+     * Never touches the user's original picked file (N3).
+     */
+    suspend fun removeBookCompletely(id: String, deleteNotes: Boolean, storedPath: String?, coverPath: String?, readablePath: String?) {
+        if (deleteNotes) {
+            // Media files first (paths come from the rows), then all rows at once.
+            annotationDao.forBook(id).forEach { annotation ->
+                annotation.mediaPath?.let { path -> runCatching { java.io.File(path).delete() } }
+            }
+            annotationDao.purgeForBook(id)
+        }
+        positionDao.delete(id)
+        sessionDao.deleteForBook(id)
+        bookDao.deleteById(id)
+        // Files last: the DB row is the source of truth for what existed.
+        listOfNotNull(storedPath, coverPath, readablePath).forEach { path ->
+            runCatching { java.io.File(path).delete() }
+        }
+    }
 
     suspend fun setCover(id: String, coverPath: String?) = bookDao.setCover(id, coverPath)
 

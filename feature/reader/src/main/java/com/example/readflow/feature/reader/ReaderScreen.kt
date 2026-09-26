@@ -56,7 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.launch
@@ -598,7 +601,23 @@ private fun PdfPageArea(
             null
         }
     }
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+
+    // F3: pinch + double-tap zoom, 1×..5× (min/max named constants, rule 13).
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        scale = (scale * zoomChange).coerceIn(ZOOM_MIN, ZOOM_MAX)
+        offsetX += panChange.x
+        offsetY += panChange.y
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .transformable(transformState),
+    ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap!!.asImageBitmap(),
@@ -606,6 +625,12 @@ private fun PdfPageArea(
                 contentScale = ContentScale.FillWidth,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offsetX,
+                        translationY = offsetY,
+                    )
                     .clickable(onClick = onToggleChrome),
             )
         } else {
@@ -734,6 +759,10 @@ private fun EngineReaderContainer(
 }
 
 private const val MAX_PAGE_INPUT_CHARS = 6
+/** F3 zoom bounds: 1×..5× (spec: max ≥ 5×). */
+private const val ZOOM_MIN = 1f
+private const val ZOOM_MAX = 5f
+
 private const val MAX_SEARCH_SNIPPET_LINES = 3
 private const val NOTE_MAX_CHARS = 10_000
 private const val MIN_NOTE_LINES = 4

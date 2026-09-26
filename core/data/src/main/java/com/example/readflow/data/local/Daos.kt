@@ -79,6 +79,10 @@ interface ReadingPositionDao {
 
     @Upsert
     suspend fun upsert(position: ReadingPositionEntity)
+
+    /** F1.6 remove-flow cascade: drop the book's saved position. */
+    @Query("DELETE FROM reading_position WHERE bookId = :bookId")
+    suspend fun delete(bookId: String)
 }
 
 @Dao
@@ -101,6 +105,10 @@ interface AnnotationDao {
 
     @Query("SELECT * FROM annotations WHERE id = :id")
     suspend fun getById(id: String): AnnotationEntity?
+
+    /** F1.6 remove-flow cascade: every annotation row of a book (incl. soft-deleted). */
+    @Query("SELECT * FROM annotations WHERE bookId = :bookId")
+    suspend fun forBook(bookId: String): List<AnnotationEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(annotation: AnnotationEntity)
@@ -184,6 +192,10 @@ interface SessionDao {
 
     @Query("SELECT * FROM reading_sessions WHERE localDate = :date")
     fun observeForDate(date: String): Flow<List<SessionEntity>>
+
+    /** F1.6 remove-flow cascade: hard-delete a book's session rows. */
+    @Query("DELETE FROM reading_sessions WHERE bookId = :bookId")
+    suspend fun deleteForBook(bookId: String)
 
     @Query("SELECT * FROM reading_sessions ORDER BY startedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<SessionEntity>>

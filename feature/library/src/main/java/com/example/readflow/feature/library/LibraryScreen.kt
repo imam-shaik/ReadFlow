@@ -130,16 +130,17 @@ fun LibraryScreen(
 
     var deleteDialogForSelection by remember { mutableStateOf(false) }
     if (deleteDialogForSelection) {
-        ConfirmDialog(
+        RemoveBookDialog(
             title = stringResource(LibraryR.string.library_delete_confirm_title, state.selectedIds.size),
-            body = stringResource(LibraryR.string.library_delete_confirm_body),
-            confirmLabel = stringResource(LibraryR.string.library_delete_confirm_action),
-            onConfirm = {
+            onRemoveWithNotes = {
                 deleteDialogForSelection = false
-                viewModel.deleteSelection()
+                viewModel.deleteSelection(deleteNotes = true)
+            },
+            onRemoveKeepNotes = {
+                deleteDialogForSelection = false
+                viewModel.deleteSelection(deleteNotes = false)
             },
             onDismiss = { deleteDialogForSelection = false },
-            dismissLabel = stringResource(LibraryR.string.library_summary_done),
         )
     }
 
@@ -785,6 +786,41 @@ private const val GRID_MIN_WIDTH_DP = 150
 private const val GRID_COVER_HEIGHT_DP = 160
 
 /** List cover size. */
+/**
+ * F1.6 removal dialog: the user chooses between deleting notes with the book or
+ * keeping a notes archive; cancelling is always available. Originals untouched (N3).
+ */
+@Composable
+private fun RemoveBookDialog(
+    title: String,
+    onRemoveWithNotes: () -> Unit,
+    onRemoveKeepNotes: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Text(stringResource(LibraryR.string.library_remove_body))
+        },
+        confirmButton = {
+            TextButton(onClick = onRemoveWithNotes) {
+                Text(stringResource(LibraryR.string.library_remove_with_notes))
+            }
+        },
+        dismissButton = {
+            androidx.compose.foundation.layout.Column {
+                TextButton(onClick = onRemoveKeepNotes) {
+                    Text(stringResource(LibraryR.string.library_remove_keep_notes))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(LibraryR.string.library_remove_cancel))
+                }
+            }
+        },
+    )
+}
+
 private const val LIST_COVER_WIDTH_DP = 48
 private const val LIST_COVER_HEIGHT_DP = 64
 

@@ -233,21 +233,30 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun deleteBook(book: Book) {
+    /**
+     * F1.6 removal with the notes choice: "Remove book and its notes" deletes the
+     * annotation rows + media; "Remove, keep notes archive" keeps rows. Both leave
+     * the user's original picked file untouched (N3) and cascade position/sessions.
+     */
+    fun deleteBook(book: Book, deleteNotes: Boolean) {
         viewModelScope.launch {
-            bookRepository.delete(book.id)
-            runCatching { java.io.File(book.storedPath).delete() }
+            bookRepository.removeBookCompletely(
+                id = book.id,
+                deleteNotes = deleteNotes,
+                storedPath = book.storedPath,
+                coverPath = book.coverPath,
+                readablePath = book.readablePath,
+            )
         }
     }
 
-    /** F1.4 bulk delete with Undo support pending; selection cleared after. */
-    fun deleteSelection() {
+    /** F1.4 bulk removal with the same notes choice; selection cleared after. */
+    fun deleteSelection(deleteNotes: Boolean) {
         val ids = _selectedIds.value
         viewModelScope.launch {
             ids.forEach { id ->
                 bookRepository.get(id)?.let { book ->
-                    bookRepository.delete(book.id)
-                    runCatching { java.io.File(book.storedPath).delete() }
+                    deleteBook(book, deleteNotes)
                 }
             }
             clearSelection()
