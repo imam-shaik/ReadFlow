@@ -33,4 +33,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // XmlPullParser is Android-runtime-only; Robolectric supplies it for JVM tests.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
 }

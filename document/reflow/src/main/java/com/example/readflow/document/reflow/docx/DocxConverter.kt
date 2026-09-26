@@ -1,0 +1,379 @@
+package com.example.readflow.document.reflow.docx
+
+import java.io.InputStream
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+
+/**
+ * Streaming DOCX → XHTML converter (spec F5, D5, §7.3).
+ *
+ * Single-pass state machine over `word/document.xml` (XmlPullParser, constant
+ * memory — a 300-page document never materialises as a DOM). Never re-enters
+ * the parser from a helper: all context (pPr/numPr/run/hyperlink) is tracked
+ * as state and consumed exactly once by the main loop.
+ *
+ * Emits sanitised, semantic XHTML:
+ * - headings from `Heading N` styles / outline levels → h1..h6 (drives the EPUB nav);
+ * - numbered/bulleted lists via word/numbering.xml (numFmt decimal-family → ol);
+ * - tables → table/tr/th|td;
+ * - runs: bold/italic/underline/strike; internal-anchor hyperlinks stay links;
+ * - external hyperlink targets are stripped to plain text (§7.3 — no live
+ *   external references in converted documents).
+ */
+class DocxConverter(
+    private val documentXml: InputStream,
+    private val numberingXml: InputStream? = null,
+) {
+
+    /** Result of a conversion pass. */
+    data class Output(val xhtmlBody: String, val headings: List<String>)
+
+    /** numId → ordered? resolved from numbering.xml; unknown ids default to unordered. */
+    private val orderedLists: MutableSet<String> = HashSet()
+
+    private val body = StringBuilder()
+    private val headings = mutableListOf<String>()
+
+    fun convert(): Output {
+        numberingXml?.use { parseNumbering(it) }
+        documentXml.use { parseDocument(it) }
+        return Output(body.toString(), headings.toList())
+    }
+
+    // ---- numbering.xml: which list ids are ordered -----------------------
+
+    private fun parseNumbering(input: InputStream) {
+        val parser = newParser(input)
+        var currentAbstract: String? = null
+        var currentNum: String? = null
+        var abstractOrdered = false
+        val abstractToOrdered = HashMap<String, Boolean>()
+        val numToAbstract = HashMap<String, String>()
+
+        loop@ while (true) {
+            when (val event = parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break@loop
+                XmlPullParser.START_TAG -> when (parser.elementName) {
+                    TAG_ABSTRACT_NUM -> {
+                        currentAbstract = parser.attrValue(ATTR_ABSTRACT_NUM_ID)
+                        abstractOrdered = false
+                    }
+                    TAG_NUM_FMT -> if (currentAbstract != null && !abstractOrdered) {
+                        abstractOrdered = ORDERED_FORMATS.contains(parser.attrValue(ATTR_VAL))
+                    }
+                    TAG_NUM -> currentNum = parser.attrValue(ATTR_NUM_ID)
+                    TAG_ABSTRACT_ID_REF -> if (currentNum != null) {
+                        val target = parser.attrValue(ATTR_VAL)
+                        val numId = currentNum
+                        if (!target.isNullOrEmpty() && numId != null) numToAbstract[numId] = target
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.elementName) {
+                    TAG_ABSTRACT_NUM -> {
+                        currentAbstract?.let { abstractToOrdered[it] = abstractOrdered }
+                        currentAbstract = null
+                    }
+                    TAG_NUM -> currentNum = null
+                }
+            }
+        }
+        numToAbstract.forEach { (numId, abstract) ->
+            if (abstractToOrdered[abstract] == true) orderedLists += numId
+        }
+    }
+
+    // ---- document.xml: body emission -------------------------------------
+
+    private fun parseDocument(input: InputStream) {
+        val parser = newParser(input)
+        body.append(BODY_OPEN)
+
+        var paragraph = Paragraph()
+        var inRun = false
+        var runFormat = RunFormat()
+        val textBuf = StringBuilder()
+        var inPPr = false
+        var inNumPr = false
+        var tableDepth = 0
+        var tableRows: MutableList<MutableList<String>>? = null
+        var currentRow: MutableList<String>? = null
+        var cellParagraphs: MutableList<String>? = null
+        val listState = ArrayDeque<String>() // open <ol>/<ul> tags
+        var linkStart = -1
+        var linkTarget: String? = null
+
+        loop@ while (true) {
+            when (val event = parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break@loop
+                XmlPullParser.START_TAG -> when (parser.elementName) {
+                    TAG_PARAGRAPH -> if (tableDepth == 0) {
+                        paragraph = Paragraph()
+                    }
+                    TAG_PARAGRAPH_PROPERTIES -> inPPr = true
+                    TAG_PARAGRAPH_STYLE -> if (inPPr) {
+                        paragraph.style = parser.attrValue(ATTR_VAL)
+                    }
+                    TAG_OUTLINE_LEVEL -> if (inPPr) {
+                        paragraph.outline = parser.attrValue(ATTR_VAL)?.toIntOrNull() ?: -1
+                    }
+                    TAG_NUMBERING_PROPERTIES -> if (inPPr) inNumPr = true
+                    TAG_NUM_ID -> if (inNumPr) {
+                        paragraph.numId = parser.attrValue(ATTR_VAL)
+                        inNumPr = false
+                    }
+                    TAG_RUN -> {
+                        inRun = true
+                        runFormat = RunFormat()
+                    }
+                    TAG_BOLD -> if (inRun) runFormat.bold = !parser.isFalseVal()
+                    TAG_ITALIC -> if (inRun) runFormat.italic = !parser.isFalseVal()
+                    TAG_UNDERLINE -> if (inRun) runFormat.underline = true
+                    TAG_STRIKE -> if (inRun) runFormat.strike = !parser.isFalseVal()
+                    TAG_TEXT -> {
+                        val raw = parser.nextText()
+                        textBuf.append(if (runFormat.any) runFormat.wrap(escape(raw)) else escape(raw))
+                    }
+                    TAG_TAB -> textBuf.append(SPACE)
+                    TAG_BREAK -> textBuf.append(BR)
+                    TAG_HYPERLINK -> {
+                        // §7.3: only internal anchors (w:anchor) become links; runs
+                        // inside the hyperlink append text normally and the slice is
+                        // wrapped at the hyperlink's END_TAG below.
+                        linkTarget = parser.attrValue(ATTR_ANCHOR)?.let { "#$it" }
+                        linkStart = if (linkTarget != null) textBuf.length else -1
+                    }
+                    TAG_TABLE -> {
+                        tableDepth++
+                        if (tableDepth == 1) {
+                            closeLists(body, listState)
+                            flushParagraph(paragraph, textBuf, listState)
+                            tableRows = mutableListOf()
+                        }
+                    }
+                    TAG_TABLE_ROW -> if (tableDepth == 1) {
+                        currentRow = mutableListOf()
+                        cellParagraphs = null
+                    }
+                    TAG_TABLE_CELL -> if (tableDepth == 1) {
+                        cellParagraphs = mutableListOf()
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.elementName) {
+                    TAG_PARAGRAPH_PROPERTIES -> inPPr = false
+                    TAG_RUN -> inRun = false
+                    TAG_HYPERLINK -> {
+                        if (linkTarget != null && linkStart in 0 until textBuf.length) {
+                            val slice = textBuf.substring(linkStart)
+                            if (slice.isNotEmpty()) {
+                                textBuf.replace(
+                                    linkStart,
+                                    textBuf.length,
+                                    "<a href=\"${escape(linkTarget!!)}\">$slice</a>",
+                                )
+                            }
+                        }
+                        linkTarget = null
+                        linkStart = -1
+                    }
+                    TAG_PARAGRAPH -> {
+                        if (tableDepth > 0) {
+                            val text = textBuf.toString().trim()
+                            textBuf.setLength(0)
+                            if (text.isNotEmpty()) cellParagraphs?.add(text)
+                        } else {
+                            flushParagraph(paragraph, textBuf, listState)
+                            paragraph = Paragraph()
+                        }
+                    }
+                    TAG_TABLE_CELL -> if (tableDepth == 1) {
+                        currentRow?.add(cellParagraphs?.joinToString(CELL_BREAK).orEmpty())
+                        cellParagraphs = null
+                    }
+                    TAG_TABLE_ROW -> if (tableDepth == 1) {
+                        currentRow?.let { row -> tableRows?.add(row.toMutableList()) }
+                        currentRow = null
+                    }
+                    TAG_TABLE -> {
+                        tableDepth--
+                        if (tableDepth == 0) emitTable(tableRows)
+                    }
+                }
+            }
+        }
+        closeLists(body, listState)
+        body.append(BODY_CLOSE)
+    }
+
+    private fun flushParagraph(
+        paragraph: Paragraph,
+        textBuf: StringBuilder,
+        listState: ArrayDeque<String>,
+    ) {
+        val text = textBuf.toString().trim()
+        textBuf.setLength(0)
+        if (text.isEmpty()) return
+        val level = paragraph.headingLevel()
+        when {
+            level != null -> {
+                closeLists(body, listState)
+                body.append("<h").append(level).append('>').append(text)
+                    .append("</h").append(level).append(">\n")
+                headings += stripTags(text)
+            }
+            paragraph.numId != null -> {
+                val ordered = orderedLists.contains(paragraph.numId)
+                val tag = if (ordered) OL else UL
+                if (listState.lastOrNull() != tag) {
+                    closeLists(body, listState)
+                    body.append('<').append(tag).append(">\n")
+                    listState.addLast(tag)
+                }
+                body.append("<li>").append(text).append("</li>\n")
+            }
+            else -> {
+                closeLists(body, listState)
+                body.append("<p>").append(text).append("</p>\n")
+            }
+        }
+    }
+
+    private fun emitTable(rows: MutableList<MutableList<String>>?) {
+        val table = rows ?: return
+        if (table.isEmpty()) return
+        body.append("<table>\n")
+        table.forEachIndexed { index, row ->
+            body.append("<tr>")
+            row.forEach { cell ->
+                val tag = if (index == 0) "th" else "td"
+                body.append('<').append(tag).append('>').append(escape(cell))
+                    .append("</").append(tag).append('>')
+            }
+            body.append("</tr>\n")
+        }
+        body.append("</table>\n")
+    }
+
+    private fun closeLists(out: StringBuilder, listState: ArrayDeque<String>) {
+        while (listState.isNotEmpty()) {
+            out.append("</").append(listState.removeLast()).append(">\n")
+        }
+    }
+
+    // ---- model ------------------------------------------------------------
+
+    private class Paragraph {
+        var style: String? = null
+        var outline: Int = -1
+        var numId: String? = null
+
+        fun headingLevel(): Int? {
+            val fromStyle = style?.let { HEADING_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            val level = fromStyle ?: if (outline in 0..5) outline + 1 else null
+            return level?.coerceIn(1, 6)
+        }
+    }
+
+    private class RunFormat {
+        var bold = false
+        var italic = false
+        var underline = false
+        var strike = false
+
+        val any: Boolean get() = bold || italic || underline || strike
+
+        fun wrap(content: String): String = buildString {
+            if (bold) append("<b>")
+            if (italic) append("<i>")
+            if (underline) append("<u>")
+            if (strike) append("<s>")
+            append(content)
+            if (strike) append("</s>")
+            if (underline) append("</u>")
+            if (italic) append("</i>")
+            if (bold) append("</b>")
+        }
+    }
+
+    // ---- XmlPullParser helpers (no re-entrant consumption) -----------------
+
+    private fun newParser(input: InputStream): XmlPullParser =
+        XmlPullParserFactory.newInstance().apply {
+            isNamespaceAware = true
+            // §7.3 XXE hardening: never process DTDs or external entities.
+            setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            setFeature(FEATURE_DTD_VALIDATE, false)
+        }.newPullParser().also { it.setInput(input, null) }
+
+    /** Element name without namespace prefix (kxml2 exposes local names via name). */
+    private val XmlPullParser.elementName: String
+        get() = name ?: ""
+
+    private fun XmlPullParser.attrValue(name: String): String? {
+        for (i in 0 until attributeCount) {
+            if (getAttributeName(i) == name) return getAttributeValue(i)
+        }
+        return null
+    }
+
+    private fun XmlPullParser.isFalseVal(): Boolean = attrValue(ATTR_VAL) == FALSE_VAL
+
+    private fun escape(value: String): String = buildString(value.length) {
+        value.forEach { c ->
+            when (c) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(c)
+            }
+        }
+    }
+
+    private fun stripTags(value: String): String = AND_TAG_REGEX.replace(value, "")
+
+    companion object {
+        const val FEATURE_DTD_VALIDATE = "http://xmlpull.org/v1/doc/features/validate.dtd"
+        const val BODY_OPEN = "<body>\n"
+        const val BODY_CLOSE = "</body>\n"
+        const val SPACE = " "
+        const val BR = "<br/>"
+        const val CELL_BREAK = "<br/>"
+        const val OL = "ol"
+        const val UL = "ul"
+        const val FALSE_VAL = "false"
+
+        const val TAG_PARAGRAPH = "p"
+        const val TAG_PARAGRAPH_PROPERTIES = "pPr"
+        const val TAG_PARAGRAPH_STYLE = "pStyle"
+        const val TAG_RUN = "r"
+        const val TAG_TEXT = "t"
+        const val TAG_BOLD = "b"
+        const val TAG_ITALIC = "i"
+        const val TAG_UNDERLINE = "u"
+        const val TAG_STRIKE = "strike"
+        const val TAG_TAB = "tab"
+        const val TAG_BREAK = "br"
+        const val TAG_HYPERLINK = "hyperlink"
+        const val TAG_TABLE = "tbl"
+        const val TAG_TABLE_ROW = "tr"
+        const val TAG_TABLE_CELL = "tc"
+        const val TAG_NUMBERING_PROPERTIES = "numPr"
+        const val TAG_NUM_ID = "numId"
+        const val TAG_OUTLINE_LEVEL = "outlineLvl"
+        const val TAG_ABSTRACT_NUM = "abstractNum"
+        const val TAG_ABSTRACT_ID_REF = "abstractNumId"
+        const val TAG_NUM = "num"
+        const val TAG_NUM_FMT = "numFmt"
+
+        const val ATTR_ABSTRACT_NUM_ID = "abstractNumId"
+        const val ATTR_NUM_ID = "numId"
+        const val ATTR_ANCHOR = "anchor"
+        const val ATTR_VAL = "val"
+
+        val ORDERED_FORMATS = listOf("decimal", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman")
+
+        val HEADING_REGEX = Regex("(?i)^heading ?(\\d)$")
+        val AND_TAG_REGEX = Regex("<[^>]+>")
+    }
+}

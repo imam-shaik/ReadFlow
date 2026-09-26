@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.pdf.PdfEngineFactory
+import com.example.readflow.document.reflow.DocxEngineFactory
 import com.example.readflow.document.reflow.ReflowEngineFactory
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
@@ -23,15 +24,17 @@ import javax.inject.Singleton
 class FormatAwareEngineFactory(
     private val pdf: PdfEngineFactory,
     private val reflow: ReflowEngineFactory,
+    private val docx: DocxEngineFactory,
 ) : DocumentEngineFactory {
 
     override suspend fun open(book: Book, password: String?): Result<DocumentSession> =
         when (book.format) {
             BookFormat.PDF -> pdf.open(book, password)
             BookFormat.EPUB -> reflow.open(book, password)
-            BookFormat.DOC,
-            BookFormat.DOCX,
-            -> Result.failure(AppError.Unsupported())
+            // DOCX converts to a cached EPUB and reads as EPUB (D5); legacy DOC
+            // returns the honest typed error from the converter factory.
+            BookFormat.DOCX -> docx.open(book, password)
+            BookFormat.DOC -> docx.open(book, password)
         }
 }
 
@@ -47,11 +50,18 @@ object EngineModule {
     ): ReflowEngineFactory = ReflowEngineFactory(context)
 
     @Provides
+    fun provideDocxEngineFactory(
+        @ApplicationContext context: Context,
+        reflowFactory: ReflowEngineFactory,
+    ): DocxEngineFactory = DocxEngineFactory(context, reflowFactory)
+
+    @Provides
     @Singleton
     fun provideEngineFactory(
         pdf: PdfEngineFactory,
         reflow: ReflowEngineFactory,
-    ): DocumentEngineFactory = FormatAwareEngineFactory(pdf, reflow)
+        docx: DocxEngineFactory,
+    ): DocumentEngineFactory = FormatAwareEngineFactory(pdf, reflow, docx)
 
     @Provides
     @Singleton
