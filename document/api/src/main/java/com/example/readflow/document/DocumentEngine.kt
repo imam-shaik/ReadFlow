@@ -65,6 +65,13 @@ interface DocumentSession : AutoCloseable {
     /** Render a normalized page region (PDF crop); reflow engines return null (view capture used). */
     suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap?
 
+    /**
+     * Cover bitmap per F2 (PDF page 1 / EPUB publication cover); null when the
+     * format has none — the caller generates a typographic fallback instead of
+     * ever showing a generic file icon.
+     */
+    suspend fun coverBitmap(maxWidthPx: Int): Bitmap? = null
+
     /** Apply a highlight decoration for the active engine; returns engine-specific token. */
     suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean
     suspend fun removeHighlight(id: String)

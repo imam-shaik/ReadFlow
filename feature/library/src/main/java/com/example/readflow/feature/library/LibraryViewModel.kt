@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.files.GeneratedCover
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.worker.IndexScheduler
@@ -199,39 +200,65 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * Renders the first page to a bounded-width PNG in app-private storage (spec F1).
-     * Best-effort: EPUB/DOCX covers arrive with their engine; failures keep coverPath null.
-     * Render + encode happen on [Dispatchers.IO]; only the DB write hops back.
+     * F2 covers, best-effort per format: PDF renders page 1; EPUB extracts the
+     * publication cover; DOCX/DOC (and any cover-less format) fall back to a
+     * generated typographic cover — never a generic file icon. Render + encode
+     * on [Dispatchers.IO]; only the DB write hops back; failures keep the book
+     * coverless without failing the import.
      */
     private suspend fun generateCover(book: Book) {
         if (book.coverPath != null) return
         withContext(Dispatchers.IO) {
-            val opened = engineFactory.open(book, password = null).getOrNull() ?: return@withContext
-            try {
-                val page = opened.renderRegion(0, FULL_PAGE, COVER_RENDER_SCALE) ?: return@withContext
-                val scaled = if (page.width > COVER_WIDTH_PX) {
-                    val height = (page.height * COVER_WIDTH_PX.toFloat() / page.width).toInt()
-                        .coerceAtLeast(1)
-                    android.graphics.Bitmap.createScaledBitmap(page, COVER_WIDTH_PX, height, true)
-                } else {
-                    page
+            val bitmap: android.graphics.Bitmap? = when (book.format) {
+                com.example.readflow.model.BookFormat.PDF -> {
+                    val opened = engineFactory.open(book, password = null).getOrNull()
+                        ?: return@withContext
+                    try {
+                        opened.renderRegion(0, FULL_PAGE, COVER_RENDER_SCALE)
+                            ?.let { scaleDown(it) }
+                    } finally {
+                        opened.close()
+                    }
                 }
+                com.example.readflow.model.BookFormat.EPUB -> {
+                    val opened = engineFactory.open(book, password = null).getOrNull()
+                        ?: return@withContext
+                    try {
+                        opened.coverBitmap(COVER_WIDTH_PX)
+                    } finally {
+                        opened.close()
+                    }
+                }
+                else -> null // DOCX/DOC: converted EPUBs rarely carry a cover
+            }
+            val finalBitmap = bitmap ?: GeneratedCover.render(
+                title = book.title,
+                author = book.author,
+                width = COVER_WIDTH_PX,
+                height = COVER_HEIGHT_PX,
+            )
+            try {
                 val bytes = ByteArrayOutputStream().use { out ->
-                    scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, COVER_PNG_QUALITY, out)
+                    finalBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, COVER_PNG_QUALITY, out)
                     out.toByteArray()
                 }
                 val target = fileStore.thumbnailsDir.resolve("${book.id}.png")
                 fileStore.writeAtomic(target, bytes)
                 bookRepository.setCover(book.id, target.absolutePath)
-                if (scaled !== page) scaled.recycle()
-                page.recycle()
-            } catch (_: Exception) {
-                // Cover is cosmetic — never fail the import over it.
             } finally {
-                opened.close()
+                finalBitmap.recycle()
             }
         }
     }
+
+    /** Bounded-width scale helper shared by the PDF path. */
+    private fun scaleDown(page: android.graphics.Bitmap): android.graphics.Bitmap =
+        if (page.width > COVER_WIDTH_PX) {
+            val height = (page.height * COVER_WIDTH_PX.toFloat() / page.width).toInt().coerceAtLeast(1)
+            android.graphics.Bitmap.createScaledBitmap(page, COVER_WIDTH_PX, height, true)
+        } else {
+            page
+        }
 
     /**
      * F1.6 removal with the notes choice: "Remove book and its notes" deletes the
@@ -273,6 +300,7 @@ class LibraryViewModel @Inject constructor(
 
         /** Cover geometry (rule 13: named constants, no magic numbers). */
         const val COVER_WIDTH_PX = 480
+        const val COVER_HEIGHT_PX = 720
         const val COVER_RENDER_SCALE = 1f
         const val COVER_PNG_QUALITY = 90
 

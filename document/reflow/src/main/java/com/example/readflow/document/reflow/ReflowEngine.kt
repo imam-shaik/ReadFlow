@@ -1,6 +1,7 @@
 package com.example.readflow.document.reflow
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.fragment.app.FragmentFactory
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
@@ -28,6 +29,7 @@ import org.readium.r2.shared.publication.LocatorCollection
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.content
+import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.publication.services.search.search
 import org.readium.r2.shared.util.FileExtension
@@ -230,6 +232,12 @@ internal class EpubSession(
         }
 
     override suspend fun renderRegion(page: Int, region: NormRect, scale: Float) = null
+
+    /** F2: EPUB cover from the publication's CoverService (null when it has none). */
+    override suspend fun coverBitmap(maxWidthPx: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val fitting = publication.coverFitting(android.util.Size(maxWidthPx, Int.MAX_VALUE))
+        fitting
+    }
 
     override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int) = false
 
