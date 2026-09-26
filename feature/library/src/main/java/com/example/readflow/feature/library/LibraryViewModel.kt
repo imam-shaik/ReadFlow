@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.files.FileStore
-import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.worker.IndexScheduler
@@ -56,7 +55,6 @@ data class ImportSummary(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val bookRepository: BookRepository,
-    private val importer: BookImporter,
     private val fileStore: FileStore,
     private val engineFactory: DocumentEngineFactory,
     private val importIntentBus: ImportIntentBus,
@@ -117,6 +115,21 @@ class LibraryViewModel @Inject constructor(
                 }
             }
         }
+        // F1.2: reflect the persisted import work in the UI — progress comes from
+        // the running worker, the summary sheet from the finished batch's output.
+        viewModelScope.launch {
+            indexScheduler.observeImportInfo().collect { info ->
+                _importInFlight.value = info.running
+                val addedCount = info.added
+                if (!info.running && addedCount != null) {
+                    _importSummary.value = ImportSummary(
+                        added = addedCount,
+                        duplicates = info.duplicates ?: 0,
+                        failures = info.failures,
+                    )
+                }
+            }
+        }
     }
 
     fun setQuery(value: String) {
@@ -169,38 +182,15 @@ class LibraryViewModel @Inject constructor(
 
     fun importBook(uri: Uri) = importBooks(listOf(uri))
 
+    /**
+     * F1.2: imports enqueue persisted WorkManager work — process death mid-batch
+     * loses nothing, and the work resumes when the app returns. Progress and the
+     * result summary are observed from the unique work chain below.
+     */
     fun importBooks(uris: List<Uri>) {
         if (_importInFlight.value) return
+        indexScheduler.enqueueImport(uris)
         _importInFlight.value = true
-        viewModelScope.launch {
-            var added = 0
-            var duplicates = 0
-            val failures = mutableListOf<String>()
-            uris.forEach { uri ->
-                importer.import(uri).fold(
-                    onSuccess = { outcome ->
-                        when (outcome) {
-                            is BookImporter.ImportOutcome.Imported -> {
-                                added++
-                                _message.value = null
-                                val book = bookRepository.get(outcome.bookId)
-                                if (book != null) {
-                                    runCatching { generateCover(book) }
-                                }
-                            }
-                            BookImporter.ImportOutcome.Duplicate -> duplicates++
-                        }
-                    },
-                    onFailure = { e ->
-                        failures.add((e as? AppError)?.userMessage ?: IMPORT_FAILED_MESSAGE)
-                    },
-                )
-            }
-            _importInFlight.value = false
-            _importSummary.value = ImportSummary(added, duplicates, failures)
-            // WS-6.3: metadata/pages indexing happens in the background, never here.
-            indexScheduler.requestIndexing()
-        }
     }
 
     /** Dismisses the summary sheet after the user acknowledges it. */
