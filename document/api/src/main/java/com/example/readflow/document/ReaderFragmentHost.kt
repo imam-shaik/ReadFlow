@@ -31,6 +31,15 @@ interface ReaderFragmentHost {
     val isInstalled: Boolean
 
     /**
+     * Container the reader fragment is currently installed in, or null before the
+     * first [install]. A configuration change rebuilds the host's container view
+     * with a fresh generated id, so the UI compares it against this value and
+     * calls [install] again — otherwise the fragment stays bound to a container
+     * that no longer exists and renders nothing (blank screen on rotation).
+     */
+    val installedContainerId: Int? get() = null
+
+    /**
      * External links the engine intercepted (N1 — ReadFlow never loads the network,
      * the toolkit WebView blocks non-local loads). The UI confirms with the user,
      * then opens the link in the system browser (spec F4).

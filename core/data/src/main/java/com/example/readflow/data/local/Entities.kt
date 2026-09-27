@@ -12,9 +12,12 @@ import com.example.readflow.model.IndexState
 import com.example.readflow.model.PdfAnchor
 import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.ReflowAnchor
+import kotlinx.serialization.Serializable
 
 /** All timestamps epoch millis UTC; day semantics also store localDate yyyy-MM-dd + zone (spec §5). */
 
+/** F13: every entity is [Serializable] so the backup export is the exact DB schema as JSON. */
+@Serializable
 @Entity(tableName = "books", indices = [Index(value = ["sha256"], unique = true)])
 data class BookEntity(
     @PrimaryKey val id: String,
@@ -40,6 +43,7 @@ data class BookEntity(
     val indexProgressTotal: Int?,
 )
 
+@Serializable
 @Entity(tableName = "reading_position")
 data class ReadingPositionEntity(
     @PrimaryKey val bookId: String,
@@ -50,6 +54,7 @@ data class ReadingPositionEntity(
     val updatedAt: Long,
 )
 
+@Serializable
 @Entity(
     tableName = "annotations",
     indices = [Index(value = ["bookId", "type", "sortKey"])],
@@ -70,6 +75,7 @@ data class AnnotationEntity(
     val deletedAt: Long?,
 )
 
+@Serializable
 @Entity(tableName = "reading_sessions", indices = [Index("bookId"), Index("localDate")])
 data class SessionEntity(
     @PrimaryKey val id: String,
@@ -85,6 +91,7 @@ data class SessionEntity(
     val avgWpm: Int?,
 )
 
+@Serializable
 @Entity(tableName = "goals")
 data class GoalEntity(
     @PrimaryKey val id: String,
@@ -99,6 +106,7 @@ data class GoalEntity(
     val createdAt: Long,
 )
 
+@Serializable
 @Entity(tableName = "reminders")
 data class ReminderEntity(
     @PrimaryKey val id: String,
@@ -114,6 +122,7 @@ data class ReminderEntity(
     val lastFiredAt: Long?,
 )
 
+@Serializable
 @Entity(tableName = "daily_stats", primaryKeys = ["localDate"])
 data class DailyStatEntity(
     val localDate: String,
@@ -124,6 +133,7 @@ data class DailyStatEntity(
     val goalMet: Boolean,
 )
 
+@Serializable
 @Entity(tableName = "collections")
 data class CollectionEntity(
     @PrimaryKey val id: String,
@@ -132,6 +142,7 @@ data class CollectionEntity(
     val sortKey: Int,
 )
 
+@Serializable
 @Entity(tableName = "collection_books", primaryKeys = ["collectionId", "bookId"])
 data class CollectionBookCrossRef(
     val collectionId: String,

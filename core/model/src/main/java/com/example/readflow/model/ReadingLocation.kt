@@ -15,11 +15,17 @@ sealed interface ReadingLocation {
 /**
  * One immutable snapshot of reading progress (spec §4.3).
  * PDF: real pages. Reflow: Readium positions (D7).
+ *
+ * @param fraction 0..1 through the whole document (PDF: [yFraction] inside the
+ *   current page is already folded in — see `ProgressMath.pdfFraction`).
+ * @param yFraction PDF in-page scroll 0..1 (0 = top of the page); always 0 for
+ *   reflowable formats, which have no fixed page box.
  */
 data class ProgressSnapshot(
     val currentPage: Int,
     val totalPages: Int,
     val fraction: Float,
+    val yFraction: Float = 0f,
     val chapterTitle: String? = null,
     val chapterIndex: Int = 0,
     val chapterCount: Int = 0,
@@ -27,6 +33,9 @@ data class ProgressSnapshot(
 ) {
     val pagesLeft: Int get() = (totalPages - currentPage).coerceAtLeast(0)
     val percent: Int get() = (fraction.coerceIn(0f, 1f) * 100).toInt()
+
+    /** True when the page label can be shown without inventing a page number (N7). */
+    val pageKnown: Boolean get() = totalPages > 0 && currentPage in 1..totalPages
 
     companion object {
         fun empty() = ProgressSnapshot(currentPage = 0, totalPages = 0, fraction = 0f)

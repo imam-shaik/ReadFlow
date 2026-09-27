@@ -40,6 +40,9 @@ abstract class ReadFlowDatabase : RoomDatabase() {
     abstract fun dailyStatDao(): DailyStatDao
     abstract fun collectionDao(): CollectionDao
 
+    /** F13: whole-table snapshot/upsert surface for backup export + verified restore. */
+    abstract fun backupDao(): BackupDao
+
     companion object {
         const val NAME = "readflow.db"
 

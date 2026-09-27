@@ -30,6 +30,10 @@ dependencies {
     api(libs.lifecycle.runtime.compose)
     api(libs.lifecycle.viewmodel.compose)
     api(libs.annotation)
+    // WindowCompat (status-bar icon appearance, StatusBarAppearance.kt): the
+    // Compose BOM does not expose androidx.core to this module, and minSdk 28
+    // predates the framework WindowInsetsController (API 30).
+    implementation(libs.core.ktx)
     // No :core:model dependency by design (§4.2): components take primitives/slots
     // so the design system stays decoupled from domain types.
 

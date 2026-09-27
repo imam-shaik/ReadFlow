@@ -25,8 +25,11 @@ internal class ReflowReaderFragmentHost(
 ) : ReaderFragmentHost {
 
     private var installed = false
+    private var container: Int? = null
 
     override val isInstalled: Boolean get() = installed
+
+    override val installedContainerId: Int? get() = container
 
     private val _externalLinkRequests = MutableSharedFlow<String>(extraBufferCapacity = EXTERNAL_LINK_BUFFER_SIZE)
     override val externalLinkRequests: Flow<String> = _externalLinkRequests
@@ -52,6 +55,15 @@ internal class ReflowReaderFragmentHost(
      * carries the reduced-motion decision (F8) without the engine reading settings.
      * After process death no live session exists — the caller closes the screen
      * gracefully instead of binding a dead session (documented dummy-factory path).
+     *
+     * The live session + saved locator are handed to the fragment **before** it is
+     * created ([attach]): the fragment picks its child [androidx.fragment.app.FragmentFactory]
+     * from that handoff in `onCreate`, so installing without it would build the
+     * navigator with a plain factory and nothing would ever bind (blank reader).
+     *
+     * Any wrapper left over from a previous container (rotation, engine rebuild) is
+     * removed first: it is either restored into a container id that no longer exists
+     * or belongs to a closed session.
      */
     override fun install(
         activity: FragmentActivity,
@@ -59,15 +71,23 @@ internal class ReflowReaderFragmentHost(
         savedInstanceState: Bundle?,
         animatedPageTurns: Boolean,
     ) {
+        attach(session.currentLocatorOrNull(), animatedPageTurns)
+        val fragmentManager = activity.supportFragmentManager
+        fragmentManager.findFragmentByTag(ReflowReaderFragment.TAG)?.let { stale ->
+            fragmentManager.beginTransaction()
+                .remove(stale)
+                .commitNowAllowingStateLoss()
+        }
         val wrapper = ReflowReaderFragment().apply {
             arguments = Bundle().apply {
                 putInt(ReflowReaderFragment.ARG_CONTAINER_ID, containerId)
             }
         }
-        activity.supportFragmentManager.beginTransaction()
+        fragmentManager.beginTransaction()
             .add(containerId, wrapper, ReflowReaderFragment.TAG)
             .commitNowAllowingStateLoss()
         installed = true
+        container = containerId
     }
 
     /** Hand the live session + initial locator to the fragment (engine-internal). */

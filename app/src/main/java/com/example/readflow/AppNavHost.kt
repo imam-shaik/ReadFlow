@@ -1,5 +1,7 @@
 package com.example.readflow
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
@@ -16,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -65,6 +68,11 @@ fun AppNavHost() {
     val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
 
     Scaffold(
+        // Each screen owns its system-bar insets (every one has a TopAppBar that
+        // pads itself), so the shell must not pre-pad the content by the status
+        // bar — otherwise the inset is applied twice and the top bar starts one
+        // status-bar height too low, leaving a gap above the title.
+        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         bottomBar = {
             if (onTopLevel) {
                 NavigationBar {
@@ -91,7 +99,11 @@ fun AppNavHost() {
         NavHost(
             navController = navController,
             startDestination = Routes.LIBRARY,
-            modifier = Modifier.padding(padding),
+            // Scaffold's contract: apply the shell padding and consume it, so the
+            // screens below count only the insets that are still unhandled.
+            modifier = Modifier
+                .padding(padding)
+                .consumeWindowInsets(padding),
         ) {
             composable(Routes.LIBRARY) {
                 LibraryScreen(

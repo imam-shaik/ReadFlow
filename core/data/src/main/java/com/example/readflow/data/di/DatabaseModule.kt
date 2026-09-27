@@ -3,6 +3,7 @@ package com.example.readflow.data.di
 import android.content.Context
 import androidx.room.Room
 import com.example.readflow.data.local.AnnotationDao
+import com.example.readflow.data.local.BackupDao
 import com.example.readflow.data.local.BookDao
 import com.example.readflow.data.local.CollectionDao
 import com.example.readflow.data.local.DailyStatDao
@@ -38,4 +39,5 @@ object DatabaseModule {
     @Provides fun provideSessionDao(db: ReadFlowDatabase): SessionDao = db.sessionDao()
     @Provides fun provideDailyStatDao(db: ReadFlowDatabase): DailyStatDao = db.dailyStatDao()
     @Provides fun provideCollectionDao(db: ReadFlowDatabase): CollectionDao = db.collectionDao()
+    @Provides fun provideBackupDao(db: ReadFlowDatabase): BackupDao = db.backupDao()
 }

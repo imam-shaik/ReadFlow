@@ -15,16 +15,22 @@ import kotlinx.coroutines.withContext
  * format-aware engine factory and records page/word counts. Runs entirely on
  * [Dispatchers.IO] — the library stays interactive while "Indexing… n of M"
  * is shown inline on the affected cards (F1.4).
+ *
+ * The same pass is where F2 thumbnails arrive (ImportWorker hands covers off
+ * to indexing because engines live here), and it sweeps any inline progress
+ * left behind by an interrupted pass so no card claims "Indexing…" forever.
  */
 @Singleton
 class DocumentBookIndexer @Inject constructor(
     private val bookRepository: BookRepository,
     private val engineFactory: DocumentEngineFactory,
+    private val coverGenerator: CoverGenerator,
 ) : BookIndexer {
 
     override suspend fun indexPending(
         onProgress: suspend (position: Int, total: Int, bookId: String) -> Unit,
     ): BookIndexer.Outcome = withContext(Dispatchers.IO) {
+        generateCovers()
         val pending = bookRepository.pendingIndexBooks()
         var indexed = 0
         var failed = 0
@@ -62,7 +68,13 @@ class DocumentBookIndexer @Inject constructor(
                 )
             }
         }
+        bookRepository.clearStaleIndexProgress()
         BookIndexer.Outcome(indexed = indexed, failed = failed)
+    }
+
+    /** F2: renders a thumbnail for every book that still has none. Best-effort. */
+    private suspend fun generateCovers() {
+        bookRepository.coverlessBooks().forEach { book -> coverGenerator.generateIfMissing(book) }
     }
 
     companion object {

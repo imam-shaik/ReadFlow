@@ -12,6 +12,7 @@ import com.example.readflow.document.TocItem
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
 import java.io.File
@@ -367,14 +368,14 @@ internal class EpubSession(
         )
 
     private fun publishProgress(locator: Locator?) {
-        val total = positionsList.size
-        val position = locator?.locations?.position ?: 0
-        val fraction = locator?.locations?.totalProgression
-            ?: (if (total > 0) position.toDouble() / total else 0.0)
-        _progress.value = ProgressSnapshot(
-            currentPage = position.coerceAtLeast(0) + 1,
-            totalPages = total,
-            fraction = fraction.toFloat().coerceIn(0f, 1f),
+        // F6/D7: totalProgression drives both the percent and the derived page —
+        // the locator's `position` alone left progress stuck at 0/unknown whenever
+        // it was absent (CFI-only locators) or disagreed with the real progression.
+        val locations = locator?.locations
+        _progress.value = ProgressMath.reflowSnapshot(
+            position = locations?.position,
+            totalProgression = locations?.totalProgression,
+            totalPositions = positionsList.size,
         )
     }
 

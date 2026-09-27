@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
@@ -17,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.ui.theme.ReadFlowTheme
+import com.example.readflow.ui.theme.StatusBarAppearance
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,6 +66,10 @@ class MainActivity : FragmentActivity() {
                     fontScale = density.fontScale,
                 )
                 CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                    // Edge-to-edge: every screen's top bar draws behind the status
+                    // bar, so its icons follow that bar's colour (the reader passes
+                    // its own reading-theme colour instead).
+                    StatusBarAppearance(MaterialTheme.colorScheme.surface)
                     AppNavHost()
                 }
             }
