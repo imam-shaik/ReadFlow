@@ -13,8 +13,10 @@ import com.example.readflow.document.TocItem
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.NormRect
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
+import com.example.readflow.model.RenderBudget
 import java.io.File
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
@@ -116,7 +118,9 @@ internal class PdfSession(
     override suspend fun goTo(location: ReadingLocation) = withContext(Dispatchers.Default) {
         val pdf = location as? ReadingLocation.Pdf ?: return@withContext
         val page = pdf.page.coerceIn(0, renderer.pageCount - 1)
-        val clamped = pdf.copy(page = page)
+        // A different page always starts at its top — a carried-over scroll offset
+        // would report progress inside a page the reader has not scrolled yet.
+        val clamped = if (page != pdf.page) pdf.copy(page = page, yFraction = 0f) else pdf.copy(page = page)
         current = clamped
         publishProgress()
     }
@@ -270,11 +274,19 @@ internal class PdfSession(
                         .coerceIn(1, pdfPage.width - x)
                     val h = ((region.b - region.t).coerceIn(0f, 1f) * pdfPage.height).toInt()
                         .coerceIn(1, pdfPage.height - y)
-                    val outW = (w * scale).toInt().coerceAtLeast(1)
-                    val outH = (h * scale).toInt().coerceAtLeast(1)
+                    // WS-7.3: density-driven scales produced 70 MB page bitmaps —
+                    // clamp into the pixel budget before allocating anything.
+                    val outScale = RenderBudget.clampScale(w, h, scale)
+                    val outW = (w * outScale).toInt().coerceAtLeast(1)
+                    val outH = (h * outScale).toInt().coerceAtLeast(1)
                     val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
-                    val clip = android.graphics.Rect(x, y, x + w, y + h)
+                    // `destClip` is a clip in BITMAP pixel bounds, not page coords —
+                    // passing the page-unit region rect made the clip fall outside
+                    // the bitmap and the platform rendered only the intersecting
+                    // half (user issue #4). The transform already maps the page-unit
+                    // region onto the full bitmap, so the clip is the whole bitmap.
+                    val clip = android.graphics.Rect(0, 0, outW, outH)
                     val transform = android.graphics.Matrix().apply {
                         setScale(outW.toFloat() / w, outH.toFloat() / h)
                         postTranslate(-x * outW.toFloat() / w, -y * outH.toFloat() / h)
@@ -296,10 +308,17 @@ internal class PdfSession(
 
     private fun publishProgress() {
         val page = current.page
+        // F6/WS-7: pages read before this one + how far down this page we are.
+        // Top of page 107/254 → 41 %, and the value advances while scrolling.
         _progress.value = ProgressSnapshot(
             currentPage = page + 1,
             totalPages = renderer.pageCount,
-            fraction = if (renderer.pageCount > 0) (page + 1f) / renderer.pageCount else 0f,
+            fraction = ProgressMath.pdfFraction(
+                pageIndex = page,
+                yFraction = current.yFraction,
+                totalPages = renderer.pageCount,
+            ),
+            yFraction = current.yFraction,
         )
     }
 

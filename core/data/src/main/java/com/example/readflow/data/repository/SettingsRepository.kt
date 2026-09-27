@@ -41,6 +41,7 @@ class SettingsRepository @Inject constructor(
         val FLAG_TWO_PAGE_MODE = booleanPreferencesKey("flag_two_page_mode")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val IMPORT_MAX_BYTES = longPreferencesKey("import_max_bytes")
+        val GRID_VIEW = booleanPreferencesKey("library_grid_view")
     }
 
     data class AppSettings(
@@ -62,6 +63,7 @@ class SettingsRepository @Inject constructor(
         val flagTwoPageMode: Boolean = false,
         val onboardingDone: Boolean = false,
         val importMaxBytes: Long = DEFAULT_IMPORT_MAX_BYTES,
+        val gridView: Boolean = false,
     ) {
         companion object {
             const val DEFAULT_IMPORT_MAX_BYTES = 1024L * 1024 * 1024 // 1 GB (F1.3)
@@ -88,6 +90,7 @@ class SettingsRepository @Inject constructor(
             flagTwoPageMode = p[Keys.FLAG_TWO_PAGE_MODE] ?: false,
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             importMaxBytes = p[Keys.IMPORT_MAX_BYTES] ?: AppSettings.DEFAULT_IMPORT_MAX_BYTES,
+            gridView = p[Keys.GRID_VIEW] ?: false,
         )
     }
 
@@ -103,7 +106,11 @@ class SettingsRepository @Inject constructor(
     }
     suspend fun setLeftHanded(on: Boolean) = context.settingsStore.edit { it[Keys.LEFT_HANDED] = on }
     suspend fun setDefaultWpm(wpm: Int) = context.settingsStore.edit { it[Keys.SPEED_DEFAULT_WPM] = wpm }
+    suspend fun setSpeedPunctuationPauses(mode: String) = context.settingsStore.edit { it[Keys.SPEED_PUNCTUATION] = mode }
     suspend fun setOnboardingDone(done: Boolean) = context.settingsStore.edit { it[Keys.ONBOARDING_DONE] = done }
+
+    /** Issue #2: library layout choice survives process death. */
+    suspend fun setGridView(grid: Boolean) = context.settingsStore.edit { it[Keys.GRID_VIEW] = grid }
 
     suspend fun setFlagPdfNewEngine(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_PDF_NEW_ENGINE] = on }
     suspend fun setFlagEpubNewLayout(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_EPUB_NEW_LAYOUT] = on }

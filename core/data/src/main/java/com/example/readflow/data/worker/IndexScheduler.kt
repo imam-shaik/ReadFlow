@@ -49,6 +49,8 @@ class IndexScheduler @Inject constructor(
     /** UI-facing snapshot of the unique import work chain. */
     data class ImportWorkInfo(
         val running: Boolean,
+        /** WorkManager run identity — lets the UI tell a live run from a stale replay. */
+        val runId: java.util.UUID?,
         val position: Int?,
         val total: Int?,
         val added: Int?,
@@ -65,6 +67,7 @@ class IndexScheduler @Inject constructor(
                 val output = latest?.outputData
                 return ImportWorkInfo(
                     running = running,
+                    runId = latest?.id,
                     position = progress?.getInt(ImportWorker.KEY_POSITION, 0)?.takeIf { it > 0 },
                     total = progress?.getInt(ImportWorker.KEY_TOTAL, 0)?.takeIf { it > 0 },
                     added = output?.getInt(ImportWorker.KEY_ADDED, -1)?.takeIf { it >= 0 },

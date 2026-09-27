@@ -1,35 +1,30 @@
-package com.example.readflow.feature.library
+﻿package com.example.readflow.feature.library
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.readflow.data.files.FileStore
-import com.example.readflow.data.files.GeneratedCover
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.worker.IndexScheduler
-import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
-import com.example.readflow.model.NormRect
 import com.example.readflow.model.ResultState
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class LibraryUiState(
     val query: String = "",
@@ -56,10 +51,9 @@ data class ImportSummary(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val bookRepository: BookRepository,
-    private val fileStore: FileStore,
-    private val engineFactory: DocumentEngineFactory,
     private val importIntentBus: ImportIntentBus,
     private val indexScheduler: IndexScheduler,
+    private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
@@ -74,6 +68,10 @@ class LibraryViewModel @Inject constructor(
     private val selection = MutableStateFlow(LibraryFilter.Selection())
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _gridView = MutableStateFlow(false)
+
+    /** Issue #1: import run this session saw go live, and the run last summarised. */
+    private var importRunSeenRunning: java.util.UUID? = null
+    private var importSummaryShownFor: java.util.UUID? = null
 
     val uiState: StateFlow<LibraryUiState> =
         combine(
@@ -116,13 +114,24 @@ class LibraryViewModel @Inject constructor(
                 }
             }
         }
-        // F1.2: reflect the persisted import work in the UI — progress comes from
+        // F1.2: reflect the persisted import work in the UI â€” progress comes from
         // the running worker, the summary sheet from the finished batch's output.
         viewModelScope.launch {
             indexScheduler.observeImportInfo().collect { info ->
                 _importInFlight.value = info.running
+                val runId = info.runId
+                if (info.running) {
+                    // Remember which run this session saw go live (issue #1).
+                    if (runId != null) importRunSeenRunning = runId
+                    return@collect
+                }
                 val addedCount = info.added
-                if (!info.running && addedCount != null) {
+                // Issue #1: WorkManager keeps finished work forever, so the first
+                // emission after app start replays an old SUCCESS and re-opened
+                // the summary sheet on every launch. Only surface a summary for a
+                // run this session observed running, and only once per run.
+                if (addedCount != null && runId != null && runId == importRunSeenRunning && runId != importSummaryShownFor) {
+                    importSummaryShownFor = runId
                     _importSummary.value = ImportSummary(
                         added = addedCount,
                         duplicates = info.duplicates ?: 0,
@@ -130,6 +139,11 @@ class LibraryViewModel @Inject constructor(
                     )
                 }
             }
+        }
+        // Issue #2: the grid/list choice is a persisted preference, not
+        // session memory — read it once; this screen is its only writer.
+        viewModelScope.launch {
+            _gridView.value = settingsRepository.settings.first().gridView
         }
     }
 
@@ -164,6 +178,7 @@ class LibraryViewModel @Inject constructor(
 
     fun setGridView(grid: Boolean) {
         _gridView.value = grid
+        viewModelScope.launch { settingsRepository.setGridView(grid) }
     }
 
     /** F1.4 bulk favourite over the multi-select set. */
@@ -184,7 +199,7 @@ class LibraryViewModel @Inject constructor(
     fun importBook(uri: Uri) = importBooks(listOf(uri))
 
     /**
-     * F1.2: imports enqueue persisted WorkManager work — process death mid-batch
+     * F1.2: imports enqueue persisted WorkManager work â€” process death mid-batch
      * loses nothing, and the work resumes when the app returns. Progress and the
      * result summary are observed from the unique work chain below.
      */
@@ -198,67 +213,6 @@ class LibraryViewModel @Inject constructor(
     fun consumeImportSummary() {
         _importSummary.value = null
     }
-
-    /**
-     * F2 covers, best-effort per format: PDF renders page 1; EPUB extracts the
-     * publication cover; DOCX/DOC (and any cover-less format) fall back to a
-     * generated typographic cover — never a generic file icon. Render + encode
-     * on [Dispatchers.IO]; only the DB write hops back; failures keep the book
-     * coverless without failing the import.
-     */
-    private suspend fun generateCover(book: Book) {
-        if (book.coverPath != null) return
-        withContext(Dispatchers.IO) {
-            val bitmap: android.graphics.Bitmap? = when (book.format) {
-                com.example.readflow.model.BookFormat.PDF -> {
-                    val opened = engineFactory.open(book, password = null).getOrNull()
-                        ?: return@withContext
-                    try {
-                        opened.renderRegion(0, FULL_PAGE, COVER_RENDER_SCALE)
-                            ?.let { scaleDown(it) }
-                    } finally {
-                        opened.close()
-                    }
-                }
-                com.example.readflow.model.BookFormat.EPUB -> {
-                    val opened = engineFactory.open(book, password = null).getOrNull()
-                        ?: return@withContext
-                    try {
-                        opened.coverBitmap(COVER_WIDTH_PX)
-                    } finally {
-                        opened.close()
-                    }
-                }
-                else -> null // DOCX/DOC: converted EPUBs rarely carry a cover
-            }
-            val finalBitmap = bitmap ?: GeneratedCover.render(
-                title = book.title,
-                author = book.author,
-                width = COVER_WIDTH_PX,
-                height = COVER_HEIGHT_PX,
-            )
-            try {
-                val bytes = ByteArrayOutputStream().use { out ->
-                    finalBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, COVER_PNG_QUALITY, out)
-                    out.toByteArray()
-                }
-                val target = fileStore.thumbnailsDir.resolve("${book.id}.png")
-                fileStore.writeAtomic(target, bytes)
-                bookRepository.setCover(book.id, target.absolutePath)
-            } finally {
-                finalBitmap.recycle()
-            }
-        }
-    }
-
-    /** Bounded-width scale helper shared by the PDF path. */
-    private fun scaleDown(page: android.graphics.Bitmap): android.graphics.Bitmap =
-        if (page.width > COVER_WIDTH_PX) {
-            val height = (page.height * COVER_WIDTH_PX.toFloat() / page.width).toInt().coerceAtLeast(1)
-            android.graphics.Bitmap.createScaledBitmap(page, COVER_WIDTH_PX, height, true)
-        } else {
-            page
-        }
 
     /**
      * F1.6 removal with the notes choice: "Remove book and its notes" deletes the
@@ -297,13 +251,5 @@ class LibraryViewModel @Inject constructor(
     companion object {
         const val DUPLICATE_MESSAGE = "This book is already in your library."
         const val IMPORT_FAILED_MESSAGE = "Import failed. Please try again."
-
-        /** Cover geometry (rule 13: named constants, no magic numbers). */
-        const val COVER_WIDTH_PX = 480
-        const val COVER_HEIGHT_PX = 720
-        const val COVER_RENDER_SCALE = 1f
-        const val COVER_PNG_QUALITY = 90
-
-        private val FULL_PAGE = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
     }
 }

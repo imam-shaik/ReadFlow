@@ -46,7 +46,18 @@ interface BookDao {
     @Query("UPDATE books SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: String, favorite: Boolean)
 
-    @Query("UPDATE books SET totalPages = :totalPages, totalWords = :totalWords, indexState = :state WHERE id = :id")
+    /** Issue #11: explicit status transition (auto-complete when a book is finished). */
+    @Query("UPDATE books SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String)
+
+    /**
+     * WS-6.3: records a completed indexing pass. The inline progress columns are
+     * cleared here so "Indexing… n of M" can never outlive the pass it describes.
+     */
+    @Query(
+        "UPDATE books SET totalPages = :totalPages, totalWords = :totalWords, indexState = :state, " +
+            "indexProgress = NULL, indexProgressTotal = NULL WHERE id = :id",
+    )
     suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String)
 
     @Query("SELECT COUNT(*) FROM books")
@@ -61,6 +72,20 @@ interface BookDao {
         "UPDATE books SET indexProgress = :position, indexProgressTotal = :total WHERE id = :id",
     )
     suspend fun setIndexProgress(id: String, position: Int, total: Int)
+
+    /**
+     * WS-6.3: sweeps progress left behind by a pass that died mid-flight (process
+     * kill, failed book) so no card keeps claiming it is indexing forever.
+     */
+    @Query(
+        "UPDATE books SET indexProgress = NULL, indexProgressTotal = NULL " +
+            "WHERE indexProgress IS NOT NULL OR indexProgressTotal IS NOT NULL",
+    )
+    suspend fun clearStaleIndexProgress()
+
+    /** F2: books still waiting for a thumbnail (coverPath is set only after generation). */
+    @Query("SELECT * FROM books WHERE coverPath IS NULL ORDER BY importedAt ASC")
+    suspend fun coverless(): List<BookEntity>
 
     @Query("UPDATE books SET coverPath = :coverPath WHERE id = :id")
     suspend fun setCover(id: String, coverPath: String?)
@@ -245,4 +270,102 @@ interface CollectionDao {
 
     @Query("SELECT bookId FROM collection_books WHERE collectionId = :collectionId")
     fun observeBookIds(collectionId: String): Flow<List<String>>
+}
+
+/**
+ * F13 backup/restore: whole-table snapshots for the `.readflowbackup` export and
+ * its verified restore. Restore uses UPSERT (Replace) so rows from the backup
+ * overwrite same-id local rows; production DAOs keep their strict ABORT rules.
+ * Delete order is children-before-parents so the cleanup stays FK-safe if foreign
+ * keys are ever added to the schema.
+ */
+@Dao
+interface BackupDao {
+    // ---- export snapshots -------------------------------------------------
+
+    @Query("SELECT * FROM books")
+    suspend fun allBooks(): List<BookEntity>
+
+    @Query("SELECT * FROM reading_position")
+    suspend fun allPositions(): List<ReadingPositionEntity>
+
+    @Query("SELECT * FROM annotations")
+    suspend fun allAnnotations(): List<AnnotationEntity>
+
+    @Query("SELECT * FROM reading_sessions")
+    suspend fun allSessions(): List<SessionEntity>
+
+    @Query("SELECT * FROM goals")
+    suspend fun allGoals(): List<GoalEntity>
+
+    @Query("SELECT * FROM reminders")
+    suspend fun allReminders(): List<ReminderEntity>
+
+    @Query("SELECT * FROM daily_stats")
+    suspend fun allDailyStats(): List<DailyStatEntity>
+
+    @Query("SELECT * FROM collections")
+    suspend fun allCollections(): List<CollectionEntity>
+
+    @Query("SELECT * FROM collection_books")
+    suspend fun allCollectionBooks(): List<CollectionBookCrossRef>
+
+    // ---- restore (upsert semantics, Replace on id conflicts) ---------------
+
+    @Upsert
+    suspend fun restoreBooks(items: List<BookEntity>)
+
+    @Upsert
+    suspend fun restorePositions(items: List<ReadingPositionEntity>)
+
+    @Upsert
+    suspend fun restoreAnnotations(items: List<AnnotationEntity>)
+
+    @Upsert
+    suspend fun restoreSessions(items: List<SessionEntity>)
+
+    @Upsert
+    suspend fun restoreGoals(items: List<GoalEntity>)
+
+    @Upsert
+    suspend fun restoreReminders(items: List<ReminderEntity>)
+
+    @Upsert
+    suspend fun restoreDailyStats(items: List<DailyStatEntity>)
+
+    @Upsert
+    suspend fun restoreCollections(items: List<CollectionEntity>)
+
+    @Upsert
+    suspend fun restoreCollectionBooks(items: List<CollectionBookCrossRef>)
+
+    // Wipe before a REPLACE restore — call sites run these inside a
+    // RoomDatabase.withTransaction block (F13 replaceEverything).
+
+    @Query("DELETE FROM collection_books")
+    suspend fun purgeCollectionBooks()
+
+    @Query("DELETE FROM collections")
+    suspend fun purgeCollections()
+
+    @Query("DELETE FROM annotations")
+    suspend fun purgeAnnotations()
+
+    @Query("DELETE FROM reading_position")
+    suspend fun purgePositions()
+
+    @Query("DELETE FROM reminders")
+    suspend fun purgeReminders()
+
+    @Query("DELETE FROM goals")
+    suspend fun purgeGoals()
+
+    @Query("DELETE FROM reading_sessions")
+    suspend fun purgeSessions()
+
+    @Query("DELETE FROM daily_stats")
+    suspend fun purgeDailyStats()
+
+    @Query("DELETE FROM books")
+    suspend fun purgeBooks()
 }

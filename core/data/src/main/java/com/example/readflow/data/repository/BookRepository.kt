@@ -8,6 +8,8 @@ import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.SessionDao
 import com.example.readflow.model.Book
+import com.example.readflow.model.BookStatus
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -70,6 +72,13 @@ class BookRepository @Inject constructor(
     suspend fun setIndexProgress(id: String, position: Int, total: Int) =
         bookDao.setIndexProgress(id, position, total)
 
+    /** WS-6.3: drops inline progress left behind by an interrupted pass. */
+    suspend fun clearStaleIndexProgress() = bookDao.clearStaleIndexProgress()
+
+    /** F2: books with no thumbnail yet — the indexing pass renders their covers. */
+    suspend fun coverlessBooks(): List<Book> =
+        bookDao.coverless().map { it.toDomain(positionDao.get(it.id)) }
+
     suspend fun delete(id: String) = bookDao.deleteById(id)
 
     /**
@@ -105,16 +114,30 @@ class BookRepository @Inject constructor(
         fraction: Float,
         furthestPage: Int,
         now: Long,
-    ) = positionDao.upsert(
-        ReadingPositionEntity(
-            bookId = bookId,
-            locationJson = location.json,
-            currentPage = currentPage,
-            fraction = fraction,
-            furthestPage = maxOf(furthestPage, currentPage),
-            updatedAt = now,
-        ),
-    )
+    ) {
+        positionDao.upsert(
+            ReadingPositionEntity(
+                bookId = bookId,
+                locationJson = location.json,
+                currentPage = currentPage,
+                fraction = fraction,
+                furthestPage = maxOf(furthestPage, currentPage),
+                updatedAt = now,
+            ),
+        )
+        // Issue #11: the COMPLETED status was never written, so the Finished
+        // filter stayed empty. The completion rule (F6: last page reached or
+        // ≥ 98 %) is evaluated at the one choke point both the reader and the
+        // speed reader persist through; re-completing is a no-op.
+        val entity = bookDao.getById(bookId) ?: return
+        val total = entity.totalPages ?: return
+        if (
+            Mappers.statusOf(entity.status) != BookStatus.COMPLETED &&
+            ProgressMath.isCompleted(currentPage = currentPage, totalPages = total, fraction = fraction)
+        ) {
+            bookDao.updateStatus(bookId, BookStatus.COMPLETED.name)
+        }
+    }
 
     private fun BookEntity.toDomain(position: ReadingPositionEntity?): Book {
         return Book(
