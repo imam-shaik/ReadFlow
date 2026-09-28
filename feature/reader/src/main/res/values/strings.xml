@@ -39,5 +39,12 @@
     <string name="reader_search_hint">Search this book</string>
     <string name="reader_search_page">Page %1$s</string>
     <string name="reader_toc_empty">This book has no table of contents.</string>
+
+    <!-- Issue #9: draw + area screenshot tools (PDF) -->
+    <string name="reader_draw_mode">Draw on this page</string>
+    <string name="reader_area_screenshot">Capture a region of this page</string>
+    <string name="reader_capture_save">Save</string>
+    <string name="reader_capture_cancel">Cancel</string>
+    <string name="reader_capture_saving">Saving…</string>
     <string name="reader_toc_entry_blank">Untitled section</string>
 </resources>

@@ -59,6 +59,12 @@ data class PdfHighlightOverlay(
     val colorArgb: Int,
 )
 
+/** Issue #9: a drawing stroke point in 0..1 page space (norm of the display box). */
+data class NormPoint(val x: Float, val y: Float)
+
+/** Issue #9: capture tool state for the rendered PDF page. */
+enum class CaptureMode { NONE, DRAW, AREA }
+
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
 
@@ -97,6 +103,7 @@ class ReaderViewModel @Inject constructor(
     private val engineFactory: DocumentEngineFactory,
     private val sessionRecorder: SessionRecorder,
     private val settingsRepository: SettingsRepository,
+    private val fileStore: com.example.readflow.data.files.FileStore,
 ) : ViewModel() {
 
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
@@ -193,6 +200,113 @@ class ReaderViewModel @Inject constructor(
 
     fun clearPdfWordSelection() {
         _pdfWordSelection.value = null
+    }
+
+    // ---- Issue #9: draw-on-page + area screenshot annotations ---------------
+
+    private val _captureMode = MutableStateFlow(CaptureMode.NONE)
+
+    /** Active capture tool over the rendered page (PDF only). */
+    val captureMode: StateFlow<CaptureMode> = _captureMode.asStateFlow()
+
+    private val _captureInFlight = MutableStateFlow(false)
+    val captureInFlight: StateFlow<Boolean> = _captureInFlight.asStateFlow()
+
+    fun setCaptureMode(mode: CaptureMode) {
+        _captureMode.value = mode
+    }
+
+    /**
+     * Issue #9 (F9.4-analogue for PDF): persists a freehand drawing as a PNG in
+     * app-private storage and an IMAGE annotation anchored to the page. Points
+     * are 0..1 display-box coordinates; the crop box maps onto a fresh ≥ 2×
+     * re-render so the saved ink stays sharp.
+     */
+    fun saveDrawing(page: Int, points: List<NormPoint>, colorArgb: Int) {
+        if (points.size < DRAW_MIN_POINTS) return
+        val s = session ?: return
+        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val minX = points.minOf { it.x }
+                val maxX = points.maxOf { it.x }
+                val minY = points.minOf { it.y }
+                val maxY = points.maxOf { it.y }
+                val bitmap = s.renderRegion(page, FULL_PAGE_RECT, CROP_RENDER_SCALE)
+                if (bitmap != null) {
+                    val crop = android.graphics.Bitmap.createBitmap(
+                        bitmap,
+                        ((minX - INK_PADDING) * bitmap.width).toInt().coerceIn(0, bitmap.width - 1),
+                        ((minY - INK_PADDING) * bitmap.height).toInt().coerceIn(0, bitmap.height - 1),
+                        ((maxX - minX + 2 * INK_PADDING) * bitmap.width).toInt()
+                            .coerceIn(1, bitmap.width),
+                        ((maxY - minY + 2 * INK_PADDING) * bitmap.height).toInt()
+                            .coerceIn(1, bitmap.height),
+                    )
+                    val location = ReadingLocation.Pdf(page = page)
+                    val snapshot = s.progress.value
+                    val mediaPath = persistPng(crop, "$bookId-draw-${System.currentTimeMillis()}.png")
+                    annotationRepository.create(
+                        bookId = bookId,
+                        type = AnnotationType.IMAGE,
+                        anchorJson = anchorJsonFor(location),
+                        sortKey = sortKeyFor(location, snapshot),
+                        quote = null,
+                        color = colorArgb,
+                        mediaPath = mediaPath,
+                    )
+                }
+                _captureMode.value = CaptureMode.NONE
+            } finally {
+                _captureInFlight.value = false
+            }
+        }
+    }
+
+    /**
+     * Issue #9 (F9.5): captures the dragged region as an area screenshot — the
+     * PDF is re-rendered at ≥ 2× display density (sharp, re-croppable anchor)
+     * and stored as a CROP annotation with the PdfAnchor rect.
+     */
+    fun saveAreaCrop(page: Int, rect: NormRect) {
+        val s = session ?: return
+        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val bitmap = s.renderRegion(page, rect, CROP_RENDER_SCALE)
+                if (bitmap != null) {
+                    val location = ReadingLocation.Pdf(page = page)
+                    val snapshot = s.progress.value
+                    val mediaPath = persistPng(bitmap, "$bookId-crop-${System.currentTimeMillis()}.png")
+                    annotationRepository.create(
+                        bookId = bookId,
+                        type = AnnotationType.CROP,
+                        anchorJson = Mappers.pdfAnchorToJson(
+                            PdfAnchor(page = page, rects = listOf(rect), quote = null),
+                        ),
+                        sortKey = sortKeyFor(location, snapshot),
+                        quote = null,
+                        mediaPath = mediaPath,
+                    )
+                }
+                _captureMode.value = CaptureMode.NONE
+            } finally {
+                _captureInFlight.value = false
+            }
+        }
+    }
+
+    /** Atomic PNG write into app-private annotation storage; returns the path. */
+    private suspend fun persistPng(bitmap: android.graphics.Bitmap, name: String): String? {
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val target = fileStore.annotationsDir.resolve(name)
+            val bytes = java.io.ByteArrayOutputStream().use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, PNG_QUALITY, out)
+                out.toByteArray()
+            }
+            fileStore.writeAtomic(target, bytes)
+            target.absolutePath
+        }
     }
 
     /** Whether the current format renders through the engine host (EPUB) or bitmaps (PDF). */
@@ -694,6 +808,21 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #8: fallback tint for pre-colour highlight rows (spec yellow). */
         const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
+
+        /** Issue #9: area-crop/drawing re-render scale (spec F9.5: ≥ 2× density). */
+        const val CROP_RENDER_SCALE = 2f
+
+        /** Issue #9: ink bounding-box padding in page units. */
+        const val INK_PADDING = 0.02f
+
+        /** Issue #9: a drawing needs at least this many points to be savable. */
+        const val DRAW_MIN_POINTS = 2
+
+        /** Issue #9: PNG compression quality (lossless-ish for ink/sharp crops). */
+        const val PNG_QUALITY = 100
+
+        /** Issue #9: full-page render rect for drawing captures. */
+        val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
 
         const val GENERIC_OPEN_FAILURE = "Couldn't open this document."
     }

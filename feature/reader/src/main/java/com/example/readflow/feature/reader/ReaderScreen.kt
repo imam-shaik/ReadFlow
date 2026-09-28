@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.MenuBook
@@ -70,7 +73,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -92,6 +99,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
+import com.example.readflow.feature.reader.CaptureMode
+import com.example.readflow.feature.reader.NormPoint
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
@@ -112,6 +121,27 @@ private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
 
 /** Issue #8: selected-word preview length cap in the chip row. */
 private const val MAX_SELECTION_PREVIEW_CHARS = 24
+
+/** Issue #9: ink colour for freehand drawing (indigo 500). */
+private const val DRAW_INK_ARGB = 0xFF3F51B5.toInt()
+
+/** Issue #9: ink stroke width in px on the display box. */
+private const val DRAW_STROKE_WIDTH = 4f
+
+/** Issue #9: a stroke shorter than this many points is ignored as noise. */
+private const val DRAW_MIN_LIVE_POINTS = 2
+
+/** Issue #9: fill tint of the area-selection rectangle. */
+private const val AREA_TINT_ARGB = 0x3364B5F6
+
+/** Issue #9: border colour of the area-selection rectangle. */
+private const val AREA_BORDER_ARGB = 0xFF64B5F6.toInt()
+
+/** Issue #9: area-selection border width in px. */
+private const val AREA_BORDER_WIDTH = 2f
+
+/** Issue #9: minimum normalized width/height of a savable area crop. */
+private const val AREA_MIN_SIZE = 0.02f
 
 /** F13: reader-chrome progress track alpha over the reading background. */
 private const val PROGRESS_TRACK_ALPHA = 0.25f
@@ -195,6 +225,12 @@ fun ReaderScreen(
             pdfHighlightOverlays = viewModel.pdfHighlightOverlays.collectAsStateWithLifecycle().value,
             onPdfWordTap = viewModel::onPdfWordTap,
             onClearPdfWordSelection = viewModel::clearPdfWordSelection,
+            // Issue #9: draw + area-capture tools over the rendered PDF page.
+            captureMode = viewModel.captureMode.collectAsStateWithLifecycle().value,
+            captureInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
+            onSetCaptureMode = viewModel::setCaptureMode,
+            onSaveDrawing = viewModel::saveDrawing,
+            onSaveAreaCrop = viewModel::saveAreaCrop,
         )
 
         // Show the resume toast only over the ready reader.
@@ -336,6 +372,11 @@ private fun ReadyReader(
     pdfHighlightOverlays: List<PdfHighlightOverlay>,
     onPdfWordTap: (Int, Float, Float) -> Unit,
     onClearPdfWordSelection: () -> Unit,
+    captureMode: CaptureMode,
+    captureInFlight: Boolean,
+    onSetCaptureMode: (CaptureMode) -> Unit,
+    onSaveDrawing: (Int, List<NormPoint>, Int) -> Unit,
+    onSaveAreaCrop: (Int, NormRect) -> Unit,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
@@ -446,6 +487,31 @@ private fun ReadyReader(
                             Icon(
                                 Icons.Default.FormatColorFill,
                                 contentDescription = stringResource(ReaderR.string.reader_highlight),
+                            )
+                        }
+                        // Issue #9: draw + area-screenshot tools over the PDF page.
+                        IconButton(
+                            onClick = {
+                                onSetCaptureMode(
+                                    if (captureMode == CaptureMode.DRAW) CaptureMode.NONE else CaptureMode.DRAW,
+                                )
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.Draw,
+                                contentDescription = stringResource(ReaderR.string.reader_draw_mode),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onSetCaptureMode(
+                                    if (captureMode == CaptureMode.AREA) CaptureMode.NONE else CaptureMode.AREA,
+                                )
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.Crop,
+                                contentDescription = stringResource(ReaderR.string.reader_area_screenshot),
                             )
                         }
                         // F7: TOC + search entries in the top bar (F7 top-bar spec).
@@ -586,6 +652,8 @@ private fun ReadyReader(
                     val leftFraction = leftPercent / ZONE_PERCENT_BASE.toFloat()
                     val centreFraction = centreWeight / ZONE_PERCENT_BASE.toFloat()
                     val rightStartFraction = leftFraction + centreFraction
+                    // Issue #9: on-screen page box (px) for tool coordinate mapping.
+                    var displaySize by remember { mutableStateOf(IntSize.Zero) }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -598,7 +666,13 @@ private fun ReadyReader(
                                 .fillMaxWidth()
                                 .heightIn(min = viewportHeight),
                         ) {
-                            Box(Modifier.fillMaxWidth()) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    // Issue #9: tools map drag coords to page space via
+                                    // this on-screen box.
+                                    .onSizeChanged { displaySize = it },
+                            ) {
                                 Image(
                                     bitmap = bitmap!!.asImageBitmap(),
                                     contentDescription = null,
@@ -643,11 +717,173 @@ private fun ReadyReader(
                                     }
                                 }
                             }
+                            // Issue #9: freehand ink layer — replaces the tap zones
+                            // while the tool is active so drags draw ink.
+                            if (captureMode == CaptureMode.DRAW) {
+                                var strokes by remember(page) {
+                                    mutableStateOf(listOf<List<Offset>>(emptyList()))
+                                }
+                                var liveStroke by remember(page) { mutableStateOf(listOf<Offset>()) }
+                                Canvas(
+                                    Modifier
+                                        .matchParentSize()
+                                        .pointerInput(page) {
+                                            detectDragGestures(
+                                                onDragStart = { offset -> liveStroke = listOf(offset) },
+                                                onDrag = { change, _ ->
+                                                    change.consume()
+                                                    liveStroke = liveStroke + change.position
+                                                },
+                                                onDragEnd = {
+                                                    if (liveStroke.size >= DRAW_MIN_LIVE_POINTS) {
+                                                        strokes = strokes + listOf(liveStroke)
+                                                    }
+                                                    liveStroke = emptyList()
+                                                },
+                                            )
+                                        },
+                                ) {
+                                    fun drawStroke(stroke: List<Offset>) {
+                                        if (stroke.size < DRAW_MIN_LIVE_POINTS) return
+                                        for (i in 1 until stroke.size) {
+                                            drawLine(
+                                                color = Color(DRAW_INK_ARGB),
+                                                start = stroke[i - 1],
+                                                end = stroke[i],
+                                                strokeWidth = DRAW_STROKE_WIDTH,
+                                                cap = StrokeCap.Round,
+                                            )
+                                        }
+                                    }
+                                    strokes.forEach(::drawStroke)
+                                    drawStroke(liveStroke)
+                                }
+                                // Ink toolbar: confirm (map to page space, crop from a
+                                // fresh re-render) or cancel.
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            val boxW = displaySize.width.coerceAtLeast(1).toFloat()
+                                            val boxH = displaySize.height.coerceAtLeast(1).toFloat()
+                                            val normStrokes = strokes.map { stroke ->
+                                                stroke.map { pt ->
+                                                    NormPoint(pt.x / boxW, pt.y / boxH)
+                                                }
+                                            }
+                                            onSaveDrawing(
+                                                page,
+                                                normStrokes.flatten(),
+                                                DRAW_INK_ARGB,
+                                            )
+                                            strokes = listOf(emptyList())
+                                            liveStroke = emptyList()
+                                        },
+                                        enabled = displaySize != IntSize.Zero && strokes.any { it.isNotEmpty() },
+                                    ) { Text(stringResource(ReaderR.string.reader_capture_save)) }
+                                    TextButton(onClick = { onSetCaptureMode(CaptureMode.NONE) }) {
+                                        Text(stringResource(ReaderR.string.reader_capture_cancel))
+                                    }
+                                }
+                            }
+                            // Issue #9: area-select layer — drag a rect, save crops
+                            // the page from a fresh ≥ 2× re-render (F9.5).
+                            if (captureMode == CaptureMode.AREA) {
+                                var dragStart by remember { mutableStateOf<Offset?>(null) }
+                                var dragEnd by remember { mutableStateOf<Offset?>(null) }
+                                Canvas(
+                                    Modifier
+                                        .matchParentSize()
+                                        .pointerInput(page) {
+                                            detectDragGestures(
+                                                onDragStart = { offset ->
+                                                    dragStart = offset
+                                                    dragEnd = offset
+                                                },
+                                                onDrag = { change, _ ->
+                                                    change.consume()
+                                                    dragEnd = change.position
+                                                },
+                                            )
+                                        },
+                                ) {
+                                    val start = dragStart
+                                    val end = dragEnd
+                                    if (start != null && end != null) {
+                                        drawRect(
+                                            color = Color(AREA_TINT_ARGB),
+                                            topLeft = Offset(
+                                                minOf(start.x, end.x),
+                                                minOf(start.y, end.y),
+                                            ),
+                                            size = Size(
+                                                kotlin.math.abs(end.x - start.x),
+                                                kotlin.math.abs(end.y - start.y),
+                                            ),
+                                        )
+                                        drawRect(
+                                            color = Color(AREA_BORDER_ARGB),
+                                            topLeft = Offset(
+                                                minOf(start.x, end.x),
+                                                minOf(start.y, end.y),
+                                            ),
+                                            size = Size(
+                                                kotlin.math.abs(end.x - start.x),
+                                                kotlin.math.abs(end.y - start.y),
+                                            ),
+                                            style = Stroke(AREA_BORDER_WIDTH),
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    TextButton(
+                                        enabled = !captureInFlight &&
+                                            dragStart != null && dragEnd != null &&
+                                            displaySize != IntSize.Zero,
+                                        onClick = {
+                                            val start = dragStart ?: return@TextButton
+                                            val end = dragEnd ?: return@TextButton
+                                            val boxW = displaySize.width.coerceAtLeast(1).toFloat()
+                                            val boxH = displaySize.height.coerceAtLeast(1).toFloat()
+                                            val rect = NormRect(
+                                                l = (minOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
+                                                t = (minOf(start.y, end.y) / boxH).coerceIn(0f, 1f),
+                                                r = (maxOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
+                                                b = (maxOf(start.y, end.y) / boxH).coerceIn(0f, 1f),
+                                            )
+                                            if (rect.r - rect.l >= AREA_MIN_SIZE && rect.b - rect.t >= AREA_MIN_SIZE) {
+                                                onSaveAreaCrop(page, rect)
+                                            }
+                                            dragStart = null
+                                            dragEnd = null
+                                        },
+                                    ) {
+                                        Text(
+                                            if (captureInFlight) stringResource(ReaderR.string.reader_capture_saving)
+                                            else stringResource(ReaderR.string.reader_capture_save),
+                                        )
+                                    }
+                                    TextButton(onClick = { onSetCaptureMode(CaptureMode.NONE) }) {
+                                        Text(stringResource(ReaderR.string.reader_capture_cancel))
+                                    }
+                                }
+                            }
                             // Tap zones live inside the scrollable content: a vertical
                             // drag anywhere scrolls, a tap still turns the page.
                             // Issue #8: a long press selects the word under the point
                             // (zone-local offset → page-space via the zone fractions).
-                            Row(modifier = Modifier.matchParentSize()) {
+                            // Issue #9: while a capture tool is active the zones step
+                            // aside so drags draw ink / select the area instead.
+                            if (captureMode == CaptureMode.NONE) Row(modifier = Modifier.matchParentSize()) {
                                 Box(
                                     modifier = Modifier
                                         .weight(leftPercent.toFloat().coerceAtLeast(0.01f))

@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.EmptyReason
@@ -256,6 +259,9 @@ private fun ExportMenu(
     }
 }
 
+/** Issue #9: max preview height for drawing/screenshot cards. */
+private const val CAPTURE_PREVIEW_MAX_DP = 240
+
 /** Named SAF constants (rule 13) — MIME types and suggested export filenames. */
 private const val PDF_MIME = "application/pdf"
 private const val MARKDOWN_MIME = "text/markdown"
@@ -292,6 +298,19 @@ private fun AnnotationRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            // Issue #9: drawings and area screenshots captured from the reader.
+            if (annotation.type == AnnotationType.IMAGE || annotation.type == AnnotationType.CROP) {
+                annotation.mediaPath?.let { path ->
+                    AsyncImage(
+                        model = java.io.File(path),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = CAPTURE_PREVIEW_MAX_DP.dp),
+                    )
+                }
             }
             Text(
                 text = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() },
