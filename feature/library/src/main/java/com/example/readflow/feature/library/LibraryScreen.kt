@@ -3,6 +3,7 @@ package com.example.readflow.feature.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -69,6 +70,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -519,11 +521,15 @@ private fun BookRow(
         if (selected) append(", selected")
     }
     Row(
+        // Issue #13: card treatment — tonal surface with rounded corners so rows
+        // read as distinct, tappable items instead of flat table lines.
         modifier = Modifier
             .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .padding(vertical = 12.dp, horizontal = 8.dp)
             .semantics(mergeDescendants = true) { contentDescription = a11y },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -576,7 +582,7 @@ private fun BookRow(
             Text(
                 text = progressText
                     ?: stringResource(LibraryR.string.book_not_started),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -648,7 +654,10 @@ private fun GridBookCard(
         if (selected) append(", selected")
     }
     Column(
+        // Issue #13: matching card treatment for grid tiles.
         modifier = Modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .then(
                 if (selected) {
                     Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
@@ -657,7 +666,7 @@ private fun GridBookCard(
                 },
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(4.dp)
+            .padding(8.dp)
             .semantics(mergeDescendants = true) { contentDescription = a11y },
     ) {
         CoverThumb(book, fillMaxWidth = true)
@@ -715,11 +724,13 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
         AsyncImage(
             model = java.io.File(book.coverPath),
             contentDescription = null,
-            modifier = size,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = size.then(Modifier.clip(MaterialTheme.shapes.small)),
         )
     } else {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
             modifier = size,
         ) {
             Box(contentAlignment = Alignment.Center) {
