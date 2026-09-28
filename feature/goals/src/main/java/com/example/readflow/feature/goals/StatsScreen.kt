@@ -1,6 +1,7 @@
 package com.example.readflow.feature.goals
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ fun StatsScreen(
     val stats = state.stats
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         topBar = { TopAppBar(title = { Text(stringResource(GoalsR.string.stats_title)) }) },
     ) { padding ->
         if (stats.recent.isEmpty() && stats.streakDays == 0) {

@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +72,11 @@ fun GoalsScreen(
     }
 
     Scaffold(
+        // Issue #12: the M3 default body padding re-applies the status-bar inset
+        // on top of the TopAppBar's own height — the page started a status bar
+        // too low, skipping space at the top. Zero insets; the TopAppBar handles
+        // the status bar itself (same contract as the AppNavHost shell).
+        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         topBar = { TopAppBar(title = { Text(stringResource(GoalsR.string.goals_title)) }) },
         floatingActionButton = {
             if (state.books.isNotEmpty()) {
