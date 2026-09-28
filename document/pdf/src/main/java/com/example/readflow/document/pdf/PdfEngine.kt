@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.PdfTextHit
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TextWindow
 import com.example.readflow.document.TocItem
@@ -300,6 +301,82 @@ internal class PdfSession(
     override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean = false
 
     override suspend fun removeHighlight(id: String) = Unit
+
+    /**
+     * Issue #8: the word under a tap, with its 0..1 page-space rect, from the
+     * API 35+ page-text bounds. Platform bounds are line boxes (one per '\n'
+     * segment when counts line up — verified against the reference docs), so the
+     * word rect inside a line is a proportional-character estimate; documented
+     * approximation, not pixel-exact. Null below API 35 / without a text layer
+     * (scanned PDFs) — the UI degrades honestly instead of inventing a hit.
+     */
+    override suspend fun wordAt(page: Int, normX: Float, normY: Float): PdfTextHit? =
+        rendererMutex.withLock {
+            withContext(Dispatchers.IO) {
+                if (!PdfCapabilities.supportsText()) return@withContext null
+                val target = page.coerceIn(0, renderer.pageCount - 1)
+                renderer.openPage(target).use { pdfPage ->
+                    val pageW = pdfPage.width.toFloat()
+                    val pageH = pdfPage.height.toFloat()
+                    val x = normX.coerceIn(0f, 1f) * pageW
+                    val y = normY.coerceIn(0f, 1f) * pageH
+                    for (content in pdfPage.textContents) {
+                        val text = content.text
+                        val bounds = content.bounds
+                        if (text.isBlank() || bounds.isEmpty()) continue
+                        val lines = text.split('\n')
+                        val lineRects: List<Pair<String, android.graphics.RectF>> =
+                            if (bounds.size == lines.size) {
+                                lines.zip(bounds)
+                            } else {
+                                // Counts disagree (block-level bounds): fall back to
+                                // treating the whole block as one line box.
+                                listOf(text to bounds.first())
+                            }
+                        for ((lineText, rect) in lineRects) {
+                            if (lineText.isBlank() || !rect.contains(x, y)) continue
+                            val charWidth = rect.width() / lineText.length.coerceAtLeast(1)
+                            val index = (((x - rect.left) / charWidth).toInt())
+                                .coerceIn(0, lineText.length - 1)
+                            val range = wordRangeAt(lineText, index) ?: continue
+                            val wordRect = android.graphics.RectF(
+                                rect.left + range.first * charWidth,
+                                rect.top,
+                                rect.left + range.last * charWidth,
+                                rect.bottom,
+                            )
+                            return@withContext PdfTextHit(
+                                word = lineText.substring(range.first, range.last),
+                                rect = NormRect(
+                                    l = (wordRect.left / pageW).coerceIn(0f, 1f),
+                                    t = (wordRect.top / pageH).coerceIn(0f, 1f),
+                                    r = (wordRect.right / pageW).coerceIn(0f, 1f),
+                                    b = (wordRect.bottom / pageH).coerceIn(0f, 1f),
+                                ),
+                                lineRect = NormRect(
+                                    l = (rect.left / pageW).coerceIn(0f, 1f),
+                                    t = (rect.top / pageH).coerceIn(0f, 1f),
+                                    r = (rect.right / pageW).coerceIn(0f, 1f),
+                                    b = (rect.bottom / pageH).coerceIn(0f, 1f),
+                                ),
+                            )
+                        }
+                    }
+                    null // tap landed on whitespace/margins — no word there
+                }
+            }
+        }
+
+    /** [start, end) char range of the word containing [index]; null on whitespace. */
+    private fun wordRangeAt(text: String, index: Int): IntRange? {
+        if (index !in text.indices) return null
+        if (text[index].isWhitespace()) return null
+        var start = index
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        var end = index + 1
+        while (end < text.length && !text[end].isWhitespace()) end++
+        return start until end
+    }
 
     override fun close() {
         runCatching { renderer.close() }

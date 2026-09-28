@@ -1,7 +1,7 @@
 package com.example.readflow.feature.reader
 
-import android.app.Activity
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -30,6 +30,7 @@ import com.example.readflow.model.ReflowAnchor
 import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,23 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/**
+ * Issue #8: the currently long-pressed PDF word — page + its 0..1 page-space
+ * rect — until a highlight is created or the selection is replaced.
+ */
+data class PdfWordSelection(
+    val page: Int,
+    val words: List<String>,
+    val rects: List<NormRect>,
+)
+
+/** Issue #8: a persisted PDF highlight's rects, drawn as an overlay while reading. */
+data class PdfHighlightOverlay(
+    val page: Int,
+    val rects: List<NormRect>,
+    val colorArgb: Int,
+)
 
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
@@ -117,6 +135,14 @@ class ReaderViewModel @Inject constructor(
     /** Position-save debounce (D14: ~1 s). */
     private var persistJob: Job? = null
 
+    /** Timestamp of the last successful position write (D14 max-interval guard). */
+    private var lastPersistAt: Long = 0L
+
+    /** WS-7 scroll tracking: last quantised offset published + trailing publish job. */
+    private var lastScrollStep: Int = SCROLL_STEP_UNKNOWN
+    private var lastScrollPublishAt: Long = 0L
+    private var scrollTrailingJob: Job? = null
+
     private var uniqueTracker: UniquePages.Tracker = UniquePages.Tracker()
 
     /** F6: the furthest page reached this session (persisted as max(saved, current)). */
@@ -124,6 +150,50 @@ class ReaderViewModel @Inject constructor(
 
     /** F4/N6: EPUB sessions expose an engine-owned reader surface; PDF does not. */
     val readerHost: ReaderFragmentHost? get() = session?.readerFragmentHost
+
+    // ---- Issue #8: PDF word selection + highlight overlays -----------------
+
+    private val _pdfWordSelection = MutableStateFlow<PdfWordSelection?>(null)
+
+    /** The long-pressed word on the rendered PDF page (null when none). */
+    val pdfWordSelection: StateFlow<PdfWordSelection?> = _pdfWordSelection.asStateFlow()
+
+    /** Persisted highlights with rects for the current book — drawn as overlays. */
+    val pdfHighlightOverlays: StateFlow<List<PdfHighlightOverlay>> = annotationRepository
+        .observe(bookId, AnnotationType.HIGHLIGHT)
+        .map { list ->
+            list.mapNotNull { annotation ->
+                runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
+                    ?.takeIf { it.rects.isNotEmpty() }
+                    ?.let { anchor ->
+                        PdfHighlightOverlay(
+                            page = anchor.page,
+                            rects = anchor.rects,
+                            colorArgb = annotation.color ?: DEFAULT_HIGHLIGHT_COLOR,
+                        )
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Issue #8: long-press on the rendered page — highlights the word under the
+     * point when the platform can map text geometry (API 35+ with a text layer;
+     * scanned PDFs stay honestly unselectable). Returns the hit for the UI.
+     */
+    fun onPdfWordTap(page: Int, normX: Float, normY: Float) {
+        val s = session ?: return
+        viewModelScope.launch {
+            val hit = runCatching { s.wordAt(page, normX, normY) }.getOrNull()
+            _pdfWordSelection.value = hit?.let {
+                PdfWordSelection(page = page, words = listOf(it.word), rects = listOf(it.rect))
+            }
+        }
+    }
+
+    fun clearPdfWordSelection() {
+        _pdfWordSelection.value = null
+    }
 
     /** Whether the current format renders through the engine host (EPUB) or bitmaps (PDF). */
     val usesEngineHost: Boolean get() = session?.readerFragmentHost != null
@@ -210,22 +280,39 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Creates a highlight from the current text selection (reflow) or at the
-     * current page (PDF, page-level). Persists via AnnotationRepository (D8/D9),
-     * renders the decoration through the engine, then clears the selection.
+     * Creates a highlight from the current text selection (reflow) or, for PDF,
+     * from the long-pressed word's rects (issue #8) — falling back to a
+     * page-level anchor only when no word is selected. Persists via
+     * AnnotationRepository (D8/D9), renders the decoration through the engine,
+     * then clears the selection.
      */
     fun createHighlight(color: Int) {
         val s = session ?: return
         viewModelScope.launch {
-            // Reflow: anchor the selected text; PDF: page-level anchor.
-            val location = s.currentSelection() ?: s.currentLocation()
+            val wordSelection = _pdfWordSelection.value
+            val location: ReadingLocation
+            val anchorJson: String
+            val quote: String?
+            if (wordSelection != null) {
+                // Issue #8: anchor precisely on the pressed word(s).
+                location = ReadingLocation.Pdf(page = wordSelection.page)
+                anchorJson = Mappers.pdfAnchorToJson(
+                    PdfAnchor(page = wordSelection.page, rects = wordSelection.rects, quote = null),
+                )
+                quote = wordSelection.words.joinToString(" ").takeIf { it.isNotBlank() }
+                _pdfWordSelection.value = null
+            } else {
+                location = s.currentSelection() ?: s.currentLocation()
+                anchorJson = anchorJsonFor(location)
+                quote = null
+            }
             val snapshot = s.progress.value
             val created = annotationRepository.create(
                 bookId = bookId,
                 type = AnnotationType.HIGHLIGHT,
-                anchorJson = anchorJsonFor(location),
+                anchorJson = anchorJson,
                 sortKey = sortKeyFor(location, snapshot),
-                quote = null,
+                quote = quote,
                 color = color,
             )
             s.applyHighlight(created.id, location, color)
@@ -240,9 +327,6 @@ class ReaderViewModel @Inject constructor(
             session?.removeHighlight(annotation.id)
         }
     }
-
-    // ---- F7: table of contents & in-book search ---------------------------
-
 
     // ---- F7: table of contents & in-book search ---------------------------
 
@@ -289,8 +373,56 @@ class ReaderViewModel @Inject constructor(
             s.goTo(location)
             val snapshot = s.progress.value
             furthestPage = maxOf(furthestPage, snapshot.currentPage)
-            schedulePersist(s, location as? ReadingLocation.Pdf ?: return@launch)
+            resetScrollTracking()
+            // Every format persists a jump: casting to Pdf here silently dropped
+            // every EPUB TOC/search jump, so reflow positions never reached Room.
+            schedulePersist(s, location)
         }
+    }
+
+    /**
+     * WS-7: the reader reports how far down the current PDF page is drawn (0..1).
+     * Publishing on every frame would recompose the whole reader, so the value is
+     * quantised to [SCROLL_FRACTION_STEPS] and rate-limited to one update per
+     * [SCROLL_PUBLISH_MIN_INTERVAL_MS] — with a trailing publish so the last
+     * position of a scroll is never dropped.
+     */
+    fun onPageScrolled(yFraction: Float) {
+        val step = (yFraction.coerceIn(0f, 1f) * SCROLL_FRACTION_STEPS).roundToInt()
+        if (step == lastScrollStep) return
+        lastScrollStep = step
+        val target = step / SCROLL_FRACTION_STEPS.toFloat()
+        val now = SystemClock.elapsedRealtime()
+        scrollTrailingJob?.cancel()
+        if (now - lastScrollPublishAt >= SCROLL_PUBLISH_MIN_INTERVAL_MS) {
+            publishScrollPosition(target)
+        } else {
+            scrollTrailingJob = viewModelScope.launch {
+                delay(SCROLL_PUBLISH_MIN_INTERVAL_MS - (now - lastScrollPublishAt))
+                publishScrollPosition(target)
+            }
+        }
+    }
+
+    /** Applies the quantised scroll offset to the live location (re-reads the page). */
+    private fun publishScrollPosition(yFraction: Float) {
+        val s = session ?: return
+        val location = s.currentLocation() as? ReadingLocation.Pdf ?: return
+        if (location.yFraction == yFraction) return
+        lastScrollPublishAt = SystemClock.elapsedRealtime()
+        val updated = location.copy(yFraction = yFraction)
+        viewModelScope.launch {
+            s.goTo(updated)
+            schedulePersist(s, updated)
+        }
+    }
+
+    /** Page navigation starts a new page at its top — forget the old scroll offset. */
+    private fun resetScrollTracking() {
+        lastScrollStep = SCROLL_STEP_UNKNOWN
+        lastScrollPublishAt = 0L
+        scrollTrailingJob?.cancel()
+        scrollTrailingJob = null
     }
 
     private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
@@ -370,6 +502,12 @@ class ReaderViewModel @Inject constructor(
                                 settings = ready?.settings ?: settings.toSnapshot(),
                                 estimatedWpm = estimatedWpm,
                             )
+                            // D14: reflow position moves with the scroll, so persist it
+                            // through the same debounce (PDF persists on navigation).
+                            val location = s.currentLocation()
+                            if (location is ReadingLocation.Reflow && location.locatorJson.isNotEmpty()) {
+                                schedulePersist(s, location)
+                            }
                         }
                     }
                     // F7: TOC is available as soon as the session is prepared.
@@ -402,7 +540,7 @@ class ReaderViewModel @Inject constructor(
         val target = location.page + delta
         val totalPages = s.progress.value.totalPages
         if (target < 0 || totalPages <= 0 || target >= totalPages) return
-        navigateTo(location.copy(page = target))
+        navigateTo(location.copy(page = target, yFraction = 0f))
     }
 
     /** WS-7.2 go-to-page: range validation lives here, the UI shows the dialog. */
@@ -411,13 +549,14 @@ class ReaderViewModel @Inject constructor(
         val totalPages = s.progress.value.totalPages
         val clamped = page1Based.coerceIn(1, totalPages.coerceAtLeast(1)) - 1
         val location = (s.currentLocation() as? ReadingLocation.Pdf) ?: ReadingLocation.Pdf(0)
-        navigateTo(location.copy(page = clamped))
+        navigateTo(location.copy(page = clamped, yFraction = 0f))
     }
 
     private fun navigateTo(location: ReadingLocation.Pdf) {
         val s = session ?: return
         val now = System.currentTimeMillis()
         val forward = location.page > ((s.currentLocation() as? ReadingLocation.Pdf)?.page ?: 0)
+        resetScrollTracking()
         viewModelScope.launch {
             s.goTo(location)
             furthestPage = maxOf(furthestPage, location.page + 1)
@@ -429,12 +568,19 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** D14: debounced position writes (~1 s) instead of one write per page turn. */
-    private fun schedulePersist(session: DocumentSession, location: ReadingLocation.Pdf) {
+    /**
+     * D14: debounced position writes (~1 s) instead of one write per page turn.
+     * A live session that keeps moving still writes at least every
+     * [PERSIST_MAX_INTERVAL_MS], so a long continuous scroll can never lose more
+     * than that window to process death.
+     */
+    private fun schedulePersist(session: DocumentSession, location: ReadingLocation) {
         persistJob?.cancel()
         persistJob = viewModelScope.launch {
-            delay(PERSIST_DEBOUNCE_MS)
+            val sinceLastWrite = SystemClock.elapsedRealtime() - lastPersistAt
+            if (sinceLastWrite < PERSIST_MAX_INTERVAL_MS) delay(PERSIST_DEBOUNCE_MS)
             persistLocation(session, location)
+            lastPersistAt = SystemClock.elapsedRealtime()
         }
     }
 
@@ -445,6 +591,7 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             persistJob?.cancel()
             persistLocation(s, location)
+            lastPersistAt = SystemClock.elapsedRealtime()
             // Credit the trailing page so the last read page is not lost.
             uniqueTracker = uniqueTracker.flush(System.currentTimeMillis())
             sessionRecorder.reportUniquePages(uniqueTracker.count)
@@ -507,6 +654,7 @@ class ReaderViewModel @Inject constructor(
         flushJob?.cancel()
         progressJob?.cancel()
         persistJob?.cancel()
+        scrollTrailingJob?.cancel()
         sessionRecorder.stopAsync()
         session?.close()
         session = null
@@ -518,6 +666,18 @@ class ReaderViewModel @Inject constructor(
 
         /** D14 debounce for position writes. */
         const val PERSIST_DEBOUNCE_MS = 1_000L
+
+        /** D14: longest a moving session may go without a position write. */
+        const val PERSIST_MAX_INTERVAL_MS = 15_000L
+
+        /** WS-7: in-page scroll is published in 5 % steps — bounds recomposition. */
+        const val SCROLL_FRACTION_STEPS = 20
+
+        /** WS-7: minimum gap between scroll-driven progress publishes. */
+        const val SCROLL_PUBLISH_MIN_INTERVAL_MS = 150L
+
+        /** WS-7: no in-page scroll has been published for the current page yet. */
+        const val SCROLL_STEP_UNKNOWN = -1
 
         /** Bounded page window: current ±2 renders live; the rest streams on demand. */
         const val PAGE_CACHE_MAX_ENTRIES = 5
@@ -531,6 +691,9 @@ class ReaderViewModel @Inject constructor(
 
         /** F9.3 note cap (spec: max 10 000 chars). */
         const val MAX_NOTE_CHARS = 10_000
+
+        /** Issue #8: fallback tint for pre-colour highlight rows (spec yellow). */
+        const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
 
         const val GENERIC_OPEN_FAILURE = "Couldn't open this document."
     }

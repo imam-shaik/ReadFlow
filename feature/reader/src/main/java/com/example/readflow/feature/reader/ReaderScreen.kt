@@ -1,24 +1,29 @@
 package com.example.readflow.feature.reader
 
 import android.view.KeyEvent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -41,9 +47,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,20 +61,16 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.graphics.asImageBitmap
-import kotlinx.coroutines.launch
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -76,17 +80,56 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import kotlinx.coroutines.flow.StateFlow as VmStateFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.theme.ReaderTheme
+import com.example.readflow.ui.theme.StatusBarAppearance
 import com.example.readflow.ui.theme.readerColors
 import com.example.readflow.feature.reader.R as ReaderR
 
 /** Extra render resolution beyond density — keeps text crisp on high-DPI screens. */
 private const val RENDER_QUALITY_FACTOR = 2f
+
+/** Issue #8: tap-zone percents sum to this base (settings contract). */
+private const val ZONE_PERCENT_BASE = 100
+
+/** Issue #8: alpha of highlight rects drawn over the rendered page. */
+private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
+
+/** Issue #8: tint of the live word selection before a colour is picked. */
+private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
+
+/** Issue #8: selected-word preview length cap in the chip row. */
+private const val MAX_SELECTION_PREVIEW_CHARS = 24
+
+/** F13: reader-chrome progress track alpha over the reading background. */
+private const val PROGRESS_TRACK_ALPHA = 0.25f
+
+/** WS-7: how long a saved scroll offset may wait for the page layout to settle. */
+private const val RESUME_SCROLL_TIMEOUT_MS = 1_000L
+
+/**
+ * F13: background/content pair for the active reading theme. [isSystemInDarkTheme]
+ * only matters for the Auto and High-contrast themes; every other theme picks its
+ * own pair. Shared by the chrome and the dialogs drawn over it.
+ */
+@Composable
+private fun readerThemeColors(settings: SettingsSnapshot?): Pair<Color, Color> {
+    val theme = runCatching { ReaderTheme.valueOf(settings?.readerTheme ?: ReaderTheme.LIGHT.name) }
+        .getOrDefault(ReaderTheme.LIGHT)
+    return readerColors(theme = theme, darkSystem = isSystemInDarkTheme())
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,6 +189,12 @@ fun ReaderScreen(
             onCloseSearch = viewModel::closeSearch,
             onGoToLocation = viewModel::goToLocation,
             onCreateHighlight = viewModel::createHighlight,
+            onPageScrolled = viewModel::onPageScrolled,
+            // Issue #8: PDF word selection + persisted highlight overlays.
+            pdfWordSelection = viewModel.pdfWordSelection.collectAsStateWithLifecycle().value,
+            pdfHighlightOverlays = viewModel.pdfHighlightOverlays.collectAsStateWithLifecycle().value,
+            onPdfWordTap = viewModel::onPdfWordTap,
+            onClearPdfWordSelection = viewModel::clearPdfWordSelection,
         )
 
         // Show the resume toast only over the ready reader.
@@ -162,12 +211,22 @@ fun ReaderScreen(
     // F4: engine-intercepted external links — confirm, then the system browser
     // opens them. ReadFlow itself never loads the network (N1).
     externalLinkToConfirm?.let { url ->
+        // Drawn over the reader: same reading theme, not the app chrome.
+        val (dialogBackground, dialogContent) = readerThemeColors(
+            (state as? ReaderUiState.Ready)?.settings,
+        )
         AlertDialog(
             onDismissRequest = { externalLinkToConfirm = null },
+            containerColor = dialogBackground,
+            titleContentColor = dialogContent,
+            textContentColor = dialogContent,
             title = { Text(stringResource(ReaderR.string.reader_external_link_title)) },
             text = { Text(stringResource(ReaderR.string.reader_external_link_body, url)) },
             confirmButton = {
                 TextButton(
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = dialogContent,
+                    ),
                     onClick = {
                         externalLinkToConfirm = null
                         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
@@ -176,16 +235,27 @@ fun ReaderScreen(
                 ) { Text(stringResource(ReaderR.string.reader_external_link_open)) }
             },
             dismissButton = {
-                TextButton(onClick = { externalLinkToConfirm = null }) {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = dialogContent,
+                    ),
+                    onClick = { externalLinkToConfirm = null },
+                ) {
                     Text(stringResource(ReaderR.string.reader_cancel))
                 }
             },
         )
     }
     resumedPage?.let { page ->
+        // F13: an inverted pill on the reading background so it reads at any theme.
+        val (toastBackground, toastContent) = readerThemeColors(
+            (state as? ReaderUiState.Ready)?.settings,
+        )
         val label = stringResource(ReaderR.string.reader_resumed_at_page, page)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            androidx.compose.material3.Surface(
+            Surface(
+                color = toastContent,
+                contentColor = toastBackground,
                 tonalElevation = 3.dp,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.padding(top = 48.dp),
@@ -261,6 +331,11 @@ private fun ReadyReader(
     onCloseSearch: () -> Unit,
     onGoToLocation: (com.example.readflow.model.ReadingLocation) -> Unit,
     onCreateHighlight: (Int) -> Unit,
+    onPageScrolled: (Float) -> Unit,
+    pdfWordSelection: PdfWordSelection?,
+    pdfHighlightOverlays: List<PdfHighlightOverlay>,
+    onPdfWordTap: (Int, Float, Float) -> Unit,
+    onClearPdfWordSelection: () -> Unit,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
@@ -270,11 +345,12 @@ private fun ReadyReader(
     val progress = state.progress
     val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
-    val (background, content) = readerColors(
-        theme = runCatching { ReaderTheme.valueOf(settings.readerTheme) }
-            .getOrDefault(ReaderTheme.LIGHT),
-        darkSystem = settings.readerTheme == ReaderTheme.DARK.name,
-    )
+    // F13: the reader theme decides the chrome colours for every surface below —
+    // background/content for the scaffold, bars, sheets and dialogs alike.
+    val (background, content) = readerThemeColors(settings)
+    // The top bar paints behind the status bar, so its icons must follow the
+    // reading theme rather than the system UI mode.
+    StatusBarAppearance(background)
     // F4: the engine-owned reader surface (EPUB) surfaces external links and
     // centre-taps for the chrome while this composable is alive.
     val hostScope = rememberCoroutineScope()
@@ -295,6 +371,8 @@ private fun ReadyReader(
         progress.currentPage,
         progress.totalPages,
     )
+    val unknownLabel = stringResource(ReaderR.string.reader_page_unknown)
+    val pageLoadingLabel = stringResource(ReaderR.string.reader_loading)
     val percentLabel = stringResource(ReaderR.string.reader_percent, progress.percent)
     val pagesLeftLabel = stringResource(ReaderR.string.reader_pages_left, progress.pagesLeft)
     // F6: time-left from the book's word count and the rolling reading speed.
@@ -317,6 +395,12 @@ private fun ReadyReader(
         topBar = {
             if (chromeVisible) {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = background,
+                        titleContentColor = content,
+                        navigationIconContentColor = content,
+                        actionIconContentColor = content,
+                    ),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -405,19 +489,27 @@ private fun ReadyReader(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        // N7: never invent a page number — an unresolvable position
+                        // shows the honest "unknown" label, percent stays real.
                         Text(
-                            text = if (progress.totalPages > 0) pageLabel else "—",
+                            text = if (progress.pageKnown) pageLabel else unknownLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = content,
                         )
                         Text(
-                            text = "$percentLabel · $pagesLeftLabel · $timeLeftLabel",
+                            text = if (progress.pageKnown) {
+                                "$percentLabel · $pagesLeftLabel · $timeLeftLabel"
+                            } else {
+                                "$percentLabel · $timeLeftLabel"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = content,
                         )
                     }
                     LinearProgressIndicator(
                         progress = { progress.fraction },
+                        color = content,
+                        trackColor = content.copy(alpha = PROGRESS_TRACK_ALPHA),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 4.dp),
@@ -455,38 +547,205 @@ private fun ReadyReader(
                         null
                     }
                 }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap!!.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth(),
+                val scrollState = rememberScrollState()
+                LaunchedEffect(page, bitmap) {
+                    if (bitmap == null) return@LaunchedEffect
+                    // Resume: land where the saved position said this page was read
+                    // to; a freshly turned page always starts at its top.
+                    val resumeAt = progress.yFraction
+                    if (resumeAt > 0f) {
+                        withTimeoutOrNull(RESUME_SCROLL_TIMEOUT_MS) {
+                            snapshotFlow { scrollState.maxValue }.first { it > 0 }
+                        }
+                        if (scrollState.maxValue > 0) {
+                            scrollState.scrollTo((scrollState.maxValue * resumeAt).roundToInt())
+                        }
+                    } else {
+                        scrollState.scrollTo(0)
+                    }
+                    // WS-7: the engine's in-page fraction follows what is on screen.
+                    snapshotFlow { scrollState.value }.collect { value ->
+                        val range = scrollState.maxValue
+                        onPageScrolled(if (range > 0) value.toFloat() / range else 0f)
+                    }
+                }
+                if (bitmap == null) {
+                    CircularProgressIndicator(
+                        color = content,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .semantics { contentDescription = pageLoadingLabel },
                     )
-                } else {
-                    CircularProgressIndicator()
                     return@Box
                 }
-                Row(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // The tap zones cover at least the visible viewport, even when a
+                    // short page leaves empty space below it.
+                    val viewportHeight = maxHeight
+                    // Issue #8: zone fractions for long-press → page-space mapping.
+                    val leftFraction = leftPercent / ZONE_PERCENT_BASE.toFloat()
+                    val centreFraction = centreWeight / ZONE_PERCENT_BASE.toFloat()
+                    val rightStartFraction = leftFraction + centreFraction
                     Box(
                         modifier = Modifier
-                            .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
-                            .fillMaxHeight()
-                            .clickable(onClick = onPreviousPage)
-                            .semantics { contentDescription = previousZoneLabel },
-                    )
-                    Box(
-                        Modifier
-                            .weight(centreWeight.toFloat())
-                            .fillMaxHeight()
-                            .clickable(onClick = onToggleChrome),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(rightPercent.toFloat().coerceAtLeast(0.01f))
-                            .fillMaxHeight()
-                            .clickable(onClick = onNextPage)
-                            .semantics { contentDescription = nextZoneLabel },
-                    )
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState),
+                    ) {
+                        // F8 tall pages: the content scrolls, so the bottom of the page
+                        // is reachable (FillWidth without a scroll used to cut it off).
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = viewportHeight),
+                        ) {
+                            Box(Modifier.fillMaxWidth()) {
+                                Image(
+                                    bitmap = bitmap!!.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    alignment = Alignment.TopCenter,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                // Issue #8: persisted highlight rects under the page.
+                                val pageOverlays = pdfHighlightOverlays.filter { it.page == page }
+                                val selection = pdfWordSelection?.takeIf { it.page == page }
+                                if (pageOverlays.isNotEmpty() || selection != null) {
+                                    Canvas(Modifier.matchParentSize()) {
+                                        val displayWidth = size.width
+                                        val displayHeight =
+                                            displayWidth * bitmap!!.height / bitmap!!.width
+                                        fun drawNorm(rect: NormRect, color: Color) {
+                                            drawRect(
+                                                color = color,
+                                                topLeft = Offset(
+                                                    rect.l * displayWidth,
+                                                    rect.t * displayHeight,
+                                                ),
+                                                size = Size(
+                                                    (rect.r - rect.l) * displayWidth,
+                                                    (rect.b - rect.t) * displayHeight,
+                                                ),
+                                            )
+                                        }
+                                        pageOverlays.forEach { overlay ->
+                                            overlay.rects.forEach { rect ->
+                                                drawNorm(
+                                                    rect,
+                                                    Color(overlay.colorArgb).copy(
+                                                        alpha = HIGHLIGHT_OVERLAY_ALPHA,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        selection?.rects?.forEach { rect ->
+                                            drawNorm(rect, Color(SELECTION_TINT_ARGB))
+                                        }
+                                    }
+                                }
+                            }
+                            // Tap zones live inside the scrollable content: a vertical
+                            // drag anywhere scrolls, a tap still turns the page.
+                            // Issue #8: a long press selects the word under the point
+                            // (zone-local offset → page-space via the zone fractions).
+                            Row(modifier = Modifier.matchParentSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
+                                        .fillMaxHeight()
+                                        .pointerInput(page) {
+                                            detectTapGestures(
+                                                onTap = { onPreviousPage() },
+                                                onLongPress = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    onPdfWordTap(
+                                                        page,
+                                                        offset.x / w * leftFraction,
+                                                        offset.y / h,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        .semantics { contentDescription = previousZoneLabel },
+                                )
+                                Box(
+                                    Modifier
+                                        .weight(centreWeight.toFloat())
+                                        .fillMaxHeight()
+                                        .pointerInput(page) {
+                                            detectTapGestures(
+                                                onTap = { onToggleChrome() },
+                                                onLongPress = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    onPdfWordTap(
+                                                        page,
+                                                        leftFraction + offset.x / w * centreFraction,
+                                                        offset.y / h,
+                                                    )
+                                                },
+                                            )
+                                        },
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(rightPercent.toFloat().coerceAtLeast(0.01f))
+                                        .fillMaxHeight()
+                                        .pointerInput(page) {
+                                            detectTapGestures(
+                                                onTap = { onNextPage() },
+                                                onLongPress = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    onPdfWordTap(
+                                                        page,
+                                                        rightStartFraction + offset.x / w * (1f - rightStartFraction),
+                                                        offset.y / h,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                        .semantics { contentDescription = nextZoneLabel },
+                                )
+                            }
+                        }
+                    }
+                    // Issue #8: colour chips for the pressed word — highlight it or
+                    // dismiss. A long press on empty margin clears the selection.
+                    pdfWordSelection?.takeIf { it.page == page }?.let { sel ->
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = sel.words.joinToString(" ").take(MAX_SELECTION_PREVIEW_CHARS),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = content,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .padding(end = 4.dp),
+                            )
+                            HIGHLIGHT_COLOURS.forEach { (colour, name) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(
+                                            color = Color(colour),
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                        )
+                                        .clickable(onClick = {
+                                            // createHighlight consumes (and clears) the
+                                            // selection itself — clearing here first would
+                                            // lose the word anchor and downgrade to page-level.
+                                            onCreateHighlight(colour)
+                                        })
+                                        .semantics { contentDescription = name },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -495,6 +754,8 @@ private fun ReadyReader(
     if (goToOpen) {
         GoToPageDialog(
             totalPages = progress.totalPages,
+            background = background,
+            content = content,
             onGo = { page -> goToOpen = false; onGoToPage(page) },
             onDismiss = { goToOpen = false },
         )
@@ -502,6 +763,8 @@ private fun ReadyReader(
 
     if (noteOpen) {
         NoteDialog(
+            background = background,
+            content = content,
             onSave = { text -> noteOpen = false; onSaveNote(text) },
             onDismiss = { noteOpen = false },
         )
@@ -510,6 +773,8 @@ private fun ReadyReader(
     // F9.2: five highlight colours (yellow/blue/green/purple/red per spec).
     if (highlightBarOpen) {
         HighlightColourBar(
+            background = background,
+            content = content,
             onPick = { colour ->
                 highlightBarOpen = false
                 onCreateHighlight(colour)
@@ -521,6 +786,8 @@ private fun ReadyReader(
     if (tocOpen) {
         TocSheet(
             toc = toc.collectAsStateWithLifecycle().value,
+            background = background,
+            content = content,
             onJump = { location ->
                 tocOpen = false
                 onGoToLocation(location)
@@ -533,6 +800,8 @@ private fun ReadyReader(
         SearchSheet(
             onQuery = onSearchQuery,
             results = searchResults.collectAsStateWithLifecycle().value,
+            background = background,
+            content = content,
             onJump = { location ->
                 searchOpen = false
                 onGoToLocation(location)
@@ -548,12 +817,17 @@ private fun ReadyReader(
 /** F9.3: standalone note editor — max 10 000 chars, empty text disables save. */
 @Composable
 private fun NoteDialog(
+    background: Color,
+    content: Color,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = background,
+        titleContentColor = content,
+        textContentColor = content,
         title = { Text(stringResource(ReaderR.string.reader_add_note)) },
         text = {
             OutlinedTextField(
@@ -567,11 +841,15 @@ private fun NoteDialog(
         confirmButton = {
             TextButton(
                 enabled = text.isNotBlank(),
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
                 onClick = { onSave(text.trim()) },
             ) { Text(stringResource(ReaderR.string.reader_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+            TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                onClick = onDismiss,
+            ) { Text(stringResource(ReaderR.string.reader_cancel)) }
         },
     )
 }
@@ -579,6 +857,8 @@ private fun NoteDialog(
 @Composable
 private fun GoToPageDialog(
     totalPages: Int,
+    background: Color,
+    content: Color,
     onGo: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -587,6 +867,9 @@ private fun GoToPageDialog(
     val valid = page != null && page in 1..totalPages
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = background,
+        titleContentColor = content,
+        textContentColor = content,
         title = { Text(stringResource(ReaderR.string.reader_go_to_page)) },
         text = {
             Column {
@@ -600,67 +883,21 @@ private fun GoToPageDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = { onGo(page ?: 1) }) {
+            TextButton(
+                enabled = valid,
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                onClick = { onGo(page ?: 1) },
+            ) {
                 Text(stringResource(ReaderR.string.reader_go))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+            TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                onClick = onDismiss,
+            ) { Text(stringResource(ReaderR.string.reader_cancel)) }
         },
     )
-}
-
-@Composable
-private fun PdfPageArea(
-    progress: com.example.readflow.model.ProgressSnapshot,
-    density: Float,
-    renderPage: suspend (Int, Float) -> android.graphics.Bitmap?,
-    onToggleChrome: () -> Unit,
-) {
-    val page = progress.currentPage - 1
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = page) {
-        value = if (page in 0 until progress.totalPages) {
-            renderPage(page, density)
-        } else {
-            null
-        }
-    }
-
-    // F3: pinch + double-tap zoom, 1×..5× (min/max named constants, rule 13).
-    var scale by remember { mutableStateOf(1f) }
-    var offsetX by remember { mutableStateOf(0f) }
-    var offsetY by remember { mutableStateOf(0f) }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        scale = (scale * zoomChange).coerceIn(ZOOM_MIN, ZOOM_MAX)
-        offsetX += panChange.x
-        offsetY += panChange.y
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .transformable(transformState),
-    ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap!!.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offsetX,
-                        translationY = offsetY,
-                    )
-                    .clickable(onClick = onToggleChrome),
-            )
-        } else {
-            CircularProgressIndicator()
-        }
-    }
 }
 
 /** F9.2 highlight colours (spec: yellow, blue, green, purple, red). */
@@ -675,11 +912,16 @@ private val HIGHLIGHT_COLOURS = listOf(
 /** F9.2: colour picker row for new highlights; labels serve TalkBack (N7). */
 @Composable
 private fun HighlightColourBar(
+    background: Color,
+    content: Color,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = background,
+        titleContentColor = content,
+        textContentColor = content,
         title = { Text(stringResource(ReaderR.string.reader_highlight)) },
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -689,7 +931,7 @@ private fun HighlightColourBar(
                             .padding(4.dp)
                             .size(48.dp)
                             .background(
-                                color = androidx.compose.ui.graphics.Color(colour),
+                                color = Color(colour),
                                 shape = androidx.compose.foundation.shape.CircleShape,
                             )
                             .clickable(onClick = { onPick(colour) })
@@ -700,7 +942,10 @@ private fun HighlightColourBar(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(ReaderR.string.reader_cancel)) }
+            TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                onClick = onDismiss,
+            ) { Text(stringResource(ReaderR.string.reader_cancel)) }
         },
     )
 }
@@ -710,10 +955,16 @@ private fun HighlightColourBar(
 @Composable
 private fun TocSheet(
     toc: List<com.example.readflow.document.TocItem>,
+    background: Color,
+    content: Color,
     onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = background,
+        contentColor = content,
+    ) {
         if (toc.isEmpty()) {
             Text(
                 text = stringResource(ReaderR.string.reader_toc_empty),
@@ -727,12 +978,13 @@ private fun TocSheet(
                 items(toc, key = { it.title + it.location.hashCode() }) { entry ->
                     TextButton(
                         onClick = { onJump(entry.location) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = content),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = entry.title.ifBlank { stringResource(ReaderR.string.reader_toc_entry_blank) },
                             modifier = Modifier.fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                            textAlign = TextAlign.Start,
                         )
                     }
                 }
@@ -747,11 +999,17 @@ private fun TocSheet(
 private fun SearchSheet(
     onQuery: (String) -> Unit,
     results: List<com.example.readflow.document.SearchHit>,
+    background: Color,
+    content: Color,
     onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
     onClose: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onClose) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        containerColor = background,
+        contentColor = content,
+    ) {
         OutlinedTextField(
             value = text,
             onValueChange = {
@@ -773,6 +1031,7 @@ private fun SearchSheet(
             items(results, key = { it.location.hashCode() + it.excerpt.hashCode() }) { hit ->
                 TextButton(
                     onClick = { onJump(hit.location) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = content),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.fillMaxWidth()) {
@@ -784,7 +1043,6 @@ private fun SearchSheet(
                         Text(
                             text = stringResource(ReaderR.string.reader_search_page, hit.pageLabel),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -795,8 +1053,11 @@ private fun SearchSheet(
 
 /**
  * F4/N6: native container filled by the engine's reader host. Installs once per
- * host instance; taps/gestures inside belong to the engine (its input listeners
- * surface centre-taps and external links back to this screen).
+ * container view — rotation (and any engine rebuild) produces a new container id,
+ * so a stale fragment is handed back to the engine to re-install instead of staying
+ * bound to a container that no longer exists (blank screen). Taps/gestures inside
+ * belong to the engine (its input listeners surface centre-taps and external links
+ * back to this screen).
  */
 @Composable
 private fun EngineReaderContainer(
@@ -812,7 +1073,7 @@ private fun EngineReaderContainer(
             }
         },
         update = { container ->
-            if (!readerHost.isInstalled) {
+            if (readerHost.installedContainerId != container.id) {
                 readerHost.install(
                     activity = view.context as androidx.fragment.app.FragmentActivity,
                     containerId = container.id,
@@ -825,9 +1086,6 @@ private fun EngineReaderContainer(
 }
 
 private const val MAX_PAGE_INPUT_CHARS = 6
-/** F3 zoom bounds: 1×..5× (spec: max ≥ 5×). */
-private const val ZOOM_MIN = 1f
-private const val ZOOM_MAX = 5f
 
 private const val MAX_SEARCH_SNIPPET_LINES = 3
 private const val NOTE_MAX_CHARS = 10_000

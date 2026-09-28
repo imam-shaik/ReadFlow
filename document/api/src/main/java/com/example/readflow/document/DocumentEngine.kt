@@ -22,6 +22,19 @@ data class SearchHit(
     val pageLabel: String,
 )
 
+/**
+ * Issue #8: a word hit under a tap on a rendered page — the word text, its own
+ * 0..1 page-space rect, and the rect of the text line containing it (platform
+ * bounds are line boxes). Engines whose formats render through
+ * [DocumentSession.renderRegion] can fill this from text geometry; the PDF
+ * engine derives it from the API 35+ page-text bounds.
+ */
+data class PdfTextHit(
+    val word: String,
+    val rect: NormRect,
+    val lineRect: NormRect,
+)
+
 /** A window of plain text with positions — feeds speed reading and future TTS (D11). */
 data class TextWindow(
     val text: String,
@@ -82,6 +95,14 @@ interface DocumentSession : AutoCloseable {
      * format cannot select text (scanned PDFs — honest null, edgecase §111).
      */
     suspend fun currentSelection(): ReadingLocation? = null
+
+    /**
+     * Issue #8: the word under a tap on a rendered page, or null when the point
+     * lands on no text or the format cannot map points to text (reflow renders
+     * through the toolkit; scanned PDFs have no text layer — honest null).
+     * [normX]/[normY] are 0..1 page-space coordinates.
+     */
+    suspend fun wordAt(page: Int, normX: Float, normY: Float): PdfTextHit? = null
 
     /** Clears the active text selection, if the engine supports one. */
     fun clearSelection() = Unit
