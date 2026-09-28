@@ -1,8 +1,11 @@
 package com.example.readflow.model
 
 /**
- * Display-number computation (spec D9, §5): each annotation type is numbered
- * contiguously 1..N in reading order — (sortKey, then createdAt).
+ * Display-number computation (user contract, issue #5): ALL annotations of a book
+ * share ONE contiguous sequence 1..N in reading order — (sortKey, then createdAt) —
+ * regardless of type. A highlight, a note and a bookmark made in that order are
+ * #1, #2 and #3 everywhere (list UI, exports, screenshots), so a number spoken or
+ * printed always refers to the same annotation.
  *
  * Pure Kotlin by design: SQLite window functions need ≥ 3.25 which API 28 devices
  * lack, so numbers are computed in Kotlin. Keeping the logic here makes the result
@@ -15,17 +18,15 @@ object AnnotationNumbering {
 
     /**
      * Returns display numbers aligned by index with [items]: element i of the result
-     * is the display number of items[i]. Different types are numbered independently;
-     * the numbering is contiguous with no gaps after deletes (D9).
+     * is the display number of items[i]. The sequence is global across types and
+     * contiguous with no gaps after deletes.
      */
     fun <T> numbers(
         items: List<T>,
-        typeOf: (T) -> AnnotationType,
         sortKeyOf: (T) -> Double,
         createdAtOf: (T) -> Long,
     ): List<Int> {
         val result = IntArray(items.size)
-        val counters = HashMap<AnnotationType, Int>()
         items
             .withIndex()
             .sortedWith(
@@ -34,12 +35,12 @@ object AnnotationNumbering {
                     { indexed -> createdAtOf(indexed.value) },
                 ),
             )
-            .forEach { (index, item) ->
-                val type = typeOf(item)
-                val next = (counters[type] ?: 0) + 1
-                counters[type] = next
-                result[index] = next
+            .forEachIndexed { position, indexed ->
+                result[indexed.index] = position + NUMBER_BASE
             }
         return result.toList()
     }
+
+    /** First display number (rule 13: no magic numbers). */
+    const val NUMBER_BASE = 1
 }

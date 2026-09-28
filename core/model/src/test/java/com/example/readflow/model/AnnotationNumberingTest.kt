@@ -3,7 +3,7 @@ package com.example.readflow.model
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Tests for display numbering (spec D9, MP-2.3 exit criteria). */
+/** Tests for display numbering (user contract issue #5: ONE global sequence). */
 class AnnotationNumberingTest {
 
     private data class Item(
@@ -15,7 +15,6 @@ class AnnotationNumberingTest {
 
     private fun numbers(items: List<Item>): List<Int> = AnnotationNumbering.numbers(
         items = items,
-        typeOf = { it.type },
         sortKeyOf = { it.sortKey },
         createdAtOf = { it.createdAt },
     )
@@ -26,18 +25,18 @@ class AnnotationNumberingTest {
     }
 
     @Test
-    fun `single item of each type is number 1`() {
+    fun `annotations are numbered sequentially regardless of type`() {
         val result = numbers(
             listOf(
                 Item("a", AnnotationType.HIGHLIGHT, 1.0, 100L),
                 Item("b", AnnotationType.BOOKMARK, 2.0, 100L),
             ),
         )
-        assertEquals(listOf(1, 1), result)
+        assertEquals(listOf(1, 2), result)
     }
 
     @Test
-    fun `mixed types are numbered independently`() {
+    fun `mixed types share one sequence in reading order`() {
         val result = numbers(
             listOf(
                 Item("a", AnnotationType.HIGHLIGHT, 1.0, 100L),
@@ -46,7 +45,7 @@ class AnnotationNumberingTest {
                 Item("d", AnnotationType.NOTE, 4.0, 130L),
             ),
         )
-        assertEquals(listOf(1, 1, 2, 2), result)
+        assertEquals(listOf(1, 2, 3, 4), result)
     }
 
     @Test
@@ -66,7 +65,7 @@ class AnnotationNumberingTest {
         val remaining = listOf(
             Item("a", AnnotationType.HIGHLIGHT, 1.0, 100L),
             // "b" deleted
-            Item("c", AnnotationType.HIGHLIGHT, 3.0, 120L),
+            Item("c", AnnotationType.NOTE, 3.0, 120L),
         )
         assertEquals(listOf(1, 2), numbers(remaining))
     }
@@ -75,9 +74,9 @@ class AnnotationNumberingTest {
     fun `insert before existing shifts numbers correctly`() {
         val result = numbers(
             listOf(
-                Item("new", AnnotationType.HIGHLIGHT, 0.5, 50L),
+                Item("new", AnnotationType.BOOKMARK, 0.5, 50L),
                 Item("a", AnnotationType.HIGHLIGHT, 1.0, 100L),
-                Item("c", AnnotationType.HIGHLIGHT, 3.0, 120L),
+                Item("c", AnnotationType.NOTE, 3.0, 120L),
             ),
         )
         assertEquals(listOf(1, 2, 3), result)
@@ -88,7 +87,7 @@ class AnnotationNumberingTest {
         val result = numbers(
             listOf(
                 Item("second", AnnotationType.HIGHLIGHT, 1.0, 200L),
-                Item("first", AnnotationType.HIGHLIGHT, 1.0, 100L),
+                Item("first", AnnotationType.NOTE, 1.0, 100L),
             ),
         )
         assertEquals(listOf(2, 1), result)
@@ -99,7 +98,7 @@ class AnnotationNumberingTest {
         val result = numbers(
             listOf(
                 Item("x", AnnotationType.HIGHLIGHT, 1.0, 100L),
-                Item("y", AnnotationType.HIGHLIGHT, 1.0, 100L),
+                Item("y", AnnotationType.UNDERLINE, 1.0, 100L),
             ),
         )
         assertEquals(listOf(1, 2), result)
@@ -112,15 +111,15 @@ class AnnotationNumberingTest {
         val result = numbers(
             listOf(
                 Item("a", AnnotationType.HIGHLIGHT, 1.0, 100L),
-                Item("b", AnnotationType.HIGHLIGHT, 2.0, 110L),
-                Item("c", AnnotationType.HIGHLIGHT, 3.0, 120L),
+                Item("b", AnnotationType.NOTE, 2.0, 110L),
+                Item("c", AnnotationType.UNDERLINE, 3.0, 120L),
             ),
         )
         assertEquals(listOf(1, 2, 3), result)
     }
 
     @Test
-    fun `one thousand mixed annotations number correctly and fast`() {
+    fun `one thousand mixed annotations form one gapless sequence`() {
         val items = List(1_000) { i ->
             Item(
                 id = "id-$i",
@@ -130,14 +129,8 @@ class AnnotationNumberingTest {
             )
         }
         val result = numbers(items)
-        // Every type present must have exactly its full 1..count sequence
-        AnnotationType.entries.forEach { type ->
-            val nums = items
-                .withIndex()
-                .filter { it.value.type == type }
-                .map { result[it.index] }
-                .sorted()
-            assertEquals((1..nums.size).toList(), nums)
-        }
+        // The whole book is one sequence: sorted numbers are exactly 1..N with no
+        // gaps and no duplicates, no matter how types interleave.
+        assertEquals((1..items.size).toList(), result.sorted())
     }
 }

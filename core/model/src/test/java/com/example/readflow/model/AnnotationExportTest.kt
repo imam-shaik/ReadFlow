@@ -34,13 +34,14 @@ class AnnotationExportTest {
     @Test
     fun markdown_numbers_are_contiguous_in_reading_order() {
         val numbered = sample
-            .zip(AnnotationNumbering.numbers(sample, { it.type }, { it.sortKey }, { it.createdAt }))
+            .zip(AnnotationNumbering.numbers(sample, { it.sortKey }, { it.createdAt }))
             .map { (item, number) -> item.copy(displayNumber = number) }
         val md = AnnotationExport.toMarkdown(numbered, "Test Book")
         assertTrue(md.contains("# Test Book"))
-        // D9: numbering is per-type — one Highlight and one Note each get #1.
-        assertTrue(md.contains("## 1. Highlight"))
+        // Issue #5: ONE global sequence — the first annotation is #1, the second #2,
+        // regardless of their differing types.
         assertTrue(md.contains("## 1. Note"))
+        assertTrue(md.contains("## 2. Highlight"))
         assertTrue(md.contains("> second"))
         assertTrue(md.contains("first note"))
         // Stable ids appear for machine re-linking.

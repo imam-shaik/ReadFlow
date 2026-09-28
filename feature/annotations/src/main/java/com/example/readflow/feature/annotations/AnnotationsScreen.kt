@@ -1,5 +1,7 @@
 package com.example.readflow.feature.annotations
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +16,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -31,7 +36,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -55,6 +62,33 @@ fun AnnotationsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val undoLabel = stringResource(AnnotationsR.string.annotations_undo)
     val deletedMessage = stringResource(AnnotationsR.string.annotations_deleted)
+    val savedMessage = stringResource(AnnotationsR.string.annotations_export_done)
+    val failedMessage = stringResource(AnnotationsR.string.annotations_export_failed)
+
+    // Issue #5: export via the storage-access framework — the user picks the
+    // destination, so the app needs no storage permissions (N-permissions).
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(PDF_MIME),
+    ) { uri -> uri?.let(viewModel::exportPdf) }
+    val markdownLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(MARKDOWN_MIME),
+    ) { uri -> uri?.let(viewModel::exportMarkdown) }
+    val jsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(JSON_MIME),
+    ) { uri -> uri?.let(viewModel::exportJson) }
+
+    LaunchedEffect(state.exportReady) {
+        if (state.exportReady != null) {
+            snackbarHostState.showSnackbar(savedMessage)
+            viewModel.consumeExportReady()
+        }
+    }
+    LaunchedEffect(state.exportFailed) {
+        if (state.exportFailed) {
+            snackbarHostState.showSnackbar(failedMessage)
+            viewModel.consumeExportFailure()
+        }
+    }
 
     LaunchedEffect(state.pendingUndoId) {
         if (state.pendingUndoId != null) {
@@ -83,6 +117,14 @@ fun AnnotationsScreen(
                     }
                 },
                 title = { Text(stringResource(AnnotationsR.string.annotations_title)) },
+                actions = {
+                    ExportMenu(
+                        enabled = !state.exportInFlight,
+                        onPdf = { pdfLauncher.launch(PDF_SUGGESTED_NAME) },
+                        onMarkdown = { markdownLauncher.launch(MARKDOWN_SUGGESTED_NAME) },
+                        onJson = { jsonLauncher.launch(JSON_SUGGESTED_NAME) },
+                    )
+                },
             )
         },
     ) { padding ->
@@ -172,6 +214,55 @@ fun AnnotationsScreen(
         }
     }
 }
+
+@Composable
+private fun ExportMenu(
+    enabled: Boolean,
+    onPdf: () -> Unit,
+    onMarkdown: () -> Unit,
+    onJson: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = enabled) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = stringResource(AnnotationsR.string.annotations_export),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(AnnotationsR.string.annotations_export_pdf)) },
+                onClick = {
+                    expanded = false
+                    onPdf()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(AnnotationsR.string.annotations_export_markdown)) },
+                onClick = {
+                    expanded = false
+                    onMarkdown()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(AnnotationsR.string.annotations_export_json)) },
+                onClick = {
+                    expanded = false
+                    onJson()
+                },
+            )
+        }
+    }
+}
+
+/** Named SAF constants (rule 13) — MIME types and suggested export filenames. */
+private const val PDF_MIME = "application/pdf"
+private const val MARKDOWN_MIME = "text/markdown"
+private const val JSON_MIME = "application/json"
+private const val PDF_SUGGESTED_NAME = "ReadFlow-annotations.pdf"
+private const val MARKDOWN_SUGGESTED_NAME = "ReadFlow-annotations.md"
+private const val JSON_SUGGESTED_NAME = "ReadFlow-annotations.json"
 
 @Composable
 private fun AnnotationRow(

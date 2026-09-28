@@ -13,9 +13,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Annotation repository (spec F9, D9).
+ * Annotation repository (spec F9, D9 as amended by user contract issue #5).
  * Display numbers are computed here (not SQL window functions — API 28 lacks SQLite 3.25):
- * non-deleted annotations of a type sorted by (sortKey, createdAt) get contiguous 1..N.
+ * non-deleted annotations sorted by (sortKey, createdAt) get ONE contiguous global
+ * sequence 1..N across all types.
  */
 @Singleton
 class AnnotationRepository @Inject constructor(
@@ -66,8 +67,9 @@ class AnnotationRepository @Inject constructor(
             deletedAt = null,
         )
         annotationDao.insert(entity)
-        // Display number = count of existing same-type annotations before this one + 1.
-        val n = annotationDao.countBefore(bookId, type.name, sortKey, now) + 1
+        // Issue #5: global numbering — count every non-deleted annotation before
+        // this one in reading order, regardless of type.
+        val n = annotationDao.countBeforeAll(bookId, sortKey, now) + AnnotationNumbering.NUMBER_BASE
         return entity.toDomain(n)
     }
 
@@ -98,10 +100,9 @@ class AnnotationRepository @Inject constructor(
     }
 
     private fun List<AnnotationEntity>.withNumbers(): List<Annotation> {
-        // Pure numbering (D9): identical result to SQL ROW_NUMBER on every API level.
+        // Pure numbering: identical result to SQL ROW_NUMBER on every API level.
         val numbers = AnnotationNumbering.numbers(
             items = this,
-            typeOf = { Mappers.typeOf(it.type) },
             sortKeyOf = { it.sortKey },
             createdAtOf = { it.createdAt },
         )

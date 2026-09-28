@@ -1,23 +1,35 @@
 package com.example.readflow.feature.annotations
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.repository.AnnotationPdfExporter
 import com.example.readflow.data.repository.AnnotationRepository
+import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.model.Annotation
+import com.example.readflow.model.AnnotationExport
+import com.example.readflow.model.AnnotationNumbering
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.ResultState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AnnotationsUiState(
     val query: String = "",
@@ -25,13 +37,20 @@ data class AnnotationsUiState(
     val items: ResultState<List<Annotation>> = ResultState.Loading,
     val counts: Map<AnnotationType, Int> = emptyMap(),
     val pendingUndoId: String? = null,
+    val exportInFlight: Boolean = false,
+    val exportReady: File? = null,
+    val exportFailed: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class AnnotationsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
+    @ApplicationContext private val appContext: Context,
     private val repository: AnnotationRepository,
+    private val bookRepository: BookRepository,
+    private val fileStore: FileStore,
+    private val pdfExporter: AnnotationPdfExporter,
 ) : ViewModel() {
 
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
@@ -39,6 +58,9 @@ class AnnotationsViewModel @Inject constructor(
     private val queryFlow = MutableStateFlow("")
     private val filterFlow = MutableStateFlow<AnnotationType?>(null)
     private val undoFlow = MutableStateFlow<String?>(null)
+    private val exportInFlight = MutableStateFlow(false)
+    private val exportReady = MutableStateFlow<File?>(null)
+    private val exportFailed = MutableStateFlow(false)
 
     private val itemsFlow = combine(queryFlow, filterFlow) { query, filter -> query to filter }
         .flatMapLatest { (query, filter) ->
@@ -47,9 +69,23 @@ class AnnotationsViewModel @Inject constructor(
         }
 
     val uiState: StateFlow<AnnotationsUiState> =
-        combine(itemsFlow, queryFlow, filterFlow, repository.observeCounts(bookId), undoFlow) {
-                items, query, filter, counts, undoId,
-            ->
+        combine(
+            itemsFlow,
+            queryFlow,
+            filterFlow,
+            repository.observeCounts(bookId),
+            undoFlow,
+            exportInFlight,
+            exportReady,
+            exportFailed,
+        ) { values ->
+            @Suppress("UNCHECKED_CAST")
+            val items = values[0] as List<Annotation>
+            @Suppress("UNCHECKED_CAST")
+            val counts = values[3] as Map<AnnotationType, Int>
+            val query = values[1] as String
+            val filter = values[2] as AnnotationType?
+            val undoId = values[4] as String?
             AnnotationsUiState(
                 query = query,
                 filter = filter,
@@ -61,6 +97,9 @@ class AnnotationsViewModel @Inject constructor(
                 },
                 counts = counts,
                 pendingUndoId = undoId,
+                exportInFlight = values[5] as Boolean,
+                exportReady = values[6] as File?,
+                exportFailed = values[7] as Boolean,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnnotationsUiState())
 
@@ -89,5 +128,93 @@ class AnnotationsViewModel @Inject constructor(
 
     fun clearUndo() {
         undoFlow.value = null
+    }
+
+    /**
+     * Issue #5/F9.7: renders the export into app-private storage, then hands the
+     * file to the screen which launches SAF CREATE_DOCUMENT at [destination] —
+     * the app never needs external storage permissions (N-permissions).
+     */
+    fun exportPdf(destination: Uri) {
+        export(ExportFormat.PDF, destination)
+    }
+
+    fun exportMarkdown(destination: Uri) {
+        export(ExportFormat.MARKDOWN, destination)
+    }
+
+    fun exportJson(destination: Uri) {
+        export(ExportFormat.JSON, destination)
+    }
+
+    private fun export(format: ExportFormat, destination: Uri) {
+        if (exportInFlight.value) return
+        viewModelScope.launch {
+            exportInFlight.value = true
+            exportFailed.value = false
+            try {
+                val book = bookRepository.get(bookId)
+                val items = repository.observe(bookId, null).first()
+                val staged = withContext(Dispatchers.IO) {
+                    when (format) {
+                        ExportFormat.PDF -> {
+                            val target = fileStore.annotationsDir.resolve(exportFileName(format))
+                            pdfExporter.export(
+                                items = items,
+                                bookTitle = book?.title ?: bookId,
+                                target = target,
+                            )
+                        }
+                        ExportFormat.MARKDOWN, ExportFormat.JSON -> {
+                            val numbered = items
+                                .zip(AnnotationNumbering.numbers(items, { it.sortKey }, { it.createdAt }))
+                                .map { (item, number) -> item.copy(displayNumber = number) }
+                            val payload = when (format) {
+                                ExportFormat.MARKDOWN ->
+                                    AnnotationExport.toMarkdown(numbered, book?.title ?: bookId)
+                                else ->
+                                    AnnotationExport.toJson(numbered, book?.title ?: bookId)
+                            }
+                            val target = fileStore.annotationsDir.resolve(exportFileName(format))
+                            fileStore.writeAtomic(target, payload.toByteArray(Charsets.UTF_8))
+                            target
+                        }
+                    }
+                }
+                copyToSaf(staged, destination)
+                exportReady.value = staged
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                exportFailed.value = true
+            } finally {
+                exportInFlight.value = false
+            }
+        }
+    }
+
+    /** Streams the staged private file into the user-picked SAF destination. */
+    private suspend fun copyToSaf(source: File, destination: Uri) = withContext(Dispatchers.IO) {
+        appContext.contentResolver.openOutputStream(destination, "wt")?.use { out ->
+            source.inputStream().use { input -> input.copyTo(out) }
+            out.flush()
+        } ?: throw IllegalStateException("Couldn't open export destination")
+    }
+
+    fun consumeExportReady() {
+        exportReady.value = null
+    }
+
+    fun consumeExportFailure() {
+        exportFailed.value = false
+    }
+
+    /** Namespaced staged filename so parallel exports of different formats never collide. */
+    private fun exportFileName(format: ExportFormat): String = "$bookId-annotations.${format.extension}"
+
+    private enum class ExportFormat(val extension: String) {
+        PDF("pdf"),
+        MARKDOWN("md"),
+        JSON("json"),
     }
 }

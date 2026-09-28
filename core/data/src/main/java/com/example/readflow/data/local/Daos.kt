@@ -161,6 +161,17 @@ interface AnnotationDao {
             "AND deletedAt IS NULL AND (sortKey < :sortKey OR (sortKey = :sortKey AND createdAt < :createdAt))",
     )
     suspend fun countBefore(bookId: String, type: String, sortKey: Double, createdAt: Long): Int
+
+    /**
+     * Issue #5: display numbers are ONE global sequence across all types, so a new
+     * annotation's number = count of ALL non-deleted annotations reading-order
+     * before it, regardless of type.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM annotations WHERE bookId = :bookId " +
+            "AND deletedAt IS NULL AND (sortKey < :sortKey OR (sortKey = :sortKey AND createdAt < :createdAt))",
+    )
+    suspend fun countBeforeAll(bookId: String, sortKey: Double, createdAt: Long): Int
 }
 
 data class TypeCount(val type: String, val n: Int)
