@@ -289,4 +289,36 @@ class DaoTest {
         assertEquals(5, updated.indexProgressTotal)
         assertFalse(updated.indexState == IndexState.PENDING.name)
     }
+
+    @Test
+    fun update_index_clears_inline_progress() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().setIndexProgress("b1", position = 1, total = 4)
+        db.bookDao().updateIndex("b1", totalPages = 20, totalWords = 200, state = IndexState.READY.name)
+        val after = db.bookDao().getById("b1")!!
+        assertNull(after.indexProgress)
+        assertNull(after.indexProgressTotal)
+        assertEquals(20, after.totalPages)
+        assertEquals(200, after.totalWords)
+    }
+
+    @Test
+    fun clear_stale_index_progress_sweeps_every_book() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().insert(book("b2"))
+        db.bookDao().setIndexProgress("b1", position = 1, total = 2)
+        db.bookDao().setIndexProgress("b2", position = 2, total = 2)
+        db.bookDao().clearStaleIndexProgress()
+        val swept = listOf(db.bookDao().getById("b1")!!, db.bookDao().getById("b2")!!)
+        assertTrue(swept.all { it.indexProgress == null && it.indexProgressTotal == null })
+    }
+
+    @Test
+    fun coverless_lists_only_books_without_a_thumbnail() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().insert(book("b2").copy(coverPath = "/thumbs/b2.png"))
+        assertEquals(listOf("b1"), db.bookDao().coverless().map { it.id })
+        db.bookDao().setCover("b1", "/thumbs/b1.png")
+        assertTrue(db.bookDao().coverless().isEmpty())
+    }
 }
