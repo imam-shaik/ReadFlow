@@ -11,7 +11,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -93,6 +99,19 @@ class SettingsRepository @Inject constructor(
             gridView = p[Keys.GRID_VIEW] ?: false,
         )
     }
+
+    /**
+     * Issue #15: application-scoped cached settings. MainActivity recreates on
+     * rotation; a lifecycle-scoped `stateIn` restarts from the default
+     * `initialValue` and the theme flips black/white until DataStore emits.
+     * Keeping the StateFlow in this `@Singleton` means every recreation reads
+     * the last value immediately — no flash, no per-activity collector.
+     */
+    val settingsState: StateFlow<AppSettings> = settings.stateIn(
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        started = SharingStarted.Eagerly,
+        initialValue = AppSettings(),
+    )
 
     suspend fun setTheme(mode: String) = context.settingsStore.edit { it[Keys.THEME] = mode }
     suspend fun setReaderTheme(theme: String) = context.settingsStore.edit { it[Keys.READER_THEME] = theme }

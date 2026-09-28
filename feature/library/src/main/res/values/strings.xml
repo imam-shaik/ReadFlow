@@ -58,4 +58,8 @@
     <string name="book_card_index_failed">Couldn\'t index this book</string>
     <string name="book_time_hours_minutes">%1$d h %2$d min</string>
     <string name="book_time_minutes">~%1$d min</string>
+
+    <!-- Issue #3: card meta row (date added, total pages) -->
+    <string name="book_date_added">Added %1$s</string>
+    <string name="book_pages_total">%1$d pages</string>
 </resources>

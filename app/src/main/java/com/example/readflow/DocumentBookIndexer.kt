@@ -30,6 +30,10 @@ class DocumentBookIndexer @Inject constructor(
     override suspend fun indexPending(
         onProgress: suspend (position: Int, total: Int, bookId: String) -> Unit,
     ): BookIndexer.Outcome = withContext(Dispatchers.IO) {
+        // Issue #2: sweep inline progress left by any earlier interrupted pass
+        // BEFORE indexing — a pass that dies mid-book must not leave the next
+        // launch showing "Indexing… n of M" forever on untouched cards.
+        bookRepository.clearStaleIndexProgress()
         generateCovers()
         val pending = bookRepository.pendingIndexBooks()
         var indexed = 0
@@ -72,9 +76,13 @@ class DocumentBookIndexer @Inject constructor(
         BookIndexer.Outcome(indexed = indexed, failed = failed)
     }
 
-    /** F2: renders a thumbnail for every book that still has none. Best-effort. */
+    /** F2: renders a thumbnail for every book that still has none. Best-effort — a
+     * bad book can never abort the pass (issue #2: an early failure skipped the
+     * remaining books AND the end-of-pass sweep). */
     private suspend fun generateCovers() {
-        bookRepository.coverlessBooks().forEach { book -> coverGenerator.generateIfMissing(book) }
+        bookRepository.coverlessBooks().forEach { book ->
+            runCatching { coverGenerator.generateIfMissing(book) }
+        }
     }
 
     companion object {

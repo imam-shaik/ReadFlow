@@ -21,9 +21,7 @@ import com.example.readflow.ui.theme.ReadFlowTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 
 /**
  * FragmentActivity so engine-owned reader fragments (Readium navigator, F4/N6)
@@ -40,12 +38,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleImportIntent(intent)
-        val settingsFlow: StateFlow<SettingsRepository.AppSettings> =
-            settingsRepository.settings.stateIn(
-                scope = lifecycleScope,
-                started = SharingStarted.Eagerly,
-                initialValue = SettingsRepository.AppSettings(),
-            )
+        // Issue #15: the cached application-scoped StateFlow is read directly, so
+        // rotation (activity recreation) starts from the last known settings and
+        // the theme can no longer flip black/white while DataStore re-emits.
+        val settingsFlow = settingsRepository.settingsState
         setContent {
             val settings by settingsFlow.collectAsStateWithLifecycle()
             ReadFlowTheme(

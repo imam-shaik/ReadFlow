@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,11 +69,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -544,6 +547,32 @@ private fun BookRow(
                 )
             }
             Spacer(Modifier.height(4.dp))
+            // Issue #3: every card carries the concrete reading state — pages,
+            // percent, date added — not just a progress line when one exists.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FormatChip(book.format.label)
+                Text(
+                    text = stringResource(LibraryR.string.book_date_added, dateAddedLabel(book)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Total pages show here only before reading starts — once started,
+                // the progress line below carries current/total pages (no duplication).
+                if (book.progress.currentPage <= 0 && book.progress.totalPages > 0) {
+                    Text(
+                        text = stringResource(
+                            LibraryR.string.book_pages_total,
+                            book.progress.totalPages,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = progressText
                     ?: stringResource(LibraryR.string.book_not_started),
@@ -640,29 +669,47 @@ private fun GridBookCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             FormatChip(book.format.label)
             if (selectionMode) {
                 Checkbox(checked = selected, onCheckedChange = { onClick() })
             }
         }
         Spacer(Modifier.height(2.dp))
+        // Issue #3: date added belongs on every card (grid included).
+        Text(
+            text = stringResource(LibraryR.string.book_date_added, dateAddedLabel(book)),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = progressText ?: stringResource(LibraryR.string.book_not_started),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 @Composable
 private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
+    // Issue #10: text (sp) scales with density × fontScale while plain dp scales
+    // with density only, so fixed-dp covers sheared against growing type (and
+    // MainActivity's 75–200 % preference multiplies density). Sizing via
+    // `sp.toDp()` keeps covers growing exactly with the surrounding text.
+    val density = LocalDensity.current
+    val gridHeight = with(density) { GRID_COVER_HEIGHT_DP.sp.toDp() }
+    val listWidth = with(density) { LIST_COVER_WIDTH_DP.sp.toDp() }
+    val listHeight = with(density) { LIST_COVER_HEIGHT_DP.sp.toDp() }
     val size = if (fillMaxWidth) {
-        Modifier.fillMaxWidth().height(GRID_COVER_HEIGHT_DP.dp)
+        Modifier.fillMaxWidth().height(gridHeight)
     } else {
-        Modifier.width(LIST_COVER_WIDTH_DP.dp).height(LIST_COVER_HEIGHT_DP.dp)
+        Modifier.width(listWidth).heightIn(min = listHeight)
     }
     if (book.coverPath != null) {
         AsyncImage(
@@ -826,3 +873,10 @@ private const val LIST_COVER_HEIGHT_DP = 64
 
 /** Minutes per hour for the time-left label. */
 private const val MINUTES_PER_HOUR = 60
+
+/** Issue #3: compact locale-aware date shown on every library card. */
+private val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+
+/** Book.importedAt (epoch ms) → localized date label. */
+private fun dateAddedLabel(book: Book): String =
+    DATE_FORMATTER.format(java.time.Instant.ofEpochMilli(book.importedAt).atZone(java.time.ZoneId.systemDefault()))
