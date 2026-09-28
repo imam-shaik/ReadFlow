@@ -191,10 +191,17 @@ class ReaderViewModel @Inject constructor(
     fun onPdfWordTap(page: Int, normX: Float, normY: Float) {
         val s = session ?: return
         viewModelScope.launch {
-            val hit = runCatching { s.wordAt(page, normX, normY) }.getOrNull()
-            _pdfWordSelection.value = hit?.let {
-                PdfWordSelection(page = page, words = listOf(it.word), rects = listOf(it.rect))
-            }
+            val coarse = runCatching { s.wordAt(page, normX, normY) }.getOrNull()
+                ?: return@launch
+            // Audit gap fix: refine the anchor with glyph-accurate search bounds
+            // so the highlight hugs the ink (multi-line words included); the
+            // coarse line-box estimate remains the fallback.
+            val refined = runCatching { s.wordRectsFor(page, coarse.word) }.getOrNull()
+            _pdfWordSelection.value = PdfWordSelection(
+                page = page,
+                words = listOf(coarse.word),
+                rects = refined?.rects ?: listOf(coarse.rect),
+            )
         }
     }
 

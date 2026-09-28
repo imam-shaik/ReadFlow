@@ -60,9 +60,18 @@ class IndexScheduler @Inject constructor(
         companion object {
             fun from(infos: Collection<androidx.work.WorkInfo>): ImportWorkInfo {
                 val running = infos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED }
-                val latest = infos.firstOrNull { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
-                    ?: infos.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }
-                    ?: infos.firstOrNull()
+                // Audit fix (P2): while a batch is live, `latest` MUST be the live
+                // work — pre-fix it preferred an old SUCCEEDED entry, so the UI
+                // latched a stale run id and the fresh batch's summary was
+                // silently swallowed. Finished runs still prefer the newest
+                // SUCCEEDED entry for the one-shot summary replay contract.
+                val latest = if (running) {
+                    infos.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }
+                        ?: infos.firstOrNull { it.state == androidx.work.WorkInfo.State.ENQUEUED }
+                } else {
+                    infos.firstOrNull { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+                        ?: infos.firstOrNull()
+                }
                 val progress = latest?.progress
                 val output = latest?.outputData
                 return ImportWorkInfo(

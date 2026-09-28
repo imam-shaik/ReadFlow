@@ -299,8 +299,15 @@ internal class PdfSession(
             withContext(Dispatchers.Default) {
                 val target = page.coerceIn(0, renderer.pageCount - 1)
                 renderer.openPage(target).use { pdfPage ->
+                    // Audit fix (P2): a degenerate normalised rect (l or t == 1,
+                    // e.g. an area selection collapsed to the page edge) put x/y at
+                    // the page bounds and the width/height coerce crashed with
+                    // IllegalArgumentException (1 into a 0-wide range). Anchoring
+                    // x/y inside the page keeps every coerce range non-empty.
                     val x = (region.l.coerceIn(0f, 1f) * pdfPage.width).toInt()
+                        .coerceIn(0, (pdfPage.width - 1).coerceAtLeast(0))
                     val y = (region.t.coerceIn(0f, 1f) * pdfPage.height).toInt()
+                        .coerceIn(0, (pdfPage.height - 1).coerceAtLeast(0))
                     val w = ((region.r - region.l).coerceIn(0f, 1f) * pdfPage.width).toInt()
                         .coerceIn(1, pdfPage.width - x)
                     val h = ((region.b - region.t).coerceIn(0f, 1f) * pdfPage.height).toInt()
@@ -406,6 +413,35 @@ internal class PdfSession(
         var end = index + 1
         while (end < text.length && !text[end].isWhitespace()) end++
         return start until end
+    }
+
+    /**
+     * Audit gap fix: exact word rects via the platform's glyph-accurate search
+     * bounds — replaces the proportional line-box estimate for anchoring
+     * (wordAt's estimate remains as the coarse detection path).
+     */
+    override suspend fun wordRectsFor(page: Int, query: String): PdfTextHit? {
+        if (!PdfCapabilities.supportsText() || query.isBlank()) return null
+        return rendererMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val target = page.coerceIn(0, renderer.pageCount - 1)
+                renderer.openPage(target).use { pdfPage ->
+                    val pageW = pdfPage.width.toFloat()
+                    val pageH = pdfPage.height.toFloat()
+                    val match = pdfPage.searchText(query).firstOrNull() ?: return@use null
+                    val rects = match.bounds.map { bounds ->
+                        NormRect(
+                            l = (bounds.left / pageW).coerceIn(0f, 1f),
+                            t = (bounds.top / pageH).coerceIn(0f, 1f),
+                            r = (bounds.right / pageW).coerceIn(0f, 1f),
+                            b = (bounds.bottom / pageH).coerceIn(0f, 1f),
+                        )
+                    }
+                    if (rects.isEmpty()) return@use null
+                    PdfTextHit(word = query, rect = rects.first(), lineRect = rects.first(), rects = rects)
+                }
+            }
+        }
     }
 
     override fun close() {

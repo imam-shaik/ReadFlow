@@ -678,7 +678,9 @@ private fun ReadyReader(
                                     contentDescription = null,
                                     contentScale = ContentScale.Fit,
                                     alignment = Alignment.TopCenter,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onSizeChanged { displaySize = it },
                                 )
                                 // Issue #8: persisted highlight rects under the page.
                                 val pageOverlays = pdfHighlightOverlays.filter { it.page == page }
@@ -769,10 +771,10 @@ private fun ReadyReader(
                                     TextButton(
                                         onClick = {
                                             val boxW = displaySize.width.coerceAtLeast(1).toFloat()
-                                            val boxH = displaySize.height.coerceAtLeast(1).toFloat()
+                                            val imgH = displaySize.height.coerceAtLeast(1).toFloat()
                                             val normStrokes = strokes.map { stroke ->
                                                 stroke.map { pt ->
-                                                    NormPoint(pt.x / boxW, pt.y / boxH)
+                                                    NormPoint(pt.x / boxW, (pt.y / imgH).coerceIn(0f, 1f))
                                                 }
                                             }
                                             onSaveDrawing(
@@ -853,12 +855,12 @@ private fun ReadyReader(
                                             val start = dragStart ?: return@TextButton
                                             val end = dragEnd ?: return@TextButton
                                             val boxW = displaySize.width.coerceAtLeast(1).toFloat()
-                                            val boxH = displaySize.height.coerceAtLeast(1).toFloat()
+                                            val imgH = displaySize.height.coerceAtLeast(1).toFloat()
                                             val rect = NormRect(
                                                 l = (minOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
-                                                t = (minOf(start.y, end.y) / boxH).coerceIn(0f, 1f),
+                                                t = (minOf(start.y, end.y) / imgH).coerceIn(0f, 1f),
                                                 r = (maxOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
-                                                b = (maxOf(start.y, end.y) / boxH).coerceIn(0f, 1f),
+                                                b = (maxOf(start.y, end.y) / imgH).coerceIn(0f, 1f),
                                             )
                                             if (rect.r - rect.l >= AREA_MIN_SIZE && rect.b - rect.t >= AREA_MIN_SIZE) {
                                                 onSaveAreaCrop(page, rect)
@@ -893,11 +895,15 @@ private fun ReadyReader(
                                                 onTap = { onPreviousPage() },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
-                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    // Audit cross-issue fix: map y over the IMAGE
+                                                    // rect, not the zone box — on short pages the
+                                                    // zones extend below the image and the raw
+                                                    // fraction compressed the coordinate.
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
                                                     onPdfWordTap(
                                                         page,
                                                         offset.x / w * leftFraction,
-                                                        offset.y / h,
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
                                                     )
                                                 },
                                             )
@@ -913,11 +919,11 @@ private fun ReadyReader(
                                                 onTap = { onToggleChrome() },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
-                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
                                                     onPdfWordTap(
                                                         page,
                                                         leftFraction + offset.x / w * centreFraction,
-                                                        offset.y / h,
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
                                                     )
                                                 },
                                             )
@@ -932,11 +938,11 @@ private fun ReadyReader(
                                                 onTap = { onNextPage() },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
-                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
                                                     onPdfWordTap(
                                                         page,
                                                         rightStartFraction + offset.x / w * (1f - rightStartFraction),
-                                                        offset.y / h,
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
                                                     )
                                                 },
                                             )

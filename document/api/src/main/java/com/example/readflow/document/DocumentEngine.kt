@@ -33,6 +33,8 @@ data class PdfTextHit(
     val word: String,
     val rect: NormRect,
     val lineRect: NormRect,
+    /** Audit gap fix: every glyph-accurate rect of the hit (multi-line words). */
+    val rects: List<NormRect> = listOf(rect),
 )
 
 /** A window of plain text with positions — feeds speed reading and future TTS (D11). */
@@ -103,6 +105,13 @@ interface DocumentSession : AutoCloseable {
      * [normX]/[normY] are 0..1 page-space coordinates.
      */
     suspend fun wordAt(page: Int, normX: Float, normY: Float): PdfTextHit? = null
+
+    /**
+     * Audit gap fix: the exact text matching [query] on [page] as a word hit —
+     * the word text plus per-match glyph-accurate rects (platform search
+     * bounds) — or null when the query is absent / unsupported.
+     */
+    suspend fun wordRectsFor(page: Int, query: String): PdfTextHit? = null
 
     /** Clears the active text selection, if the engine supports one. */
     fun clearSelection() = Unit
