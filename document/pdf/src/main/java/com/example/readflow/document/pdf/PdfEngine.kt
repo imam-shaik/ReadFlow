@@ -61,7 +61,10 @@ class PdfEngineFactory : DocumentEngineFactory {
                     pfd.close()
                     throw AppError.Corrupt(cause = e)
                 }
-                PdfSession(book.id, pfd, renderer)
+                // Issue #6: outline parsed once, off the main thread, while the
+                // factory still runs on IO; the session hands it out as-is.
+                val toc = readOutlineToc(pfd, renderer.pageCount)
+                PdfSession(book.id, pfd, renderer, toc)
             }.recoverCatching { e ->
                 when (e) {
                     is AppError -> throw e
@@ -84,12 +87,41 @@ class PdfEngineFactory : DocumentEngineFactory {
         } else {
             PdfRenderer(pfd)
         }
+
+    /**
+     * Issue #6: best-effort outline → TOC from the raw file. `pread` keeps the
+     * renderer's shared file offset untouched. Any surprise — file beyond the
+     * read cap, unreadable bytes, malformed outline — degrades to an empty TOC
+     * and the reader shows its honest empty state (N7: never fake entries).
+     */
+    private fun readOutlineToc(pfd: ParcelFileDescriptor, pageCount: Int): List<TocItem> =
+        runCatching {
+            if (pageCount <= 0) return@runCatching emptyList()
+            val size = pfd.statSize
+            if (size <= 0 || size > OUTLINE_READ_MAX_BYTES) return@runCatching emptyList()
+            val bytes = ByteArray(size.toInt())
+            android.system.Os.pread(pfd.fileDescriptor, bytes, 0, bytes.size, 0L)
+            PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
+                TocItem(
+                    title = entry.title,
+                    location = ReadingLocation.Pdf(page = entry.pageIndex),
+                )
+            }
+        }.getOrDefault(emptyList())
+
+    private companion object {
+
+        /** Outline parsing reads at most this many bytes (rule 13; 16 MB cap). */
+        const val OUTLINE_READ_MAX_BYTES = 16 * 1024 * 1024
+    }
 }
 
 internal class PdfSession(
     override val bookId: String,
     private val pfd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    /** Issue #6: parsed once by the factory on IO; empty when none/unsupported. */
+    override val toc: List<TocItem> = emptyList(),
 ) : DocumentSession {
 
     private val rendererMutex = Mutex()
@@ -109,8 +141,6 @@ internal class PdfSession(
     /** Set once a probe finds the document has no text layer at all (edgecase §111). */
     @Volatile
     private var textLayerAbsent: Boolean = false
-
-    override val toc: List<TocItem> = emptyList()
 
     override val progress: StateFlow<ProgressSnapshot> = _progress.asStateFlow()
 
