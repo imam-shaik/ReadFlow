@@ -321,4 +321,23 @@ class DaoTest {
         db.bookDao().setCover("b1", "/thumbs/b1.png")
         assertTrue(db.bookDao().coverless().isEmpty())
     }
+
+    @Test
+    fun update_status_overwrites_any_previous_state() = runTest {
+        // Issue #11 regression: the COMPLETED transition writes through here.
+        db.bookDao().insert(book("b1"))
+        db.bookDao().updateStatus("b1", "READING")
+        assertEquals("READING", db.bookDao().getById("b1")!!.status)
+        db.bookDao().updateStatus("b1", "COMPLETED")
+        assertEquals("COMPLETED", db.bookDao().getById("b1")!!.status)
+    }
+
+    @Test
+    fun markOpened_does_not_downgrade_completed() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().updateStatus("b1", "COMPLETED")
+        db.bookDao().markOpened("b1", openedAt = 99L)
+        // Re-opening a finished book must not flip it back to READING.
+        assertEquals("COMPLETED", db.bookDao().getById("b1")!!.status)
+    }
 }

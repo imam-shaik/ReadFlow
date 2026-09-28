@@ -1,6 +1,7 @@
 package com.example.readflow.feature.reader
 
 import android.view.KeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
@@ -231,6 +233,8 @@ fun ReaderScreen(
             onSetCaptureMode = viewModel::setCaptureMode,
             onSaveDrawing = viewModel::saveDrawing,
             onSaveAreaCrop = viewModel::saveAreaCrop,
+            onCaptureReflowArea = viewModel::saveReflowAreaCrop,
+            onAttachImage = viewModel::attachImage,
         )
 
         // Show the resume toast only over the ready reader.
@@ -377,11 +381,18 @@ private fun ReadyReader(
     onSetCaptureMode: (CaptureMode) -> Unit,
     onSaveDrawing: (Int, List<NormPoint>, Int) -> Unit,
     onSaveAreaCrop: (Int, NormRect) -> Unit,
+    onCaptureReflowArea: (NormRect, android.view.View) -> Unit,
+    onAttachImage: (android.net.Uri) -> Unit,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var highlightBarOpen by remember { mutableStateOf(false) }
+    // F9.4: attach an image to the book's annotations (Photo Picker — no
+    // storage permission; N-permissions rule).
+    val imagePicker = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> uri?.let(onAttachImage) }
     val bookmarkOn = isBookmarked(bookmarks)
     val progress = state.progress
     val settings = state.settings
@@ -489,6 +500,22 @@ private fun ReadyReader(
                                 contentDescription = stringResource(ReaderR.string.reader_highlight),
                             )
                         }
+                        // F9.4: attach an image annotation (Photo Picker).
+                        IconButton(
+                            onClick = {
+                                imagePicker.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts
+                                            .PickVisualMedia.ImageOnly,
+                                    ),
+                                )
+                            },
+                        ) {
+                            Icon(
+                                Icons.Default.AddPhotoAlternate,
+                                contentDescription = stringResource(ReaderR.string.reader_attach_image),
+                            )
+                        }
                         // Issue #9: draw + area-screenshot tools over the PDF page.
                         IconButton(
                             onClick = {
@@ -593,11 +620,30 @@ private fun ReadyReader(
             if (readerHost != null) {
                 // F4/N6: engine-owned reader (EPUB). A native container the engine
                 // fills with its navigator fragment; Compose draws chrome around it.
-                EngineReaderContainer(
-                    readerHost = readerHost,
-                    animatedPageTurns = animatedPageTurns,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // Issue #9 gap fix: area capture works here too — the container
+                // view is captured (screen resolution; documented F9.5 limit).
+                val containerRef = remember { mutableStateOf<android.widget.FrameLayout?>(null) }
+                Box(Modifier.fillMaxSize()) {
+                    EngineReaderContainer(
+                        readerHost = readerHost,
+                        animatedPageTurns = animatedPageTurns,
+                        modifier = Modifier.fillMaxSize(),
+                        onContainerCreated = { containerRef.value = it },
+                    )
+                    if (captureMode == CaptureMode.AREA) {
+                        AreaSelectOverlay(
+                            saving = captureInFlight,
+                            onSave = { rect ->
+                                val container = containerRef.value
+                                if (container != null) {
+                                    onCaptureReflowArea(rect, container)
+                                }
+                            },
+                            onCancel = { onSetCaptureMode(CaptureMode.NONE) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             } else {
                 // F8: PDF tap zones from settings, mirrored for left-handed mode.
                 val previousZoneLabel = stringResource(ReaderR.string.reader_previous_page)
@@ -793,91 +839,16 @@ private fun ReadyReader(
                                 }
                             }
                             // Issue #9: area-select layer — drag a rect, save crops
-                            // the page from a fresh ≥ 2× re-render (F9.5).
+                            // the page from a fresh ≥ 2× re-render (F9.5). y normalizes
+                            // over the on-screen IMAGE height (cross-issue 4+9 fix).
                             if (captureMode == CaptureMode.AREA) {
-                                var dragStart by remember { mutableStateOf<Offset?>(null) }
-                                var dragEnd by remember { mutableStateOf<Offset?>(null) }
-                                Canvas(
-                                    Modifier
-                                        .matchParentSize()
-                                        .pointerInput(page) {
-                                            detectDragGestures(
-                                                onDragStart = { offset ->
-                                                    dragStart = offset
-                                                    dragEnd = offset
-                                                },
-                                                onDrag = { change, _ ->
-                                                    change.consume()
-                                                    dragEnd = change.position
-                                                },
-                                            )
-                                        },
-                                ) {
-                                    val start = dragStart
-                                    val end = dragEnd
-                                    if (start != null && end != null) {
-                                        drawRect(
-                                            color = Color(AREA_TINT_ARGB),
-                                            topLeft = Offset(
-                                                minOf(start.x, end.x),
-                                                minOf(start.y, end.y),
-                                            ),
-                                            size = Size(
-                                                kotlin.math.abs(end.x - start.x),
-                                                kotlin.math.abs(end.y - start.y),
-                                            ),
-                                        )
-                                        drawRect(
-                                            color = Color(AREA_BORDER_ARGB),
-                                            topLeft = Offset(
-                                                minOf(start.x, end.x),
-                                                minOf(start.y, end.y),
-                                            ),
-                                            size = Size(
-                                                kotlin.math.abs(end.x - start.x),
-                                                kotlin.math.abs(end.y - start.y),
-                                            ),
-                                            style = Stroke(AREA_BORDER_WIDTH),
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    TextButton(
-                                        enabled = !captureInFlight &&
-                                            dragStart != null && dragEnd != null &&
-                                            displaySize != IntSize.Zero,
-                                        onClick = {
-                                            val start = dragStart ?: return@TextButton
-                                            val end = dragEnd ?: return@TextButton
-                                            val boxW = displaySize.width.coerceAtLeast(1).toFloat()
-                                            val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                            val rect = NormRect(
-                                                l = (minOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
-                                                t = (minOf(start.y, end.y) / imgH).coerceIn(0f, 1f),
-                                                r = (maxOf(start.x, end.x) / boxW).coerceIn(0f, 1f),
-                                                b = (maxOf(start.y, end.y) / imgH).coerceIn(0f, 1f),
-                                            )
-                                            if (rect.r - rect.l >= AREA_MIN_SIZE && rect.b - rect.t >= AREA_MIN_SIZE) {
-                                                onSaveAreaCrop(page, rect)
-                                            }
-                                            dragStart = null
-                                            dragEnd = null
-                                        },
-                                    ) {
-                                        Text(
-                                            if (captureInFlight) stringResource(ReaderR.string.reader_capture_saving)
-                                            else stringResource(ReaderR.string.reader_capture_save),
-                                        )
-                                    }
-                                    TextButton(onClick = { onSetCaptureMode(CaptureMode.NONE) }) {
-                                        Text(stringResource(ReaderR.string.reader_capture_cancel))
-                                    }
-                                }
+                                AreaSelectOverlay(
+                                    saving = captureInFlight,
+                                    contentHeightPx = displaySize.height,
+                                    onSave = { rect -> onSaveAreaCrop(page, rect) },
+                                    onCancel = { onSetCaptureMode(CaptureMode.NONE) },
+                                    modifier = Modifier.matchParentSize(),
+                                )
                             }
                             // Tap zones live inside the scrollable content: a vertical
                             // drag anywhere scrolls, a tap still turns the page.
@@ -1294,6 +1265,103 @@ private fun SearchSheet(
 }
 
 /**
+ * Issue #9 (shared): drag-to-select rectangle overlay used by both the PDF page
+ * (crop re-rendered at ≥ 2×, F9.5) and the EPUB container view (captured at
+ * screen resolution — the documented F9.5 limitation). Reports the selection as
+ * a [NormRect] in the overlay's own coordinate space; the owner maps it to
+ * page/view space via [contentHeightPx] when the two differ.
+ */
+@Composable
+private fun AreaSelectOverlay(
+    saving: Boolean,
+    onSave: (NormRect) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentHeightPx: Int = 0,
+) {
+    var dragStart by remember { mutableStateOf<Offset?>(null) }
+    var dragEnd by remember { mutableStateOf<Offset?>(null) }
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    Box(modifier.onSizeChanged { overlaySize = it }) {
+        Canvas(
+            Modifier
+                .matchParentSize()
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            dragStart = offset
+                            dragEnd = offset
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            dragEnd = change.position
+                        },
+                    )
+                },
+        ) {
+            val start = dragStart
+            val end = dragEnd
+            if (start != null && end != null) {
+                drawRect(
+                    color = Color(AREA_TINT_ARGB),
+                    topLeft = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
+                    size = Size(
+                        kotlin.math.abs(end.x - start.x),
+                        kotlin.math.abs(end.y - start.y),
+                    ),
+                )
+                drawRect(
+                    color = Color(AREA_BORDER_ARGB),
+                    topLeft = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
+                    size = Size(
+                        kotlin.math.abs(end.x - start.x),
+                        kotlin.math.abs(end.y - start.y),
+                    ),
+                    style = Stroke(AREA_BORDER_WIDTH),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TextButton(
+                enabled = !saving && dragStart != null && dragEnd != null,
+                onClick = {
+                    val start = dragStart ?: return@TextButton
+                    val end = dragEnd ?: return@TextButton
+                    val w = overlaySize.width.coerceAtLeast(1).toFloat()
+                    // y normalizes over the owner's content height when given (the
+                    // PDF image rect), else over this overlay's own height (EPUB:
+                    // overlay covers the container exactly).
+                    val h = (if (contentHeightPx > 0) contentHeightPx else overlaySize.height)
+                        .coerceAtLeast(1).toFloat()
+                    val rect = NormRect(
+                        l = (minOf(start.x, end.x) / w).coerceIn(0f, 1f),
+                        t = (minOf(start.y, end.y) / h).coerceIn(0f, 1f),
+                        r = (maxOf(start.x, end.x) / w).coerceIn(0f, 1f),
+                        b = (maxOf(start.y, end.y) / h).coerceIn(0f, 1f),
+                    )
+                    onSave(rect)
+                    dragStart = null
+                    dragEnd = null
+                },
+            ) {
+                Text(
+                    if (saving) stringResource(ReaderR.string.reader_capture_saving)
+                    else stringResource(ReaderR.string.reader_capture_save),
+                )
+            }
+            TextButton(onClick = onCancel) {
+                Text(stringResource(ReaderR.string.reader_capture_cancel))
+            }
+        }
+    }
+}
+
+/**
  * F4/N6: native container filled by the engine's reader host. Installs once per
  * container view — rotation (and any engine rebuild) produces a new container id,
  * so a stale fragment is handed back to the engine to re-install instead of staying
@@ -1306,13 +1374,14 @@ private fun EngineReaderContainer(
     readerHost: com.example.readflow.document.ReaderFragmentHost,
     animatedPageTurns: Boolean,
     modifier: Modifier = Modifier,
+    onContainerCreated: (android.widget.FrameLayout) -> Unit = {},
 ) {
     val view = LocalView.current
     AndroidView(
         factory = { ctx ->
             android.widget.FrameLayout(ctx).apply {
                 id = android.view.View.generateViewId()
-            }
+            }.also(onContainerCreated)
         },
         update = { container ->
             if (readerHost.installedContainerId != container.id) {

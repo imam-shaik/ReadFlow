@@ -46,5 +46,6 @@
     <string name="reader_capture_save">Save</string>
     <string name="reader_capture_cancel">Cancel</string>
     <string name="reader_capture_saving">Saving…</string>
+    <string name="reader_attach_image">Attach image</string>
     <string name="reader_toc_entry_blank">Untitled section</string>
 </resources>

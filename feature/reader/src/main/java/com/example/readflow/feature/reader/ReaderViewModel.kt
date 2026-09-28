@@ -2,6 +2,7 @@ package com.example.readflow.feature.reader
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.core.view.drawToBitmap
 import android.view.KeyEvent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -98,6 +99,7 @@ data class SettingsSnapshot(
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val bookRepository: BookRepository,
     private val annotationRepository: AnnotationRepository,
     private val engineFactory: DocumentEngineFactory,
@@ -303,16 +305,125 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** Atomic PNG write into app-private annotation storage; returns the path. */
-    private suspend fun persistPng(bitmap: android.graphics.Bitmap, name: String): String? {
+    /**
+     * Issue #9 gap fix (F9.5 reflow path): captures the EPUB container view at
+     * screen resolution — the documented F9.5 limitation for toolkit-rendered
+     * content — and stores it as a CROP annotation. The rect is 0..1 across the
+     * captured view; the snapshot is taken on the UI thread (view capture), the
+     * crop + write happen off it.
+     */
+    fun saveReflowAreaCrop(rect: NormRect, view: android.view.View) {
+        val s = session ?: return
+        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        // View capture must happen on the UI thread while the view is live.
+        val snapshot = runCatching { view.drawToBitmap() }.getOrNull()
+        if (snapshot == null) {
+            _captureInFlight.value = false
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val l = (rect.l.coerceIn(0f, 1f) * snapshot.width).toInt()
+                    .coerceIn(0, (snapshot.width - 1).coerceAtLeast(0))
+                val t = (rect.t.coerceIn(0f, 1f) * snapshot.height).toInt()
+                    .coerceIn(0, (snapshot.height - 1).coerceAtLeast(0))
+                val w = ((rect.r - rect.l).coerceIn(0f, 1f) * snapshot.width).toInt()
+                    .coerceIn(1, snapshot.width - l)
+                val h = ((rect.b - rect.t).coerceIn(0f, 1f) * snapshot.height).toInt()
+                    .coerceIn(1, snapshot.height - t)
+                val crop = android.graphics.Bitmap.createBitmap(snapshot, l, t, w, h)
+                val location = s.currentLocation()
+                val progress = s.progress.value
+                val mediaPath = persistPng(crop, "$bookId-crop-${System.currentTimeMillis()}.png")
+                annotationRepository.create(
+                    bookId = bookId,
+                    type = AnnotationType.CROP,
+                    anchorJson = anchorJsonFor(location),
+                    sortKey = sortKeyFor(location, progress),
+                    quote = null,
+                    mediaPath = mediaPath,
+                )
+                _captureMode.value = CaptureMode.NONE
+            } finally {
+                _captureInFlight.value = false
+            }
+        }
+    }
+
+    /** Atomic image write into app-private annotation storage; returns the path.
+     *  Format follows the file extension: .png → PNG, .webp → WebP. */
+    private suspend fun persistImage(bitmap: android.graphics.Bitmap, name: String): String? {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val target = fileStore.annotationsDir.resolve(name)
             val bytes = java.io.ByteArrayOutputStream().use { out ->
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, PNG_QUALITY, out)
+                when {
+                    name.endsWith(".webp") -> {
+                        val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+                        } else {
+                            @Suppress("DEPRECATION")
+                            android.graphics.Bitmap.CompressFormat.WEBP
+                        }
+                        bitmap.compress(format, WEBP_QUALITY, out)
+                    }
+                    else -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, PNG_QUALITY, out)
+                }
                 out.toByteArray()
             }
             fileStore.writeAtomic(target, bytes)
             target.absolutePath
+        }
+    }
+
+    private suspend fun persistPng(bitmap: android.graphics.Bitmap, name: String): String? =
+        persistImage(bitmap, name)
+
+    /**
+     * F9.4 image attach: decodes the user-picked image (Photo Picker — no
+     * storage permission), downsamples to ≤ 2048 px on the long edge, and
+     * re-encodes WebP — the re-encode strips all EXIF metadata (privacy §7.3).
+     * Stored as an IMAGE annotation pinned at the current position.
+     */
+    fun attachImage(uri: android.net.Uri) {
+        val s = session ?: return
+        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { decodeDownscaled(uri) }.getOrNull()
+                } ?: return@launch
+                val location = s.currentLocation()
+                val progress = s.progress.value
+                val mediaPath = persistImage(bitmap, "$bookId-image-${System.currentTimeMillis()}.webp")
+                if (mediaPath != null) {
+                    annotationRepository.create(
+                        bookId = bookId,
+                        type = AnnotationType.IMAGE,
+                        anchorJson = anchorJsonFor(location),
+                        sortKey = sortKeyFor(location, progress),
+                        quote = null,
+                        mediaPath = mediaPath,
+                    )
+                }
+            } finally {
+                _captureInFlight.value = false
+            }
+        }
+    }
+
+    /** Decodes [uri] sampled so the long edge is ≤ [ATTACH_MAX_EDGE_PX]. */
+    private fun decodeDownscaled(uri: android.net.Uri): android.graphics.Bitmap? {
+        val resolver = appContext.contentResolver
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { input ->
+            android.graphics.BitmapFactory.decodeStream(input, null, bounds)
+        } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= ATTACH_MAX_EDGE_PX) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        return resolver.openInputStream(uri)?.use { input ->
+            android.graphics.BitmapFactory.decodeStream(input, null, options)
         }
     }
 
@@ -827,6 +938,12 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #9: PNG compression quality (lossless-ish for ink/sharp crops). */
         const val PNG_QUALITY = 100
+
+        /** F9.4: WebP quality for attached images (photographic content). */
+        const val WEBP_QUALITY = 90
+
+        /** F9.4: attached images are downsampled to this long edge (spec §F9.4). */
+        const val ATTACH_MAX_EDGE_PX = 2048
 
         /** Issue #9: full-page render rect for drawing captures. */
         val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)

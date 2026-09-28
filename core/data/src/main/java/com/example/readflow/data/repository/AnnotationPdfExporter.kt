@@ -1,5 +1,7 @@
 package com.example.readflow.data.repository
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -108,6 +110,30 @@ class AnnotationPdfExporter @Inject constructor() {
                     annotation.noteText?.takeIf { it.isNotBlank() }?.let { note ->
                         draw(note, bodyPaint(), BODY_LINE_SPACING)
                     }
+                    // Audit gap fix: drawings and area screenshots are part of the
+                    // annotation record — the export embeds them (fit to page width,
+                    // aspect kept) instead of silently dropping the visual.
+                    annotation.mediaPath?.let { path ->
+                        val bitmap = decodeBounded(path)
+                        if (bitmap != null) {
+                            val imageHeight =
+                                bitmap.height * (PAGE_WIDTH - PAGE_SIDE_PADDING * 2) / bitmap.width
+                            ensureRoom(imageHeight)
+                            canvas!!.drawBitmap(
+                                bitmap,
+                                null,
+                                android.graphics.RectF(
+                                    PAGE_SIDE_PADDING,
+                                    cursorY,
+                                    PAGE_WIDTH - PAGE_SIDE_PADDING,
+                                    cursorY + imageHeight,
+                                ),
+                                null,
+                            )
+                            cursorY += imageHeight + SECTION_GAP
+                            bitmap.recycle()
+                        }
+                    }
                     cursorY += SECTION_GAP
                 }
             }
@@ -132,6 +158,21 @@ class AnnotationPdfExporter @Inject constructor() {
     /** Subtitle line: count marker, mirroring the Markdown/JSON export headers. */
     private fun extractedLine(items: List<Annotation>): String =
         "${items.size} annotations · exported from ReadFlow"
+
+    /**
+     * Decodes an annotation image bounded to the page width — a huge capture is
+     * downsampled at decode time (inSampleSize), never loaded at full size.
+     */
+    private fun decodeBounded(path: String): Bitmap? {
+        val file = File(path)
+        if (!file.exists()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= PAGE_WIDTH) sample *= 2
+        return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
 
     private fun titlePaint() = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
