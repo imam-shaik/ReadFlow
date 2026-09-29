@@ -88,9 +88,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -121,6 +125,7 @@ import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.feature.reader.CaptureMode
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.theme.Motion
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
 import com.example.readflow.ui.theme.readerColors
@@ -281,6 +286,7 @@ fun ReaderScreen(
             onOpenAnnotations = { onOpenAnnotations(viewModel.bookId) },
             onSpeedRead = { onSpeedRead(viewModel.bookId) },
             onKeyEvent = viewModel::onKeyEvent,
+            onUserActivity = viewModel::onUserActivity,
             renderPage = viewModel::renderPage,
             readerHost = viewModel.readerHost,
             animatedPageTurns = !current.settings.reduceMotion,
@@ -449,6 +455,7 @@ private fun ReadyReader(
     onOpenAnnotations: () -> Unit,
     onSpeedRead: () -> Unit,
     onKeyEvent: (KeyEvent) -> Boolean,
+    onUserActivity: () -> Unit,
     renderPage: suspend (Int, Float) -> android.graphics.Bitmap?,
     readerHost: com.example.readflow.document.ReaderFragmentHost?,
     animatedPageTurns: Boolean,
@@ -564,7 +571,16 @@ private fun ReadyReader(
         modifier = Modifier
             .focusRequester(focusRequester)
             .focusable()
-            .onPreviewKeyEvent { onKeyEvent(it.nativeKeyEvent) },
+            .onPreviewKeyEvent { onKeyEvent(it.nativeKeyEvent) }
+            // F10 idle auto-pause: any pointer presence counts as reading
+            // activity. The Initial pass observes touches even where child
+            // handlers (ink, scroll, tap zones) consume them; the VM debounces.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    onUserActivity()
+                }
+            },
         containerColor = background,
         topBar = {
             if (chromeVisible) {
@@ -762,8 +778,19 @@ private fun ReadyReader(
                             color = content,
                         )
                     }
+                    // F8: progress animates on the standard token; reduced-motion
+                    // snaps instantly instead.
+                    val animatedFraction by animateFloatAsState(
+                        targetValue = progress.fraction,
+                        animationSpec = if (settings.reduceMotion) {
+                            snap()
+                        } else {
+                            tween(durationMillis = Motion.STANDARD_MS)
+                        },
+                        label = "readingProgress",
+                    )
                     LinearProgressIndicator(
-                        progress = { progress.fraction },
+                        progress = { animatedFraction },
                         color = content,
                         trackColor = content.copy(alpha = PROGRESS_TRACK_ALPHA),
                         modifier = Modifier

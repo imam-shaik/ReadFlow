@@ -4,6 +4,7 @@ import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.DailyStatDao
 import com.example.readflow.data.local.SessionDao
 import com.example.readflow.data.local.SessionEntity
+import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.DailyStat
 import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.ReadingPace
@@ -23,9 +24,10 @@ import kotlinx.coroutines.sync.withLock
  * One active session at a time (the reader is single-instance); deltas are flushed
  * periodically so process death loses at most one flush interval.
  *
- * F10: active time excludes idle gaps longer than [IDLE_TIMEOUT_MS]; the words-read
- * estimate uses the book's real words-per-page density reported by the reader; the
- * session row stores an [SessionEntity.avgWpm] that feeds the F6 rolling-pace label.
+ * F10 idle auto-pause: active time is the union of `[interaction,
+ * interaction + IDLE_TIMEOUT_MS)` windows ([ActiveTimeLedger]). The reader reports
+ * interactions via [onActivity]; periodic flushes settle the ledger — flush cadence
+ * and wall-clock absence never inflate active time.
  */
 @Singleton
 class SessionRecorder @Inject constructor(
@@ -62,8 +64,12 @@ class SessionRecorder @Inject constructor(
     @Volatile
     private var wordsPerPage: Double = WORDS_PER_PAGE_FALLBACK
 
+    /** F10: idle-paused active-time ledger; guarded by [mutex] like [active]. */
+    private var ledger: ActiveTimeLedger = ActiveTimeLedger.startedAt(0L)
+
     suspend fun start(bookId: String) = mutex.withLock {
         endLocked()
+        ledger = ActiveTimeLedger.startedAt(System.currentTimeMillis())
         val today = GoalEngine.today()
         val now = System.currentTimeMillis()
         val session = ActiveSession(
@@ -110,14 +116,17 @@ class SessionRecorder @Inject constructor(
         ReadingPace.rollingWpm(sessionDao.recentWpms(ReadingPace.WINDOW_SESSIONS))
 
     /**
-     * F10 idle auto-pause (spec: pause after 90 s without interaction): the reader
-     * calls this on every user interaction; the next flush then caps any preceding
-     * idle gap at [IDLE_TIMEOUT_MS] so wall-clock absence never inflates active time.
+     * F10 idle auto-pause: the reader reports every user interaction here. The
+     * ledger extends the active window and the flush settles it — cheap, O(1),
+     * and safe to call at interaction frequency (debounced upstream).
      */
     fun onActivity() {
-        // No state change needed here: flushLocked() caps the gap. Kept as an explicit
-        // hook so the reader can later debounce write-backs cheaply.
-        appScope.launch { flush() }
+        appScope.launch {
+            mutex.withLock {
+                ledger = ledger.onActivity(System.currentTimeMillis())
+                flushLocked()
+            }
+        }
     }
 
     /** Writes accumulated deltas into daily stats (idempotent when idle). */
@@ -166,11 +175,13 @@ class SessionRecorder @Inject constructor(
     private suspend fun flushLocked(): Written {
         val session = active ?: return Written(0, 0)
         val now = System.nanoTime()
-        val rawDeltaMs = ((now - session.lastNanos) / 1_000_000L).coerceAtLeast(0)
         session.lastNanos = now
-        // F10: a gap longer than the idle timeout means the user left — count only
-        // the timeout as active time, never the whole gap.
-        val deltaMs = rawDeltaMs.coerceAtMost(IDLE_TIMEOUT_MS)
+        // F10: settle the idle-paused active-time ledger — active time is the
+        // union of [interaction, interaction + IDLE_TIMEOUT_MS) windows, so
+        // wall-clock absence and flush cadence never inflate the count.
+        val (updatedLedger, activeDeltaMs) = ledger.creditUntil(now / 1_000_000L)
+        ledger = updatedLedger
+        val deltaMs = activeDeltaMs
         session.accumulatedMs += deltaMs
         val pages = session.pagesSinceFlush
         session.pagesSinceFlush = 0
@@ -227,9 +238,6 @@ class SessionRecorder @Inject constructor(
     companion object {
         const val MODE_PAGE = "PAGE"
         const val AUTO_FLUSH_INTERVAL_MS = 30_000L
-
-        /** F10 idle auto-pause: gaps longer than this are not active time. */
-        const val IDLE_TIMEOUT_MS = 90_000L
 
         /** WPM needs a real session: at least this long and this many words. */
         const val MIN_SESSION_FOR_WPM_MS = 60_000L

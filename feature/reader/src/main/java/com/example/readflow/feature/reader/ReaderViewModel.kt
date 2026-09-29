@@ -18,6 +18,7 @@ import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TocItem
+import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.AppError
@@ -143,6 +144,7 @@ class ReaderViewModel @Inject constructor(
     private var session: DocumentSession? = null
     private var progressJob: Job? = null
     private var flushJob: Job? = null
+    private var lastActivityReportAt: Long = 0L
 
     /**
      * WS-7.3: small in-memory page window (current ±2); the rest streams on demand.
@@ -961,8 +963,28 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** F10 idle auto-pause: any user interaction re-arms the active-time clock. */
-    fun onUserActivity() = sessionRecorder.onActivity()
+    /**
+     * F10 idle auto-pause: any user interaction re-arms the active-time clock.
+     * Debounced so gesture-frequency reporting never becomes a write storm, and
+     * the time-left estimate re-samples the rolling median at a coarse cadence.
+     */
+    fun onUserActivity() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActivityReportAt < ActiveTimeLedger.IDLE_TIMEOUT_MS / ACTIVITY_REPORT_DIVISOR) return
+        lastActivityReportAt = now
+        sessionRecorder.onActivity()
+        refreshPaceEstimate()
+    }
+
+    /** F6: re-samples the rolling median at the coarse [onUserActivity] cadence. */
+    private fun refreshPaceEstimate() {
+        viewModelScope.launch {
+            estimatedWpm = sessionRecorder.rollingWpm()
+            (_state.value as? ReaderUiState.Ready)?.let { ready ->
+                _state.value = ready.copy(estimatedWpm = estimatedWpm)
+            }
+        }
+    }
 
     fun previousPage() = step(-1)
 
@@ -1059,17 +1081,24 @@ class ReaderViewModel @Inject constructor(
     /** Volume keys turn pages (WS-9.5); returns true when the key was consumed. */
     fun onKeyEvent(event: KeyEvent): Boolean {
         val settings = (_state.value as? ReaderUiState.Ready)?.settings ?: return false
-        if (!settings.volumeKeyTurn) return false
         if (event.action != KeyEvent.ACTION_DOWN) return false
         return when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                if (settings.leftHanded) nextPage() else previousPage()
-                true
-            }
-            KeyEvent.KEYCODE_VOLUME_UP -> {
-                if (settings.leftHanded) previousPage() else nextPage()
-                true
-            }
+            KeyEvent.KEYCODE_VOLUME_DOWN ->
+                if (settings.volumeKeyTurn) {
+                    if (settings.leftHanded) nextPage() else previousPage()
+                    onUserActivity()
+                    true
+                } else {
+                    false // setting off: let the system handle volume normally
+                }
+            KeyEvent.KEYCODE_VOLUME_UP ->
+                if (settings.volumeKeyTurn) {
+                    if (settings.leftHanded) previousPage() else nextPage()
+                    onUserActivity()
+                    true
+                } else {
+                    false
+                }
             else -> false
         }
     }
@@ -1103,6 +1132,9 @@ class ReaderViewModel @Inject constructor(
 
         /** D14: longest a moving session may go without a position write. */
         const val PERSIST_MAX_INTERVAL_MS = 15_000L
+
+        /** F10: activity reports are debounced to idle-timeout / this divisor (30 s). */
+        const val ACTIVITY_REPORT_DIVISOR = 3
 
         /** WS-7: in-page scroll is published in 5 % steps — bounds recomposition. */
         const val SCROLL_FRACTION_STEPS = 20

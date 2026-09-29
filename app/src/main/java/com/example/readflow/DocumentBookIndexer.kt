@@ -47,14 +47,25 @@ class DocumentBookIndexer @Inject constructor(
                     ?: return@runCatching false
                 session.use { opened ->
                     val totalPages = opened.progress.value.totalPages.takeIf { it > 0 }
-                    val window = opened.textWindow(ReadingLocation.Pdf(page = 0), TEXT_PROBE_CHARS)
-                    val words = window.text.split(WORD_SPLIT)
+                    // F10: sample from the session's own current position (PDF page 0,
+                    // reflow start) so the walk works format-agnostically.
+                    val start = opened.currentLocation()
+                    val window = opened.textWindow(start, TEXT_PROBE_CHARS)
+                    val sampledWords = window.text.split(WORD_SPLIT)
                         .count { it.isNotBlank() }
                         .takeIf { it > 0 }
+                    // Scale the sampled density to the fraction of the document the
+                    // window covered (PDF: pages / totalPages; reflow: progression
+                    // delta). Null when the document has no measurable text layer —
+                    // the recorder then falls back to the default words-per-page.
+                    val totalWords = sampledWords?.let { words ->
+                        val covered = fractionCovered(start, window.next, totalPages)
+                        estimateTotalWords(words, covered)
+                    }
                     bookRepository.updateIndex(
                         id = book.id,
                         totalPages = totalPages,
-                        totalWords = words,
+                        totalWords = totalWords,
                         state = IndexState.READY.name,
                     )
                     true
@@ -91,5 +102,30 @@ class DocumentBookIndexer @Inject constructor(
 
         /** Word splitter for the probed text. */
         val WORD_SPLIT = Regex("\\s+")
+
+        /**
+         * Fraction of the document covered by the sampled window: PDF by pages,
+         * reflow by the progression carried in the walk's end location.
+         */
+        fun fractionCovered(start: ReadingLocation, next: ReadingLocation?, totalPages: Int?): Double {
+            val end = next ?: return 1.0 // walk reached the document end
+            return when {
+                start is ReadingLocation.Pdf && end is ReadingLocation.Pdf -> {
+                    val pages = totalPages?.takeIf { it > 0 } ?: return 0.0
+                    ((end.page - start.page).coerceAtLeast(1)).toDouble() / pages
+                }
+                start is ReadingLocation.Reflow && end is ReadingLocation.Reflow ->
+                    (end.totalProgression - start.totalProgression).toDouble().coerceIn(0.01, 1.0)
+                else -> 0.0
+            }
+        }
+
+        /** Scaled estimate; null unless the coverage is measurable. */
+        fun estimateTotalWords(sampledWords: Int, coveredFraction: Double): Int? =
+            if (coveredFraction > 0.0) {
+                (sampledWords / coveredFraction).toInt().coerceAtLeast(0)
+            } else {
+                null
+            }
     }
 }
