@@ -30,6 +30,7 @@ import com.example.readflow.feature.annotations.AnnotationsScreen
 import com.example.readflow.feature.goals.GoalDetailScreen
 import com.example.readflow.feature.goals.GoalsScreen
 import com.example.readflow.feature.goals.StatsScreen
+import com.example.readflow.feature.library.BookDetailScreen
 import com.example.readflow.feature.library.LibraryScreen
 import com.example.readflow.feature.reader.ReaderScreen
 import com.example.readflow.feature.settings.SettingsScreen
@@ -57,10 +58,12 @@ private object Routes {
     const val ANNOTATIONS = "annotations/{bookId}"
     const val SPEED = "speed/{bookId}"
     const val GOAL_DETAIL = "goal/{goalId}"
+    const val BOOK_DETAIL = "book/{bookId}"
     fun reader(bookId: String) = "reader/$bookId"
     fun annotations(bookId: String) = "annotations/$bookId"
     fun speed(bookId: String) = "speed/$bookId"
     fun goalDetail(goalId: String) = "goal/$goalId"
+    fun bookDetail(bookId: String) = "book/$bookId"
 }
 
 @Composable
@@ -110,6 +113,16 @@ fun AppNavHost() {
         ) {
             composable(Routes.LIBRARY) {
                 LibraryScreen(
+                    onOpenBook = { bookId -> navController.navigate(Routes.reader(bookId)) },
+                    onOpenBookDetail = { bookId -> navController.navigate(Routes.bookDetail(bookId)) },
+                )
+            }
+            composable(
+                route = Routes.BOOK_DETAIL,
+                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+            ) {
+                BookDetailScreen(
+                    onBack = { navController.popBackStack() },
                     onOpenBook = { bookId -> navController.navigate(Routes.reader(bookId)) },
                 )
             }

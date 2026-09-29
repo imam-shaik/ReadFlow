@@ -1,0 +1,142 @@
+package com.example.readflow.feature.library
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.worker.BookCoverRegenerator
+import com.example.readflow.model.Book
+import com.example.readflow.model.Collection
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/**
+ * C.1: everything the detail route shows — full metadata, reading progress,
+ * favourite, cover regeneration, collection membership and the undoable removal.
+ */
+data class BookDetailUiState(
+    val book: Book? = null,
+    val collections: List<CollectionMembership> = emptyList(),
+    val missing: Boolean = false,
+    val undoPending: Boolean = false,
+)
+
+/** A collection with this book's membership flag baked in for the checkbox UI. */
+data class CollectionMembership(
+    val id: String,
+    val name: String,
+    val contains: Boolean,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class BookDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val bookRepository: BookRepository,
+    private val coverRegenerator: BookCoverRegenerator,
+) : ViewModel() {
+
+    private val bookId: String = checkNotNull(savedStateHandle[ARG_BOOK_ID])
+
+    private val removed = MutableStateFlow(false)
+    private val undoable = MutableStateFlow(false)
+
+    /** Per-collection membership flows, flat-mapped into one list flow. */
+    private val membershipsFlow: kotlinx.coroutines.flow.Flow<List<Pair<String, Boolean>>> =
+        bookRepository.observeCollections()
+            .map { collections -> collections.map { it.id } }
+            .map { ids ->
+                combine(ids.map { id -> bookRepository.observeBookIdsOfCollection(id).map { members -> id to (bookId in members) } }) {
+                    it.toList()
+                }
+            }
+            .flatMapLatest { it }
+
+    val uiState: StateFlow<BookDetailUiState> = combine(
+        bookRepository.observeLibrary().map { books -> books.firstOrNull { it.id == bookId } },
+        bookRepository.observeCollections(),
+        membershipsFlow,
+        combine(removed, undoable) { r, u -> r to u },
+    ) { book, collections, memberships, undoState ->
+        val (isRemoved, canUndo) = undoState
+        val containsById = memberships.toMap()
+        BookDetailUiState(
+            book = book,
+            collections = collections.map { collection ->
+                CollectionMembership(
+                    id = collection.id,
+                    name = collection.name,
+                    contains = containsById[collection.id] ?: false,
+                )
+            },
+            missing = book == null && isRemoved,
+            undoPending = canUndo,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_TIMEOUT_MS), BookDetailUiState())
+
+    fun toggleFavorite() {
+        val book = uiState.value.book ?: return
+        viewModelScope.launch { bookRepository.setFavorite(book.id, !book.favorite) }
+    }
+
+    /** F2: re-render the cover through the :app pipeline. */
+    fun regenerateCover() {
+        viewModelScope.launch { coverRegenerator.regenerateFor(bookId) }
+    }
+
+    fun addTo(collectionId: String) {
+        viewModelScope.launch { bookRepository.addBookToCollection(collectionId, bookId) }
+    }
+
+    fun removeFrom(collectionId: String) {
+        viewModelScope.launch { bookRepository.removeBookFromCollection(collectionId, bookId) }
+    }
+
+    fun createCollectionAndAdd(name: String) {
+        viewModelScope.launch {
+            val created = bookRepository.createCollection(name) ?: return@launch
+            bookRepository.addBookToCollection(created.id, bookId)
+        }
+    }
+
+    /**
+     * C.1 removal: soft delete so Undo stays possible; the notes choice decides
+     * the fate of annotations at purge time (captured for the purge worker via
+     * the removal record — kept with the same semantics as the library dialog).
+     */
+    fun remove(deleteNotes: Boolean) {
+        viewModelScope.launch {
+            bookRepository.removeBook(bookId, deleteNotes)
+            removed.value = true
+            undoable.value = true
+        }
+    }
+
+    /** Undo restores the book; the screen refreshes from Room. */
+    fun undoRemoval() {
+        undoable.value = false
+        viewModelScope.launch {
+            bookRepository.restoreBook(bookId)
+            removed.value = false
+        }
+    }
+
+    fun consumeUndo() {
+        undoable.value = false
+    }
+
+    companion object {
+        const val ARG_BOOK_ID = "bookId"
+
+        const val SUBSCRIBED_TIMEOUT_MS = 5_000L
+    }
+}

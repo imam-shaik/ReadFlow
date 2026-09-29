@@ -30,11 +30,29 @@ class CoverGenerator @Inject constructor(
     private val bookRepository: BookRepository,
     private val fileStore: FileStore,
     private val engineFactory: DocumentEngineFactory,
-) {
+) : com.example.readflow.data.worker.BookCoverRegenerator {
 
     /** Renders and persists a thumbnail for [book] when it has none. Idempotent. */
     suspend fun generateIfMissing(book: Book) {
         if (book.coverPath != null) return
+        withContext(Dispatchers.IO) {
+            try {
+                renderAndPersist(book)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Cosmetic: the book stays coverless and the next pass retries.
+            }
+        }
+    }
+
+    /**
+     * F2 (Wave C): explicit regeneration — clears the stored cover first so the
+     * render is not skipped, then re-renders for the book's current state.
+     */
+    override suspend fun regenerateFor(bookId: String) {
+        val book = bookRepository.get(bookId) ?: return
+        bookRepository.clearCover(bookId)
         withContext(Dispatchers.IO) {
             try {
                 renderAndPersist(book)

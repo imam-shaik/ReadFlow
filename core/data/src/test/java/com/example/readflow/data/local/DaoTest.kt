@@ -340,4 +340,43 @@ class DaoTest {
         // Re-opening a finished book must not flip it back to READING.
         assertEquals("COMPLETED", db.bookDao().getById("b1")!!.status)
     }
+
+    // ---- F1.6 (Wave C): soft delete / undo / purge ---------------------------
+
+    @Test
+    fun book_soft_delete_restore_and_expiry() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().softDelete("b1", deletedAt = 100L, purgeNotes = true)
+
+        // Removed books never surface in the library flow.
+        assertTrue(db.bookDao().observeAll().first().isEmpty())
+        assertEquals(100L, db.bookDao().getById("b1")!!.deletedAt)
+        assertTrue(db.bookDao().expiredSoftDeleted(cutoff = 200L).map { it.id } == listOf("b1"))
+
+        // Undo restores the exact row.
+        db.bookDao().restore("b1")
+        assertEquals(1, db.bookDao().observeAll().first().size)
+        assertNull(db.bookDao().getById("b1")!!.deletedAt)
+    }
+
+    @Test
+    fun book_soft_delete_hides_from_search_indexing_and_covers() = runTest {
+        db.bookDao().insert(book("b1", "Alpha"))
+        db.bookDao().softDelete("b1", deletedAt = 1L, purgeNotes = false)
+
+        assertTrue(db.bookDao().search("Alpha").first().isEmpty())
+        // A removed PENDING book must never be re-indexed or re-covered.
+        db.bookDao().updateIndex("b1", totalPages = null, totalWords = null, state = IndexState.PENDING.name)
+        assertTrue(db.bookDao().pendingIndex().isEmpty())
+        assertTrue(db.bookDao().coverless().isEmpty())
+    }
+
+    @Test
+    fun book_soft_delete_is_one_way_until_restore() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.bookDao().softDelete("b1", deletedAt = 10L, purgeNotes = true)
+        // Double-delete must not overwrite the original marker.
+        db.bookDao().softDelete("b1", deletedAt = 99L, purgeNotes = false)
+        assertEquals(10L, db.bookDao().getById("b1")!!.deletedAt)
+    }
 }

@@ -42,6 +42,20 @@ data class BookEntity(
     val indexProgress: Int?,
     /** WS-6.3: total books in the current indexing pass. */
     val indexProgressTotal: Int?,
+    /**
+     * F1.6 (Wave C): soft-delete marker — non-null from the removal moment until
+     * the purge worker hard-deletes the row after the Undo window. Kept out of
+     * every user-facing query; nullable + SQL default so old backups restore.
+     */
+    @ColumnInfo(defaultValue = "NULL")
+    val deletedAt: Long? = null,
+    /**
+     * F1.6: the user's notes choice captured at removal time — true = purge the
+     * book's annotations and media with it; false = keep the notes archive.
+     * Read by the purge worker when the window expires.
+     */
+    @ColumnInfo(defaultValue = "1")
+    val purgeNotes: Boolean = true,
 )
 
 @Serializable

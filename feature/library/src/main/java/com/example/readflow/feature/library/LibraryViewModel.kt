@@ -10,6 +10,7 @@ import com.example.readflow.data.worker.IndexScheduler
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
+import com.example.readflow.model.Collection
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -38,6 +40,11 @@ data class LibraryUiState(
     val statusFilter: LibraryFilter.StatusFilter = LibraryFilter.StatusFilter.ALL,
     val selectedIds: Set<String> = emptySet(),
     val gridView: Boolean = false,
+    /** F1.6 (Wave C): set while an undoable removal is showing. */
+    val undoPending: Boolean = false,
+    /** C.3: collections for the filter menu; null id = no collection filter. */
+    val collections: List<Collection> = emptyList(),
+    val collectionFilterId: String? = null,
 )
 
 /** Outcome roll-up for a batch import (F1.2). */
@@ -47,6 +54,12 @@ data class ImportSummary(
     val failures: List<String>,
 )
 
+/** F1.6 (Wave C): a removal that can still be undone. */
+data class UndoableRemoval(
+    val bookIds: List<String>,
+    val deleteNotes: Boolean,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
@@ -54,13 +67,27 @@ class LibraryViewModel @Inject constructor(
     private val importIntentBus: ImportIntentBus,
     private val indexScheduler: IndexScheduler,
     private val settingsRepository: SettingsRepository,
+    private val coverRegenerator: com.example.readflow.data.worker.BookCoverRegenerator,
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
 
-    private val booksFlow = queryFlow.flatMapLatest { q ->
-        if (q.isBlank()) bookRepository.observeLibrary() else bookRepository.observeSearch(q)
-    }.catch { emit(emptyList()) }
+    /** C.3: active collection filter (null = whole library). */
+    private val collectionFilterId = MutableStateFlow<String?>(null)
+
+    private val booksFlow = combine(queryFlow, collectionFilterId) { q, cid -> q to cid }
+        .flatMapLatest { (q, cid) ->
+            val base = if (q.isBlank()) bookRepository.observeLibrary() else bookRepository.observeSearch(q)
+            if (cid == null) {
+                base
+            } else {
+                bookRepository.observeBookIdsOfCollection(cid).combine(base) { members, books ->
+                    val memberSet = members.toSet()
+                    books.filter { it.id in memberSet }
+                }
+            }
+        }
+        .catch { emit(emptyList()) }
 
     private val _importInFlight = MutableStateFlow(false)
     private val _message = MutableStateFlow<String?>(null)
@@ -69,6 +96,9 @@ class LibraryViewModel @Inject constructor(
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _gridView = MutableStateFlow(false)
 
+    /** F1.6 (Wave C): the current undoable removal, if any. */
+    private val pendingUndo = MutableStateFlow<UndoableRemoval?>(null)
+
     /** Issue #1: import run this session saw go live, and the run last summarised. */
     private var importRunSeenRunning: java.util.UUID? = null
     private var importSummaryShownFor: java.util.UUID? = null
@@ -76,7 +106,8 @@ class LibraryViewModel @Inject constructor(
     val uiState: StateFlow<LibraryUiState> =
         combine(
             queryFlow, booksFlow, _importInFlight, _message, _importSummary,
-            selection, _selectedIds, _gridView,
+            selection, _selectedIds, _gridView, pendingUndo,
+            bookRepository.observeCollections(), collectionFilterId,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val books = values[1] as List<Book>
@@ -84,6 +115,10 @@ class LibraryViewModel @Inject constructor(
             val sel = values[5] as LibraryFilter.Selection
             @Suppress("UNCHECKED_CAST")
             val selectedIds = values[6] as Set<String>
+            @Suppress("UNCHECKED_CAST")
+            val undo = values[8] as UndoableRemoval?
+            @Suppress("UNCHECKED_CAST")
+            val collections = values[9] as List<Collection>
             val query = values[0] as String
             LibraryUiState(
                 query = query,
@@ -100,6 +135,9 @@ class LibraryViewModel @Inject constructor(
                 statusFilter = sel.status,
                 selectedIds = selectedIds,
                 gridView = values[7] as Boolean,
+                undoPending = undo != null,
+                collections = collections,
+                collectionFilterId = values[10] as String?,
             )
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
@@ -181,6 +219,11 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setGridView(grid) }
     }
 
+    /** C.3: filter the grid to one collection (null = whole library). */
+    fun setCollectionFilter(collectionId: String?) {
+        collectionFilterId.value = collectionId
+    }
+
     /** F1.4 bulk favourite over the multi-select set. */
     fun setFavoritesForSelection(favorite: Boolean) {
         val ids = _selectedIds.value
@@ -212,40 +255,85 @@ class LibraryViewModel @Inject constructor(
     /** Dismisses the summary sheet after the user acknowledges it. */
     fun consumeImportSummary() {
         _importSummary.value = null
-    }
-
-    /**
-     * F1.6 removal with the notes choice: "Remove book and its notes" deletes the
-     * annotation rows + media; "Remove, keep notes archive" keeps rows. Both leave
-     * the user's original picked file untouched (N3) and cascade position/sessions.
+    }    /**
+     * F1.6 (Wave C): removal is now a soft delete — an undoable snackbar follows;
+     * the physical purge happens 24 h later via [BookPurgeWorker]. The notes
+     * choice decides the fate at purge time and is captured here.
      */
     fun deleteBook(book: Book, deleteNotes: Boolean) {
         viewModelScope.launch {
-            bookRepository.removeBookCompletely(
-                id = book.id,
+            bookRepository.removeBook(book.id, deleteNotes)
+            pendingUndo.value = UndoableRemoval(
+                bookIds = listOf(book.id),
                 deleteNotes = deleteNotes,
-                storedPath = book.storedPath,
-                coverPath = book.coverPath,
-                readablePath = book.readablePath,
             )
         }
     }
 
     /** F1.4 bulk removal with the same notes choice; selection cleared after. */
     fun deleteSelection(deleteNotes: Boolean) {
-        val ids = _selectedIds.value
+        val ids = _selectedIds.value.toList()
         viewModelScope.launch {
-            ids.forEach { id ->
-                bookRepository.get(id)?.let { book ->
-                    deleteBook(book, deleteNotes)
-                }
-            }
+            ids.forEach { id -> bookRepository.removeBook(id, deleteNotes) }
             clearSelection()
+            pendingUndo.value = UndoableRemoval(
+                bookIds = ids,
+            deleteNotes = deleteNotes,
+            )
         }
+    }
+
+    /** F1.6 undo: restores every book of the last removal (notes included). */
+    fun undoRemoval() {
+        val removal = pendingUndo.value ?: return
+        pendingUndo.value = null
+        viewModelScope.launch {
+            removal.bookIds.forEach { bookRepository.restoreBook(it) }
+        }
+    }
+
+    /** Snackbar dismissed or expired — the removal becomes final at purge time. */
+    fun consumeUndo() {
+        pendingUndo.value = null
     }
 
     fun toggleFavorite(book: Book) {
         viewModelScope.launch { bookRepository.setFavorite(book.id, !book.favorite) }
+    }
+
+    /** F2 (Wave C): ask the indexing pass to re-render the cover. */
+    fun regenerateCover(book: Book) {
+        viewModelScope.launch { coverRegenerator.regenerateFor(book.id) }
+    }
+
+    // -- F1.4 collections (Wave C) --------------------------------------------
+
+    val collectionsFlow: StateFlow<List<Collection>> =
+        bookRepository.observeCollections()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Books of [collectionId], observed for the filter chip action. */
+    fun booksIn(collectionId: String): Flow<List<Book>> =
+        bookRepository.observeBooksOfCollection(collectionId)
+
+    fun createCollection(name: String) {
+        viewModelScope.launch { bookRepository.createCollection(name.trim()) }
+    }
+
+    fun deleteCollection(collectionId: String) {
+        viewModelScope.launch { bookRepository.deleteCollection(collectionId) }
+    }
+
+    /** Toggles membership of [bookId] in [collectionId]. */
+    fun toggleBookInCollection(collectionId: String, bookId: String) {
+        viewModelScope.launch {
+            val members = bookRepository.observeBookIdsOfCollection(collectionId).first()
+            if (bookId in members) {
+                bookRepository.removeBookFromCollection(collectionId, bookId)
+            } else {
+                bookRepository.addBookToCollection(collectionId, bookId)
+            }
+        }
     }
 
     companion object {

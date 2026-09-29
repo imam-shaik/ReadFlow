@@ -26,7 +26,7 @@ class Converters {
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -66,6 +66,18 @@ abstract class ReadFlowDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE goals ADD COLUMN pausedAt INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE goals ADD COLUMN pausedDays INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v3 → v4 (F1.6, Wave C): soft-deletable books for the remove-with-undo
+         * flow (deletedAt) + the captured notes choice for the purge worker
+         * (purgeNotes, default true = remove notes with the book).
+         */
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN deletedAt INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE books ADD COLUMN purgeNotes INTEGER NOT NULL DEFAULT 1")
             }
         }
     }

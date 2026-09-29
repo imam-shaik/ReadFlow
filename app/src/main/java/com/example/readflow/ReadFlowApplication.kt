@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.readflow.data.worker.AnnotationPurgeWorker
+import com.example.readflow.data.worker.BookPurgeWorker
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -31,6 +32,7 @@ class ReadFlowApplication : Application(), Configuration.Provider {
         super.onCreate()
         createReminderChannel()
         scheduleAnnotationPurge()
+        scheduleBookPurge()
         // WS-6.3: anything left PENDING (import interrupted, first run) indexes now.
         indexScheduler.requestIndexing()
     }
@@ -43,6 +45,13 @@ class ReadFlowApplication : Application(), Configuration.Provider {
         val request = OneTimeWorkRequestBuilder<AnnotationPurgeWorker>().build()
         WorkManager.getInstance(this)
             .enqueueUniqueWork(AnnotationPurgeWorker.UNIQUE_NAME, ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** F1.6 (Wave C): same pattern for soft-deleted books (Undo window then purge). */
+    private fun scheduleBookPurge() {
+        val request = OneTimeWorkRequestBuilder<BookPurgeWorker>().build()
+        WorkManager.getInstance(this)
+            .enqueueUniqueWork(BookPurgeWorker.UNIQUE_NAME, ExistingWorkPolicy.KEEP, request)
     }
 
     private fun createReminderChannel() {

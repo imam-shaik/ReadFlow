@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -56,8 +57,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,6 +101,7 @@ import com.example.readflow.feature.library.R as LibraryR
 @Composable
 fun LibraryScreen(
     onOpenBook: (String) -> Unit,
+    onOpenBookDetail: (String) -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -149,6 +153,42 @@ fun LibraryScreen(
         )
     }
 
+    // Issue (audit): the row overflow-menu Delete used to open the book instead of
+    // removing it. The menu now raises the same notes-choice dialog as bulk removal.
+    var deleteDialogFor by remember { mutableStateOf<Book?>(null) }
+    deleteDialogFor?.let { book ->
+        RemoveBookDialog(
+            title = stringResource(LibraryR.string.library_delete_one_confirm_title, book.title),
+            onRemoveWithNotes = {
+                deleteDialogFor = null
+                viewModel.deleteBook(book, deleteNotes = true)
+            },
+            onRemoveKeepNotes = {
+                deleteDialogFor = null
+                viewModel.deleteBook(book, deleteNotes = false)
+            },
+            onDismiss = { deleteDialogFor = null },
+        )
+    }
+
+    // F1.6 (Wave C): undoable removal — one snackbar with an Undo action; letting
+    // it expire finalises the removal (purge runs after the 24 h window).
+    val removedLabel = stringResource(LibraryR.string.library_removed_snackbar)
+    val undoLabel = stringResource(LibraryR.string.library_undo)
+    LaunchedEffect(state.undoPending) {
+        if (state.undoPending) {
+            val result = snackbarHostState.showSnackbar(
+                message = removedLabel,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Long,
+            )
+            when (result) {
+                SnackbarResult.ActionPerformed -> viewModel.undoRemoval()
+                SnackbarResult.Dismissed -> viewModel.consumeUndo()
+            }
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -171,6 +211,9 @@ fun LibraryScreen(
                     activeFormats = emptySet(),
                     onToggleFormat = viewModel::toggleFormatFilter,
                     onImport = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) },
+                    collections = state.collections,
+                    activeCollectionId = state.collectionFilterId,
+                    onCollectionFilter = viewModel::setCollectionFilter,
                 )
             }
         },
@@ -235,6 +278,8 @@ fun LibraryScreen(
                             onOpenBook = onOpenBook,
                             onToggleSelect = viewModel::toggleSelected,
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onDeleteRequest = { book -> deleteDialogFor = book },
+                            onOpenDetail = onOpenBookDetail,
                         )
                     }
                 }
@@ -289,9 +334,13 @@ private fun LibraryTopBar(
     activeFormats: Set<BookFormat>,
     onToggleFormat: (BookFormat) -> Unit,
     onImport: () -> Unit,
+    collections: List<com.example.readflow.model.Collection>,
+    activeCollectionId: String?,
+    onCollectionFilter: (String?) -> Unit,
 ) {
     var sortMenuOpen by remember { mutableStateOf(false) }
     var filterMenuOpen by remember { mutableStateOf(false) }
+    var collectionsMenuOpen by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(stringResource(LibraryR.string.library_title)) },
         actions = {
@@ -377,6 +426,45 @@ private fun LibraryTopBar(
                     }
                 }
             }
+            // C.3: collections filter — pick one collection or the whole library.
+            if (collections.isNotEmpty()) {
+                Box {
+                    IconButton(onClick = { collectionsMenuOpen = true }) {
+                        Icon(
+                            Icons.Default.Bookmarks,
+                            contentDescription = stringResource(LibraryR.string.library_collections),
+                        )
+                    }
+                    DropdownMenu(expanded = collectionsMenuOpen, onDismissRequest = { collectionsMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(LibraryR.string.library_collections_all)) },
+                            trailingIcon = {
+                                if (activeCollectionId == null) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                }
+                            },
+                            onClick = {
+                                collectionsMenuOpen = false
+                                onCollectionFilter(null)
+                            },
+                        )
+                        collections.forEach { collection ->
+                            DropdownMenuItem(
+                                text = { Text(collection.name) },
+                                trailingIcon = {
+                                    if (collection.id == activeCollectionId) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null)
+                                    }
+                                },
+                                onClick = {
+                                    collectionsMenuOpen = false
+                                    onCollectionFilter(collection.id)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             IconButton(onClick = onImport) {
                 Icon(Icons.Default.Upload, contentDescription = stringResource(LibraryR.string.library_import))
             }
@@ -452,6 +540,8 @@ private fun BookList(
     onOpenBook: (String) -> Unit,
     onToggleSelect: (String?) -> Unit,
     onToggleFavorite: (Book) -> Unit,
+    onDeleteRequest: (Book) -> Unit,
+    onOpenDetail: (String) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -468,6 +558,8 @@ private fun BookList(
                 },
                 onLongClick = { onToggleSelect(book.id) },
                 onToggleFavorite = { onToggleFavorite(book) },
+                onDeleteRequest = { onDeleteRequest(book) },
+                onOpenDetail = { onOpenDetail(book.id) },
             )
         }
     }
@@ -511,6 +603,8 @@ private fun BookRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onDeleteRequest: () -> Unit,
+    onOpenDetail: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val progressText = progressLabelFor(book)
@@ -606,6 +700,14 @@ private fun BookRow(
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
+                        text = { Text(stringResource(LibraryR.string.book_detail_open)) },
+                        leadingIcon = { Icon(Icons.Default.MoreVert, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenDetail()
+                        },
+                    )
+                    DropdownMenuItem(
                         text = {
                             Text(
                                 if (book.favorite) stringResource(LibraryR.string.book_action_unfavorite)
@@ -628,7 +730,7 @@ private fun BookRow(
                         leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                         onClick = {
                             menuOpen = false
-                            onClick()
+                            onDeleteRequest()
                         },
                     )
                 }
@@ -849,7 +951,7 @@ private const val GRID_COVER_HEIGHT_DP = 160
  * keeping a notes archive; cancelling is always available. Originals untouched (N3).
  */
 @Composable
-private fun RemoveBookDialog(
+internal fun RemoveBookDialog(
     title: String,
     onRemoveWithNotes: () -> Unit,
     onRemoveKeepNotes: () -> Unit,
@@ -886,7 +988,7 @@ private const val LIST_COVER_HEIGHT_DP = 64
 private const val MINUTES_PER_HOUR = 60
 
 /** Issue #3: compact locale-aware date shown on every library card. */
-private val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+internal val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
 
 /** Book.importedAt (epoch ms) → localized date label. */
 private fun dateAddedLabel(book: Book): String =

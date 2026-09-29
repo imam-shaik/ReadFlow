@@ -68,4 +68,10 @@ object EngineModule {
     fun provideBookIndexer(
         indexer: DocumentBookIndexer,
     ): com.example.readflow.data.worker.BookIndexer = indexer
+
+    @Provides
+    @Singleton
+    fun provideBookCoverRegenerator(
+        coverGenerator: CoverGenerator,
+    ): com.example.readflow.data.worker.BookCoverRegenerator = coverGenerator
 }

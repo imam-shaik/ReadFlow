@@ -123,6 +123,7 @@ class GoalDetailViewModelTest {
                 db.readingPositionDao(),
                 db.annotationDao(),
                 db.sessionDao(),
+                db.collectionDao(),
             ),
             dailyStatDao = db.dailyStatDao(),
         )

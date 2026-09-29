@@ -87,8 +87,15 @@ class BookImporter @Inject constructor(
 
             val storedPath = alignExtension(target, id, format.extension)
 
-            bookDao.getByHash(hash)?.let {
+            bookDao.getByHash(hash)?.let { existing ->
                 File(storedPath).delete()
+                if (existing.deletedAt != null) {
+                    // F1.6 (Wave C): re-importing a removed book restores it —
+                    // with its notes, progress and history — instead of dying as
+                    // a "duplicate" the user cannot see in the library.
+                    bookDao.restore(existing.id)
+                    return@runCatching ImportOutcome.Imported(existing.id)
+                }
                 return@runCatching ImportOutcome.Duplicate
             }
 

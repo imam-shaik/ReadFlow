@@ -13,12 +13,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BookDao {
-    @Query("SELECT * FROM books ORDER BY lastOpenedAt DESC, importedAt DESC")
+    /**
+     * F1.4 library flow — live books only; soft-deleted rows never surface
+     * (issue #2 analog: a removed book must not reappear anywhere).
+     */
+    @Query("SELECT * FROM books WHERE deletedAt IS NULL ORDER BY lastOpenedAt DESC, importedAt DESC")
     fun observeAll(): Flow<List<BookEntity>>
 
+    /** Search covers live books only. */
     @Query(
-        "SELECT * FROM books WHERE title LIKE '%' || :query || '%' " +
-            "OR IFNULL(author, '') LIKE '%' || :query || '%' ORDER BY title COLLATE NOCASE",
+        "SELECT * FROM books WHERE deletedAt IS NULL AND (title LIKE '%' || :query || '%' " +
+            "OR IFNULL(author, '') LIKE '%' || :query || '%') ORDER BY title COLLATE NOCASE",
     )
     fun search(query: String): Flow<List<BookEntity>>
 
@@ -36,6 +41,18 @@ interface BookDao {
 
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    /** F1.6 (Wave C): soft-delete — row survives for the Undo window and purge. */
+    @Query("UPDATE books SET deletedAt = :deletedAt, purgeNotes = :purgeNotes WHERE id = :id AND deletedAt IS NULL")
+    suspend fun softDelete(id: String, deletedAt: Long, purgeNotes: Boolean)
+
+    /** F1.6 undo: brings a soft-deleted book back to the library. */
+    @Query("UPDATE books SET deletedAt = NULL WHERE id = :id")
+    suspend fun restore(id: String)
+
+    /** BookPurgeWorker: rows whose Undo window has passed. */
+    @Query("SELECT * FROM books WHERE deletedAt IS NOT NULL AND deletedAt < :cutoff")
+    suspend fun expiredSoftDeleted(cutoff: Long): List<BookEntity>
 
     @Query(
         "UPDATE books SET lastOpenedAt = :openedAt, status = " +
@@ -63,8 +80,8 @@ interface BookDao {
     @Query("SELECT COUNT(*) FROM books")
     suspend fun count(): Int
 
-    /** WS-6.3: books still awaiting metadata indexing (import marks them PENDING). */
-    @Query("SELECT * FROM books WHERE indexState = 'PENDING' ORDER BY importedAt ASC")
+    /** WS-6.3: books still awaiting metadata indexing (removed books never index). */
+    @Query("SELECT * FROM books WHERE indexState = 'PENDING' AND deletedAt IS NULL ORDER BY importedAt ASC")
     suspend fun pendingIndex(): List<BookEntity>
 
     /** WS-6.3: inline "Indexing… n of M" for the library. */
@@ -83,8 +100,8 @@ interface BookDao {
     )
     suspend fun clearStaleIndexProgress()
 
-    /** F2: books still waiting for a thumbnail (coverPath is set only after generation). */
-    @Query("SELECT * FROM books WHERE coverPath IS NULL ORDER BY importedAt ASC")
+    /** F2: books still waiting for a thumbnail (removed books stay removed). */
+    @Query("SELECT * FROM books WHERE coverPath IS NULL AND deletedAt IS NULL ORDER BY importedAt ASC")
     suspend fun coverless(): List<BookEntity>
 
     @Query("UPDATE books SET coverPath = :coverPath WHERE id = :id")

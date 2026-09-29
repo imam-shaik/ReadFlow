@@ -7,12 +7,18 @@ import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.SessionDao
+import com.example.readflow.data.local.CollectionBookCrossRef
+import com.example.readflow.data.local.CollectionDao
+import com.example.readflow.data.local.CollectionEntity
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookStatus
+import com.example.readflow.model.Collection
 import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,13 +31,14 @@ object IndexProgress {
     const val KEY_FAILED = "failed"
 }
 
-/** Library repository (spec F1): books + merged per-book progress. */
+/** Library repository (spec F1): books + merged per-book progress + collections. */
 @Singleton
 class BookRepository @Inject constructor(
     private val bookDao: BookDao,
     private val positionDao: ReadingPositionDao,
     private val annotationDao: AnnotationDao,
     private val sessionDao: SessionDao,
+    private val collectionDao: CollectionDao,
 ) {
     fun observeLibrary(): Flow<List<Book>> =
         combine(bookDao.observeAll(), positionDao.observeAll()) { books, positions ->
@@ -82,6 +89,37 @@ class BookRepository @Inject constructor(
     suspend fun delete(id: String) = bookDao.deleteById(id)
 
     /**
+     * F1.6 (Wave C): soft removal — the row (and everything attached to it)
+     * survives for the Undo window; the UI's snackbar undo calls [restoreBook].
+     * The notes choice is captured on the row so the purge worker honours it.
+     */
+    suspend fun removeBook(id: String, deleteNotes: Boolean = true, now: Long = System.currentTimeMillis()) {
+        bookDao.softDelete(id, now, deleteNotes)
+    }
+
+    /** F1.6 undo: brings a soft-deleted book (with its notes and progress) back. */
+    suspend fun restoreBook(id: String) {
+        bookDao.restore(id)
+    }
+
+    /** BookPurgeWorker: hard-deletes expired soft-deleted books per their notes choice. */
+    suspend fun purgeExpiredBooks(olderThan: Long) {
+        bookDao.expiredSoftDeleted(olderThan).forEach { entity ->
+            removeBookCompletely(
+                id = entity.id,
+                deleteNotes = entity.purgeNotes,
+                storedPath = entity.storedPath,
+                coverPath = entity.coverPath,
+                readablePath = entity.readablePath,
+            )
+        }
+    }
+
+    /** True when [id] currently sits in the soft-deleted window (import restore check). */
+    suspend fun isSoftDeleted(id: String): Boolean =
+        bookDao.getById(id)?.deletedAt != null
+
+    /**
      * F1.6 full removal: book row, reading position, sessions, and the app-private
      * files (stored copy, cover, converted cache). [deleteNotes] decides whether
      * annotations (and their media files) go too — "keep notes archive" leaves the
@@ -106,6 +144,53 @@ class BookRepository @Inject constructor(
     }
 
     suspend fun setCover(id: String, coverPath: String?) = bookDao.setCover(id, coverPath)
+
+    /** F2 (Wave C): clears the cover so the next pass renders a fresh one. */
+    suspend fun clearCover(id: String) = bookDao.setCover(id, null)
+
+    // -- F1.4 collections (Wave C) -------------------------------------------
+
+    fun observeCollections(): Flow<List<Collection>> =
+        collectionDao.observeAll().map { list ->
+            list.map { Collection(id = it.id, name = it.name, createdAt = it.createdAt, sortKey = it.sortKey) }
+        }
+
+    fun observeBookIdsOfCollection(collectionId: String): Flow<List<String>> =
+        collectionDao.observeBookIds(collectionId)
+
+    /** Library of a collection, progress-merged like the main library. */
+    fun observeBooksOfCollection(collectionId: String): Flow<List<Book>> =
+        combine(bookDao.observeAll(), positionDao.observeAll(), collectionDao.observeBookIds(collectionId)) { books, positions, ids ->
+            val byBook = positions.associateBy { it.bookId }
+            val memberIds = ids.toSet()
+            books.filter { it.id in memberIds }.map { it.toDomain(byBook[it.id]) }
+        }
+
+    suspend fun createCollection(name: String, now: Long = System.currentTimeMillis()): Collection? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val existing = collectionDao.observeAll().first().map { it.name }
+        if (existing.any { it.equals(trimmed, ignoreCase = true) }) return null
+        val entity = CollectionEntity(
+            id = java.util.UUID.randomUUID().toString(),
+            name = trimmed,
+            createdAt = now,
+            sortKey = existing.size,
+        )
+        collectionDao.insert(entity)
+        return Collection(entity.id, entity.name, entity.createdAt, entity.sortKey)
+    }
+
+    suspend fun deleteCollection(collectionId: String) = collectionDao.delete(collectionId)
+
+    suspend fun addBookToCollection(collectionId: String, bookId: String) {
+        collectionDao.addBook(
+            CollectionBookCrossRef(collectionId = collectionId, bookId = bookId, addedAt = System.currentTimeMillis()),
+        )
+    }
+
+    suspend fun removeBookFromCollection(collectionId: String, bookId: String) =
+        collectionDao.removeBook(collectionId, bookId)
 
     suspend fun savePosition(
         bookId: String,
