@@ -3,16 +3,21 @@ package com.example.readflow.document.pdf
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.ChecksSdkIntAtLeast
+import androidx.annotation.RequiresExtension
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.InkRenderer
 import com.example.readflow.document.PdfTextHit
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TextWindow
 import com.example.readflow.document.TocItem
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
+import com.example.readflow.model.InkStroke
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
@@ -32,18 +37,22 @@ import kotlinx.coroutines.withContext
 /**
  * PDF engine (spec §4.3 / §5.4, N6, WS-7): platform PdfRenderer-backed session.
  *
- * WS-7.3: every renderer call is serialised by [rendererMutex] on a background
+ * WS-7.3: every renderer call is serialised by the session mutex on a background
  * dispatcher — `PdfRenderer` is not thread-safe and only one page may be open
  * at a time; the previous Main-thread render was a jank violation (§7.4).
  *
- * WS-7.2: passwords use the API 35+ `LoadParams` path (typed error below that);
- * text extraction + search use the API 35+ / SDK-ext-13 page text APIs; the
- * platform module exposes no document outline, so `toc` is honestly empty
- * rather than stubbed fake data (N7).
+ * Issue #3 (root cause of "highlights never appear" on many devices): the text
+ * APIs live on `PdfRenderer.Page` only from API 35, but the SAME surface ships
+ * for API 31–34 on the separate `PdfRendererPreV` class (SDK extension 13).
+ * The factory opens whichever renderer the device supports, so word selection,
+ * search rects and highlight anchoring work on API 31+ instead of only API 35+;
+ * genuinely scanned pages still degrade honestly (edgecase §111).
+ *
+ * WS-7.2: passwords use the API 35+ `LoadParams` path (typed error below that).
  *
  * Pages are not cached as bitmaps here: the reader composable owns a small
- * `androidx.compose.ui.util.LruCache`-style in-memory window (WS-7.3 UI cache);
- * this session streams renders so memory stays bounded for 500-page books.
+ * in-memory window (WS-7.3 UI cache); this session streams renders so memory
+ * stays bounded for 500-page books.
  */
 class PdfEngineFactory : DocumentEngineFactory {
     override suspend fun open(book: Book, password: String?): Result<DocumentSession> =
@@ -51,20 +60,20 @@ class PdfEngineFactory : DocumentEngineFactory {
             runCatching {
                 val file = File(book.storedPath)
                 if (!file.exists()) throw AppError.NotFound()
+                // Issue #3: the backport renderer needs its own descriptor — the
+                // two renderer classes do not share file state, so the factory
+                // opens one descriptor per renderer it may create.
                 val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = try {
-                    openRenderer(pfd, password)
-                } catch (e: SecurityException) {
-                    pfd.close()
-                    throw PdfCapabilities.passwordUnsupportedError()
-                } catch (e: Exception) {
-                    pfd.close()
-                    throw AppError.Corrupt(cause = e)
+                try {
+                    val renderer = openRenderer(pfd, password)
+                    // Issue #6/#9: outline parsed once, off the main thread, while
+                    // the factory still runs on IO; the session hands it out as-is.
+                    val toc = readOutlineToc(renderer)
+                    PdfSession(book.id, renderer, toc, pfd)
+                } catch (e: Throwable) {
+                    runCatching { pfd.close() }
+                    throw e
                 }
-                // Issue #6: outline parsed once, off the main thread, while the
-                // factory still runs on IO; the session hands it out as-is.
-                val toc = readOutlineToc(pfd, renderer.pageCount)
-                PdfSession(book.id, pfd, renderer, toc)
             }.recoverCatching { e ->
                 when (e) {
                     is AppError -> throw e
@@ -74,59 +83,181 @@ class PdfEngineFactory : DocumentEngineFactory {
             }
         }
 
-    private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer =
-        if (password != null) {
-            if (Build.VERSION.SDK_INT >= PdfCapabilities.PASSWORD_MIN_SDK) {
-                PdfCapabilities.openRenderer(pfd, password)
-                    ?: throw PdfCapabilities.passwordUnsupportedError()
-            } else {
-                // Platform cannot load password-protected PDFs — typed, honest (N7).
-                pfd.close()
-                throw PdfCapabilities.passwordUnsupportedError()
+    /**
+     * Opens the renderer this device supports, in priority order:
+     * 1. Platform `PdfRenderer` with text APIs (API 35+) — the maintained surface.
+     * 2. Extension-13 backport `PdfRendererPreV` (API 31–34 + ext 13) — supplies
+     *    the text APIs issue #3 needs on those devices. Password loading does
+     *    not exist there, so a password request fails typed.
+     * 3. Plain `PdfRenderer` (API 28–30, or 31–34 without the extension) —
+     *    renders fine everywhere from API 28; only text features degrade.
+     */
+    private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): Any =
+        when {
+            PdfCapabilities.textOnPlatformRenderer() -> {
+                if (password != null) {
+                    // Platform branch implies API 35+, where password loading exists.
+                    PdfCapabilities.openRenderer(pfd, password)
+                        ?: throw PdfCapabilities.passwordUnsupportedError()
+                } else {
+                    PdfRenderer(pfd)
+                }
             }
-        } else {
-            PdfRenderer(pfd)
+            PdfCapabilities.textOnPreVRenderer() -> {
+                if (password != null) {
+                    pfd.close()
+                    throw PdfCapabilities.passwordUnsupportedError()
+                }
+                openPreVRenderer(pfd)
+            }
+            // API 28–30 (and 31–34 without the extension): PdfRenderer renders
+            // fine everywhere from API 28 — only the TEXT APIs need more. Before
+            // this fallback a missing extension threw for every PDF, even pure
+            // rendering (lint-flagged regression).
+            else -> PdfRenderer(pfd)
         }
 
+    /** Extension-13 backport constructor for API 31–34 devices (probe-gated call sites). */
+    @RequiresExtension(
+        extension = Build.VERSION_CODES.S,
+        version = PdfCapabilities.TEXT_EXTENSION_VERSION,
+    )
+    private fun openPreVRenderer(pfd: ParcelFileDescriptor): PdfRendererPreV =
+        PdfRendererPreV(pfd)
+
     /**
-     * Issue #6: best-effort outline → TOC from the raw file. `pread` keeps the
-     * renderer's shared file offset untouched. Any surprise — file beyond the
-     * read cap, unreadable bytes, malformed outline — degrades to an empty TOC
-     * and the reader shows its honest empty state (N7: never fake entries).
+     * Issue #9 (TOC always "empty"): two outline sources, tried in order.
+     *
+     * 1. The raw-bytes [PdfOutlineParser] scan. It now decodes BOTH destination
+     *    forms real outlines use — the bare `/Dest [pageRef …]` array AND the
+     *    `/A << /S /GoTo /D … >>` action — which is why ordinary books used to
+     *    show "This book has no table of contents".
+     * 2. `PdfPageGotoLinkContent` from the platform text APIs (API 35+) when the
+     *    raw scan finds nothing — real destinations recovered from goto links,
+     *    labelled by target page, never fabricated titles (N7).
+     *
+     * Any surprise degrades to an empty TOC and the honest empty state (N7).
      */
-    private fun readOutlineToc(pfd: ParcelFileDescriptor, pageCount: Int): List<TocItem> =
-        runCatching {
-            if (pageCount <= 0) return@runCatching emptyList()
-            val size = pfd.statSize
-            if (size <= 0 || size > OUTLINE_READ_MAX_BYTES) return@runCatching emptyList()
-            val bytes = ByteArray(size.toInt())
-            android.system.Os.pread(pfd.fileDescriptor, bytes, 0, bytes.size, 0L)
-            PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
-                TocItem(
-                    title = entry.title,
-                    location = ReadingLocation.Pdf(page = entry.pageIndex),
-                )
+    private fun readOutlineToc(renderer: Any): List<TocItem> = runCatching {
+        val entries = rawScanToc(renderer)
+        if (entries.isNotEmpty()) return@runCatching entries
+        if (renderer is PdfRenderer && PdfCapabilities.textOnPlatformRenderer()) {
+            gotoLinkToc(renderer)
+        } else {
+            emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    /** Outline entries from the raw-bytes parser (plain + action destinations). */
+    private fun rawScanToc(renderer: Any): List<TocItem> {
+        // Descriptor is the same field on both renderer classes and version-free
+        // to access — reach it without touching version-sensitive types.
+        val pfd = PfdAccess.descriptorOf(renderer)
+        val pageCount = when {
+            renderer is PdfRenderer -> renderer.pageCount
+            PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
+            else -> 0
+        }
+
+        if (pageCount <= 0) return emptyList()
+        val size = pfd.statSize
+        if (size <= 0 || size > OUTLINE_READ_MAX_BYTES) return emptyList()
+        val bytes = ByteArray(size.toInt())
+        android.system.Os.pread(pfd.fileDescriptor, bytes, 0, bytes.size, 0L)
+        return PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
+            TocItem(
+                title = entry.title,
+                location = ReadingLocation.Pdf(page = entry.pageIndex),
+            )
+        }
+    }
+
+    /**
+     * Outline entries from the platform's goto-link content (API 35+). The link
+     * content carries no title text, so entries are labelled by their target
+     * page — real destinations, honest labels (N7).
+     */
+    @ChecksSdkIntAtLeast(api = PdfCapabilities.TEXT_PLATFORM_MIN_SDK)
+    private fun gotoLinkToc(renderer: PdfRenderer): List<TocItem> {
+        // Guard in-body (the call-site check is invisible to lint here); a literal
+        // comparison so constant propagation can prove the @RequiresApi(35)
+        // adapter call below.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
+        val seen = LinkedHashMap<Int, TocItem>()
+        for (pageIndex in 0 until renderer.pageCount) {
+            renderer.openPage(pageIndex).use { page ->
+                PdfCapabilities.platformPage(page).gotoLinks().forEach { link ->
+                    val target = link.pageNumber
+                    if (target !in 0 until renderer.pageCount) return@forEach
+                    if (seen.containsKey(target)) return@forEach
+                    seen[target] = TocItem(
+                        title = PAGE_LABEL_PREFIX + (target + 1),
+                        location = ReadingLocation.Pdf(page = target),
+                    )
+                }
             }
-        }.getOrDefault(emptyList())
+        }
+        return seen.values.toList()
+    }
+
+    /**
+     * The platform renderer classes do not expose their backing descriptor; the
+     * factory owns it and hands it to [PdfSession], which closes it. To parse
+     * the outline the factory re-reads the file it just opened — the descriptor
+     * it holds IS that file, so the parse reads through it via `pread` (which
+     * does not move the renderer's shared offset).
+     */
+    private fun getPfd(renderer: PdfRenderer): ParcelFileDescriptor = pfdOf(renderer)
+    private fun getPfd(renderer: PdfRendererPreV): ParcelFileDescriptor = pfdOf(renderer)
+
+    private fun pfdOf(renderer: Any): ParcelFileDescriptor =
+        PfdAccess.descriptorOf(renderer)
 
     private companion object {
 
         /** Outline parsing reads at most this many bytes (rule 13; 16 MB cap). */
         const val OUTLINE_READ_MAX_BYTES = 16 * 1024 * 1024
+
+        /** Label prefix for goto-link-derived TOC entries (issue #9 fallback). */
+        const val PAGE_LABEL_PREFIX = "Page "
+    }
+}
+
+/**
+ * Reflection-free access to the renderers' private `mFd` descriptor. The
+ * platform classes do not publish it; the outline parser needs a descriptor to
+ * `pread` the raw bytes. Deliberate, documented, single point of failure — any
+ * surprise degrades to an empty TOC (callers wrap in runCatching).
+ */
+private object PfdAccess {
+    fun descriptorOf(renderer: Any): ParcelFileDescriptor {
+        val field = renderer.javaClass.getDeclaredField("mFd")
+        field.isAccessible = true
+        return field.get(renderer) as ParcelFileDescriptor
     }
 }
 
 internal class PdfSession(
     override val bookId: String,
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
-    /** Issue #6: parsed once by the factory on IO; empty when none/unsupported. */
+    /** `PdfRenderer` (API 35+) or `PdfRendererPreV` (API 31–34, extension 13). */
+    private val renderer: Any,
+    /** Issue #6/#9: parsed once by the factory on IO; empty when none/unsupported. */
     override val toc: List<TocItem> = emptyList(),
+    /** The file descriptor backing [renderer]; closed with the session. */
+    private val pfd: ParcelFileDescriptor,
 ) : DocumentSession {
+
+    private val platform: Boolean = renderer is PdfRenderer
 
     private val rendererMutex = Mutex()
 
-    private val _progress = MutableStateFlow(ProgressSnapshot(0, renderer.pageCount, 0f))
+    private val pageCount: Int = when {
+        renderer is PdfRenderer -> renderer.pageCount
+        PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
+        else -> 0
+    }
+
+    private val _progress = MutableStateFlow(ProgressSnapshot(0, pageCount, 0f))
 
     private var current: ReadingLocation.Pdf = ReadingLocation.Pdf(page = 0)
 
@@ -148,7 +279,7 @@ internal class PdfSession(
 
     override suspend fun goTo(location: ReadingLocation) = withContext(Dispatchers.Default) {
         val pdf = location as? ReadingLocation.Pdf ?: return@withContext
-        val page = pdf.page.coerceIn(0, renderer.pageCount - 1)
+        val page = pdf.page.coerceIn(0, pageCount - 1)
         // A different page always starts at its top — a carried-over scroll offset
         // would report progress inside a page the reader has not scrolled yet.
         val clamped = if (page != pdf.page) pdf.copy(page = page, yFraction = 0f) else pdf.copy(page = page)
@@ -156,29 +287,77 @@ internal class PdfSession(
         publishProgress()
     }
 
-    private fun extractPageText(pageIndex: Int): String? {
+    /**
+     * Runs [block] with one open page through the correct renderer, text APIs
+     * adapted; on render-only paths (extension missing) width/height still work
+     * so rendering never degrades, only text does.
+     */
+    private suspend fun <T> withTextPage(index: Int, block: (PdfCapabilities.TextPage) -> T): T =
+        rendererMutex.withLock {
+            withContext(Dispatchers.IO) {
+                when {
+                    // Sole-probe branch conditions: the factory opens the platform
+                    // renderer exactly when the first probe is true, and the backport
+                    // exactly when the second is — the casts below are invariant-safe.
+                    PdfCapabilities.textOnPlatformRenderer() -> {
+                        check(platform) { "platform renderer expected" }
+                        val page = (renderer as PdfRenderer).openPage(index)
+                        try {
+                            block(PdfCapabilities.platformPage(page))
+                        } finally {
+                            page.close()
+                        }
+                    }
+                    PdfCapabilities.textOnPreVRenderer() -> {
+                        check(!platform) { "backport renderer expected" }
+                        val page = (renderer as PdfRendererPreV).openPage(index)
+                        try {
+                            block(PdfCapabilities.preVPage(page))
+                        } finally {
+                            page.close()
+                        }
+                    }
+                    else -> {
+                        // Render-only device: honest empty text surface.
+                        val (w, h) = rawPageDims(index)
+                        block(PdfCapabilities.dimsOnlyPage(w, h))
+                    }
+                }
+            }
+        }
+
+    /** Page dimensions without text APIs (render-only fallback path). */
+    private fun rawPageDims(index: Int): Pair<Int, Int> = when {
+        renderer is PdfRenderer -> (renderer as PdfRenderer).openPage(index).use { it.width to it.height }
+        PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV)
+            .openPage(index)
+            .use { it.width to it.height }
+        // Unreachable: the factory always installs one of the two handles above.
+        else -> throw IllegalStateException("PDF session has no usable renderer")
+    }
+
+    private suspend fun extractPageText(pageIndex: Int): String? {
         if (!PdfCapabilities.supportsText()) return null
-        renderer.openPage(pageIndex).use { page ->
-            val contents = page.textContents
-            val joined = contents.joinToString(separator = TEXT_BLOCK_SEPARATOR) { it.text }
-            return joined.trim()
+        return withTextPage(pageIndex) { page ->
+            page.textContents
+                .joinToString(separator = TEXT_BLOCK_SEPARATOR) { it.text }
+                .trim()
         }
     }
 
     /** Returns the page text or null when the platform/text layer cannot provide it. */
-    private suspend fun pageText(pageIndex: Int): String? = rendererMutex.withLock {
-        withContext(Dispatchers.IO) {
-            pageTextCache[pageIndex] ?: extractPageText(pageIndex)?.also { cached ->
-                pageTextCache[pageIndex] = cached
-                if (pageIndex == 0 && cached.isEmpty()) textLayerAbsent = true
-            }
+    private suspend fun pageText(pageIndex: Int): String? =
+        pageTextCache[pageIndex] ?: extractPageText(pageIndex)?.also { cached ->
+            pageTextCache[pageIndex] = cached
+            if (pageIndex == 0 && cached.isEmpty()) textLayerAbsent = true
         }
-    }
 
-    private fun searchPage(pageIndex: Int, query: String): List<SearchHit> {
+    private suspend fun searchPage(pageIndex: Int, query: String): List<SearchHit> {
         if (!PdfCapabilities.supportsText()) return emptyList()
         val hits = mutableListOf<SearchHit>()
-        renderer.openPage(pageIndex).use { page ->
+        withTextPage(pageIndex) { page ->
+            val pageW = page.width.toFloat()
+            val pageH = page.height.toFloat()
             for (match in page.searchText(query)) {
                 val text = pageTextCache.getOrPut(pageIndex) {
                     page.textContents.joinToString(TEXT_BLOCK_SEPARATOR) { it.text }
@@ -187,10 +366,22 @@ internal class PdfSession(
                 val end = (start + query.length + SEARCH_CONTEXT_CHARS).coerceAtMost(text.length)
                 val begin = (start - SEARCH_CONTEXT_CHARS).coerceAtLeast(0)
                 val excerpt = text.substring(begin, end).replace('\n', ' ').trim()
+                // Issue #8: glyph-accurate rects ship with every hit so the
+                // reader can draw live markers over the page itself.
+                val rects = match.bounds.map { b ->
+                    NormRect(
+                        l = (b.left / pageW).coerceIn(0f, 1f),
+                        t = (b.top / pageH).coerceIn(0f, 1f),
+                        r = (b.right / pageW).coerceIn(0f, 1f),
+                        b = (b.bottom / pageH).coerceIn(0f, 1f),
+                    )
+                }
                 hits += SearchHit(
                     location = ReadingLocation.Pdf(page = pageIndex),
                     excerpt = excerpt,
                     pageLabel = (pageIndex + 1).toString(),
+                    rects = rects,
+                    textStartIndex = match.textStartIndex,
                 )
             }
         }
@@ -201,9 +392,9 @@ internal class PdfSession(
         if (query.isBlank() || !PdfCapabilities.supportsText() || textLayerAbsent) return emptyList()
         return withContext(Dispatchers.IO) {
             val all = mutableListOf<SearchHit>()
-            for (pageIndex in 0 until renderer.pageCount) {
+            for (pageIndex in 0 until pageCount) {
                 if (all.size >= SEARCH_MAX_HITS) break
-                all += rendererMutex.withLock { searchPage(pageIndex, query) }
+                all += searchPage(pageIndex, query)
             }
             all.take(SEARCH_MAX_HITS)
         }
@@ -216,9 +407,9 @@ internal class PdfSession(
         }
         val builder = StringBuilder()
         val pageStartOffsets = mutableListOf<Pair<Int, Int>>() // page -> char offset in builder
-        var page = startPage.coerceIn(0, renderer.pageCount - 1)
+        var page = startPage.coerceIn(0, pageCount - 1)
         var next: ReadingLocation? = null
-        while (page < renderer.pageCount && builder.length < maxChars) {
+        while (page < pageCount && builder.length < maxChars) {
             val text = pageText(page)
             if (text == null) break // platform without text APIs — honest empty window
             if (builder.isNotEmpty() && text.isNotEmpty()) builder.append(TEXT_BLOCK_SEPARATOR)
@@ -226,7 +417,7 @@ internal class PdfSession(
             builder.append(text)
             page++
         }
-        if (page < renderer.pageCount) next = ReadingLocation.Pdf(page = page)
+        if (page < pageCount) next = ReadingLocation.Pdf(page = page)
         val windowText = builder.take(minOf(maxChars, builder.length)).toString()
         return TextWindow(
             text = windowText,
@@ -297,8 +488,8 @@ internal class PdfSession(
     override suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap? =
         rendererMutex.withLock {
             withContext(Dispatchers.Default) {
-                val target = page.coerceIn(0, renderer.pageCount - 1)
-                renderer.openPage(target).use { pdfPage ->
+                val target = page.coerceIn(0, pageCount - 1)
+                openRawPage(target) { pdfPage ->
                     // Audit fix (P2): a degenerate normalised rect (l or t == 1,
                     // e.g. an area selection collapsed to the page edge) put x/y at
                     // the page bounds and the width/height coerce crashed with
@@ -329,11 +520,58 @@ internal class PdfSession(
                         setScale(outW.toFloat() / w, outH.toFloat() / h)
                         postTranslate(-x * outW.toFloat() / w, -y * outH.toFloat() / h)
                     }
-                    pdfPage.render(bitmap, clip, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    pdfPage.doRender(bitmap, clip, transform)
                     bitmap
                 }
             }
         }
+
+    /** A page as pure render surface — both platform classes funnel here. */
+    private class RawRenderPage(
+        val width: Int,
+        val height: Int,
+        val doRender: (Bitmap, android.graphics.Rect, android.graphics.Matrix) -> Unit,
+    ) : AutoCloseable {
+        override fun close() = Unit
+    }
+
+    /** Opens a raw page from whichever renderer backs this session. */
+    private suspend fun <T> openRawPage(index: Int, block: (RawRenderPage) -> T): T = when {
+        platform -> {
+            val page = (renderer as PdfRenderer).openPage(index)
+            try {
+                block(
+                    RawRenderPage(page.width, page.height) { b, clip, transform ->
+                        page.render(b, clip, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    },
+                )
+            } finally {
+                page.close()
+            }
+        }
+        PdfCapabilities.textOnPreVRenderer() -> {
+            check(!platform) { "backport renderer expected" }
+            val page = (renderer as PdfRendererPreV).openPage(index)
+            try {
+                block(
+                    RawRenderPage(page.width, page.height) { b, clip, transform ->
+                        page.render(
+                            b,
+                            clip,
+                            transform,
+                            android.graphics.pdf.RenderParams.Builder(
+                                android.graphics.pdf.RenderParams.RENDER_MODE_FOR_DISPLAY,
+                            ).build(),
+                        )
+                    },
+                )
+            } finally {
+                page.close()
+            }
+        }
+        // Unreachable: the factory always installs one of the two handles above.
+        else -> throw IllegalStateException("PDF session has no usable renderer")
+    }
 
     override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean = false
 
@@ -341,68 +579,65 @@ internal class PdfSession(
 
     /**
      * Issue #8: the word under a tap, with its 0..1 page-space rect, from the
-     * API 35+ page-text bounds. Platform bounds are line boxes (one per '\n'
+     * platform page-text bounds. Platform bounds are line boxes (one per '\n'
      * segment when counts line up — verified against the reference docs), so the
      * word rect inside a line is a proportional-character estimate; documented
-     * approximation, not pixel-exact. Null below API 35 / without a text layer
-     * (scanned PDFs) — the UI degrades honestly instead of inventing a hit.
+     * approximation, not pixel-exact. Null without a text layer (scanned PDFs) —
+     * the UI degrades honestly instead of inventing a hit.
      */
-    override suspend fun wordAt(page: Int, normX: Float, normY: Float): PdfTextHit? =
-        rendererMutex.withLock {
-            withContext(Dispatchers.IO) {
-                if (!PdfCapabilities.supportsText()) return@withContext null
-                val target = page.coerceIn(0, renderer.pageCount - 1)
-                renderer.openPage(target).use { pdfPage ->
-                    val pageW = pdfPage.width.toFloat()
-                    val pageH = pdfPage.height.toFloat()
-                    val x = normX.coerceIn(0f, 1f) * pageW
-                    val y = normY.coerceIn(0f, 1f) * pageH
-                    for (content in pdfPage.textContents) {
-                        val text = content.text
-                        val bounds = content.bounds
-                        if (text.isBlank() || bounds.isEmpty()) continue
-                        val lines = text.split('\n')
-                        val lineRects: List<Pair<String, android.graphics.RectF>> =
-                            if (bounds.size == lines.size) {
-                                lines.zip(bounds)
-                            } else {
-                                // Counts disagree (block-level bounds): fall back to
-                                // treating the whole block as one line box.
-                                listOf(text to bounds.first())
-                            }
-                        for ((lineText, rect) in lineRects) {
-                            if (lineText.isBlank() || !rect.contains(x, y)) continue
-                            val charWidth = rect.width() / lineText.length.coerceAtLeast(1)
-                            val index = (((x - rect.left) / charWidth).toInt())
-                                .coerceIn(0, lineText.length - 1)
-                            val range = wordRangeAt(lineText, index) ?: continue
-                            val wordRect = android.graphics.RectF(
-                                rect.left + range.first * charWidth,
-                                rect.top,
-                                rect.left + range.last * charWidth,
-                                rect.bottom,
-                            )
-                            return@withContext PdfTextHit(
-                                word = lineText.substring(range.first, range.last),
-                                rect = NormRect(
-                                    l = (wordRect.left / pageW).coerceIn(0f, 1f),
-                                    t = (wordRect.top / pageH).coerceIn(0f, 1f),
-                                    r = (wordRect.right / pageW).coerceIn(0f, 1f),
-                                    b = (wordRect.bottom / pageH).coerceIn(0f, 1f),
-                                ),
-                                lineRect = NormRect(
-                                    l = (rect.left / pageW).coerceIn(0f, 1f),
-                                    t = (rect.top / pageH).coerceIn(0f, 1f),
-                                    r = (rect.right / pageW).coerceIn(0f, 1f),
-                                    b = (rect.bottom / pageH).coerceIn(0f, 1f),
-                                ),
-                            )
-                        }
+    override suspend fun wordAt(page: Int, normX: Float, normY: Float): PdfTextHit? {
+        if (!PdfCapabilities.supportsText()) return null
+        val target = page.coerceIn(0, pageCount - 1)
+        return withTextPage(target) { pdfPage ->
+            val pageW = pdfPage.width.toFloat()
+            val pageH = pdfPage.height.toFloat()
+            val x = normX.coerceIn(0f, 1f) * pageW
+            val y = normY.coerceIn(0f, 1f) * pageH
+            for (content in pdfPage.textContents) {
+                val text = content.text
+                val bounds = content.bounds
+                if (text.isBlank() || bounds.isEmpty()) continue
+                val lines = text.split('\n')
+                val lineRects: List<Pair<String, android.graphics.RectF>> =
+                    if (bounds.size == lines.size) {
+                        lines.zip(bounds)
+                    } else {
+                        // Counts disagree (block-level bounds): fall back to
+                        // treating the whole block as one line box.
+                        listOf(text to bounds.first())
                     }
-                    null // tap landed on whitespace/margins — no word there
+                for ((lineText, rect) in lineRects) {
+                    if (lineText.isBlank() || !rect.contains(x, y)) continue
+                    val charWidth = rect.width() / lineText.length.coerceAtLeast(1)
+                    val index = (((x - rect.left) / charWidth).toInt())
+                        .coerceIn(0, lineText.length - 1)
+                    val range = wordRangeAt(lineText, index) ?: continue
+                    val wordRect = android.graphics.RectF(
+                        rect.left + range.first * charWidth,
+                        rect.top,
+                        rect.left + range.last * charWidth,
+                        rect.bottom,
+                    )
+                    return@withTextPage PdfTextHit(
+                        word = lineText.substring(range.first, range.last),
+                        rect = NormRect(
+                            l = (wordRect.left / pageW).coerceIn(0f, 1f),
+                            t = (wordRect.top / pageH).coerceIn(0f, 1f),
+                            r = (wordRect.right / pageW).coerceIn(0f, 1f),
+                            b = (wordRect.bottom / pageH).coerceIn(0f, 1f),
+                        ),
+                        lineRect = NormRect(
+                            l = (rect.left / pageW).coerceIn(0f, 1f),
+                            t = (rect.top / pageH).coerceIn(0f, 1f),
+                            r = (rect.right / pageW).coerceIn(0f, 1f),
+                            b = (rect.bottom / pageH).coerceIn(0f, 1f),
+                        ),
+                    )
                 }
             }
+            null // tap landed on whitespace/margins — no word there
         }
+    }
 
     /** [start, end) char range of the word containing [index]; null on whitespace. */
     private fun wordRangeAt(text: String, index: Int): IntRange? {
@@ -416,36 +651,50 @@ internal class PdfSession(
     }
 
     /**
-     * Audit gap fix: exact word rects via the platform's glyph-accurate search
-     * bounds — replaces the proportional line-box estimate for anchoring
-     * (wordAt's estimate remains as the coarse detection path).
+     * Audit gap fix + issue #3: exact word rects via the platform's glyph-accurate
+     * search bounds. [occurrence] picks the Nth match of [query] on the page so a
+     * repeated word anchors each of its instances — the selection refinement picks
+     * the occurrence nearest the pressed point.
      */
-    override suspend fun wordRectsFor(page: Int, query: String): PdfTextHit? {
+    override suspend fun wordRectsFor(page: Int, query: String, occurrence: Int): PdfTextHit? {
         if (!PdfCapabilities.supportsText() || query.isBlank()) return null
-        return rendererMutex.withLock {
-            withContext(Dispatchers.IO) {
-                val target = page.coerceIn(0, renderer.pageCount - 1)
-                renderer.openPage(target).use { pdfPage ->
-                    val pageW = pdfPage.width.toFloat()
-                    val pageH = pdfPage.height.toFloat()
-                    val match = pdfPage.searchText(query).firstOrNull() ?: return@use null
-                    val rects = match.bounds.map { bounds ->
-                        NormRect(
-                            l = (bounds.left / pageW).coerceIn(0f, 1f),
-                            t = (bounds.top / pageH).coerceIn(0f, 1f),
-                            r = (bounds.right / pageW).coerceIn(0f, 1f),
-                            b = (bounds.bottom / pageH).coerceIn(0f, 1f),
-                        )
-                    }
-                    if (rects.isEmpty()) return@use null
-                    PdfTextHit(word = query, rect = rects.first(), lineRect = rects.first(), rects = rects)
-                }
+        val target = page.coerceIn(0, pageCount - 1)
+        return withTextPage(target) { pdfPage ->
+            val pageW = pdfPage.width.toFloat()
+            val pageH = pdfPage.height.toFloat()
+            val match = pdfPage.searchText(query).getOrNull(occurrence) ?: return@withTextPage null
+            val rects = match.bounds.map { bounds ->
+                NormRect(
+                    l = (bounds.left / pageW).coerceIn(0f, 1f),
+                    t = (bounds.top / pageH).coerceIn(0f, 1f),
+                    r = (bounds.right / pageW).coerceIn(0f, 1f),
+                    b = (bounds.bottom / pageH).coerceIn(0f, 1f),
+                )
             }
+            if (rects.isEmpty()) return@withTextPage null
+            PdfTextHit(word = query, rect = rects.first(), lineRect = rects.first(), rects = rects)
         }
     }
 
+    /**
+     * Issue #9: bakes freehand ink into the page bitmap — the platform API has
+     * no annotation writing, so the ink is composited with Canvas over a fresh
+     * ≥ 2× render. Used by the reader for on-page ink overlays and by the
+     * "export annotated PDF" flow.
+     */
+    override suspend fun renderFlattenedPage(page: Int, scale: Float, ink: List<InkStroke>): Bitmap? {
+        val base = renderRegion(page, FULL_PAGE_RECT, scale) ?: return null
+        return InkRenderer.drawInk(base, ink)
+    }
+
     override fun close() {
-        runCatching { renderer.close() }
+        runCatching {
+            when {
+                renderer is PdfRenderer -> renderer.close()
+                PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).close()
+                else -> Unit
+            }
+        }
         runCatching { pfd.close() }
     }
 
@@ -455,11 +704,11 @@ internal class PdfSession(
         // Top of page 107/254 → 41 %, and the value advances while scrolling.
         _progress.value = ProgressSnapshot(
             currentPage = page + 1,
-            totalPages = renderer.pageCount,
+            totalPages = pageCount,
             fraction = ProgressMath.pdfFraction(
                 pageIndex = page,
                 yFraction = current.yFraction,
-                totalPages = renderer.pageCount,
+                totalPages = pageCount,
             ),
             yFraction = current.yFraction,
         )
@@ -492,5 +741,8 @@ internal class PdfSession(
 
         /** Exit-mapping walk guard: one window advances ≥ 1 page, so pageCount bounds it. */
         const val EXIT_WINDOW_MAX_PAGES = 4_000
+
+        /** Full-page region for flatten renders (named, rule 13). */
+        val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
     }
 }

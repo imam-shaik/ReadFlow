@@ -48,4 +48,22 @@
     <string name="reader_capture_saving">Saving…</string>
     <string name="reader_attach_image">Attach image</string>
     <string name="reader_toc_entry_blank">Untitled section</string>
+
+    <!-- Issue #6: explicit draw/text tool modes with a shared eraser -->
+    <string name="reader_text_mode">Text mode</string>
+    <string name="reader_ink_undo">Undo last stroke</string>
+    <string name="reader_ink_clear_page">Clear ink on this page</string>
+    <string name="reader_ink_eraser">Eraser</string>
+
+    <!-- Issue #2: bookmark list sheet -->
+    <string name="reader_bookmarks">Bookmarks</string>
+    <string name="reader_bookmarks_empty">No bookmarks yet — use the bookmark icon to add one.</string>
+    <string name="reader_bookmark_unlabelled">Bookmark</string>
+
+    <!-- Issue #5: annotated-PDF export -->
+    <string name="reader_export_annotated">Export annotated PDF</string>
+    <string name="reader_export_failed">Couldn\'t export the annotated PDF</string>
+
+    <!-- Issue #7: page vertical placement note (a11y label for centred layout) -->
+    <string name="reader_page_centred">Page centred</string>
 </resources>

@@ -45,6 +45,7 @@ class SettingsRepository @Inject constructor(
         val FLAG_OCR = booleanPreferencesKey("flag_ocr")
         val FLAG_SPEED_ADAPTIVE = booleanPreferencesKey("flag_speed_adaptive")
         val FLAG_TWO_PAGE_MODE = booleanPreferencesKey("flag_two_page_mode")
+        val LAST_HIGHLIGHT_COLOR = intPreferencesKey("last_highlight_color_argb")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val IMPORT_MAX_BYTES = longPreferencesKey("import_max_bytes")
         val GRID_VIEW = booleanPreferencesKey("library_grid_view")
@@ -67,12 +68,17 @@ class SettingsRepository @Inject constructor(
         val flagOcr: Boolean = false,
         val flagSpeedAdaptive: Boolean = false,
         val flagTwoPageMode: Boolean = false,
+        /** Issue #3: last-used highlight colour (ARGB) — new highlights reuse it. */
+        val lastHighlightColor: Int = DEFAULT_HIGHLIGHT_COLOR,
         val onboardingDone: Boolean = false,
         val importMaxBytes: Long = DEFAULT_IMPORT_MAX_BYTES,
         val gridView: Boolean = false,
     ) {
         companion object {
             const val DEFAULT_IMPORT_MAX_BYTES = 1024L * 1024 * 1024 // 1 GB (F1.3)
+
+            /** Issue #3: default highlight colour — spec yellow (F9.2). */
+            const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
         }
     }
 
@@ -94,6 +100,7 @@ class SettingsRepository @Inject constructor(
             flagOcr = p[Keys.FLAG_OCR] ?: false,
             flagSpeedAdaptive = p[Keys.FLAG_SPEED_ADAPTIVE] ?: false,
             flagTwoPageMode = p[Keys.FLAG_TWO_PAGE_MODE] ?: false,
+            lastHighlightColor = p[Keys.LAST_HIGHLIGHT_COLOR] ?: AppSettings.DEFAULT_HIGHLIGHT_COLOR,
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             importMaxBytes = p[Keys.IMPORT_MAX_BYTES] ?: AppSettings.DEFAULT_IMPORT_MAX_BYTES,
             gridView = p[Keys.GRID_VIEW] ?: false,
@@ -130,6 +137,10 @@ class SettingsRepository @Inject constructor(
 
     /** Issue #2: library layout choice survives process death. */
     suspend fun setGridView(grid: Boolean) = context.settingsStore.edit { it[Keys.GRID_VIEW] = grid }
+
+    /** Issue #3: remember the last-used highlight colour across sessions. */
+    suspend fun setLastHighlightColor(color: Int) =
+        context.settingsStore.edit { it[Keys.LAST_HIGHLIGHT_COLOR] = color }
 
     suspend fun setFlagPdfNewEngine(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_PDF_NEW_ENGINE] = on }
     suspend fun setFlagEpubNewLayout(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_EPUB_NEW_LAYOUT] = on }

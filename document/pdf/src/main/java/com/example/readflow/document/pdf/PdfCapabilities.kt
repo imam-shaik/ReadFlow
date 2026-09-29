@@ -1,40 +1,63 @@
 package com.example.readflow.document.pdf
 
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
+import androidx.annotation.RequiresExtension
 import com.example.readflow.model.AppError
 
 /**
  * PDF platform capability probes (WS-7.2, spec §4.3).
  *
- * Facts verified against the SDK 37 android.jar and AOSP sources (never assume):
+ * Facts verified against the SDK 37 android.jar + api-versions.xml (AGENTS
+ * rule 3 — never invent APIs):
+ * - `PdfRenderer` text APIs (`Page.getTextContents()` / `searchText()`) exist
+ *   from API 35; `render` also gained a `RenderParams` overload there.
+ * - The SAME surface ships for API 31/33/34 as `PdfRendererPreV` (framework-pdf
+ *   module, SDK extension 13) — separate class, separate file descriptor.
+ *   `PdfRendererPreV.Page.render` takes a `RenderParams`, never an int.
+ * - The extension presence is probed at runtime with
+ *   `SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13`, exactly
+ *   the pattern the official PDF-viewer docs use; lint's `@RequiresExtension`
+ *   honours that call, and every preV call site is additionally annotated.
  * - Password loading (`PdfRenderer(pfd, LoadParams)`) exists from API 35.
- * - Text APIs (`Page.getTextContents()` / `searchText()`) exist from API 35,
- *   or from API 31 with the framework-pdf SDK extension (VERSION_CODES.S) 13.
- * - Below those levels the platform renderer genuinely cannot extract text or
- *   open password-protected files — the app must degrade honestly (N7, §7.4).
  */
 internal object PdfCapabilities {
 
     /** First API level whose `PdfRenderer` accepts [android.graphics.pdf.LoadParams]. */
     const val PASSWORD_MIN_SDK = Build.VERSION_CODES.VANILLA_ICE_CREAM // 35
 
-    /**
-     * API level where `PdfRenderer` itself gains text APIs (getTextContents /
-     * searchText). The extension-13 backport lives on the SEPARATE
-     * PdfRendererPreV class, not on PdfRenderer — lint caught this exactly;
-     * supporting that backport belongs to the WS-1/ADR-001 engine decision.
-     */
+    /** API level where `PdfRenderer` itself gains text APIs. */
     const val TEXT_PLATFORM_MIN_SDK = Build.VERSION_CODES.VANILLA_ICE_CREAM // 35
 
-    /** Extension version that WOULD add text APIs via PdfRendererPreV (API 31+). */
+    /** Extension version that adds text APIs via `PdfRendererPreV` (API 31+). */
     const val TEXT_EXTENSION_VERSION = 13
 
+    /** Extension API level constant (`Build.VERSION_CODES.S`) the extension hangs on. */
+    const val EXTENSION_API_LEVEL = Build.VERSION_CODES.S // 31
+
+    @ChecksSdkIntAtLeast(api = PASSWORD_MIN_SDK)
     fun supportsPassword(): Boolean = Build.VERSION.SDK_INT >= PASSWORD_MIN_SDK
 
-    fun supportsText(): Boolean = Build.VERSION.SDK_INT >= TEXT_PLATFORM_MIN_SDK
+    /** True when SOME platform renderer on this device can extract text. */
+    fun supportsText(): Boolean = textOnPlatformRenderer() || textOnPreVRenderer()
+
+    /** True when the platform's text APIs live on the main renderer (API 35+). */
+    @ChecksSdkIntAtLeast(api = TEXT_PLATFORM_MIN_SDK)
+    fun textOnPlatformRenderer(): Boolean = Build.VERSION.SDK_INT >= TEXT_PLATFORM_MIN_SDK
+
+    /**
+     * True when the extension-13 backport renderer is usable. Runtime-probed via
+     * `SdkExtensions` — the API 31+ device decides, not a compile-time constant.
+     */
+    @ChecksSdkIntAtLeast(extension = Build.VERSION_CODES.S, api = TEXT_EXTENSION_VERSION)
+    fun textOnPreVRenderer(): Boolean =
+        Build.VERSION.SDK_INT >= EXTENSION_API_LEVEL &&
+            SdkExtensions.getExtensionVersion(EXTENSION_API_LEVEL) >= TEXT_EXTENSION_VERSION
 
     /**
      * Opens [pfd] as a [PdfRenderer], supplying [password] when the platform
@@ -56,8 +79,72 @@ internal object PdfCapabilities {
         if (supportsPassword()) {
             AppError.WrongPassword()
         } else {
-            AppError.Unsupported(
-                "Password-protected PDFs need Android 15 or newer on this device.",
-            )
+            AppError.Unsupported("Password-protected PDFs need Android 15 or newer on this device.")
         }
+
+    /**
+     * Adapter over one open page of either renderer for the text APIs. Method
+     * names are identical between `PdfRenderer.Page` and `PdfRendererPreV.Page`
+     * but the types are unrelated, hence this wrapper. The engine needs no
+     * direct platform page type anywhere else.
+     */
+    interface TextPage {
+        val width: Int
+        val height: Int
+
+        /** Text blocks with per-line bounds (may disagree with '\n' counts). */
+        val textContents: List<PdfTextContent>
+        fun searchText(query: String): List<PdfMatchBounds>
+
+        /** In-document goto links (real outline fallback, API 35+ only). */
+        fun gotoLinks(): List<PdfGotoLink>
+        fun close()
+    }
+
+    /** Minimal mirrored shapes so the engine never imports platform content types. */
+    data class PdfTextContent(val text: String, val bounds: List<android.graphics.RectF>)
+    data class PdfMatchBounds(val bounds: List<android.graphics.RectF>, val textStartIndex: Int)
+    data class PdfGotoLink(val bounds: List<android.graphics.RectF>, val pageNumber: Int)
+
+    /** Adapter over the main renderer's page (API 35+ device). */
+    @RequiresApi(TEXT_PLATFORM_MIN_SDK)
+    fun platformPage(page: PdfRenderer.Page): TextPage = object : TextPage {
+        override val width: Int = page.width
+        override val height: Int = page.height
+        override val textContents: List<PdfTextContent> =
+            page.textContents.map { PdfTextContent(it.text, it.bounds) }
+        override fun searchText(query: String): List<PdfMatchBounds> =
+            page.searchText(query).map { PdfMatchBounds(it.bounds, it.textStartIndex) }
+        override fun gotoLinks(): List<PdfGotoLink> = page.gotoLinks.map { link ->
+            PdfGotoLink(link.bounds, link.destination.pageNumber)
+        }
+        override fun close() = page.close()
+    }
+
+    /** Adapter over the extension-13 backport's page (API 31–34 device). */
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = TEXT_EXTENSION_VERSION)
+    fun preVPage(page: PdfRendererPreV.Page): TextPage = object : TextPage {
+        override val width: Int = page.width
+        override val height: Int = page.height
+        override val textContents: List<PdfTextContent> =
+            page.textContents.map { PdfTextContent(it.text, it.bounds) }
+        override fun searchText(query: String): List<PdfMatchBounds> =
+            page.searchText(query).map { PdfMatchBounds(it.bounds, it.textStartIndex) }
+
+        // The engine's runtime guard is the SdkExtensions probe; goto links are
+        // a genuine API-35 addition even on the backport, so this adapter keeps
+        // them empty — the raw-bytes outline scan covers TOC below API 35.
+        override fun gotoLinks(): List<PdfGotoLink> = emptyList()
+        override fun close() = page.close()
+    }
+
+    /** A page wrapper for render-only devices/paths (no text APIs available). */
+    fun dimsOnlyPage(width: Int, height: Int): TextPage = object : TextPage {
+        override val width: Int = width
+        override val height: Int = height
+        override val textContents: List<PdfTextContent> = emptyList()
+        override fun searchText(query: String): List<PdfMatchBounds> = emptyList()
+        override fun gotoLinks(): List<PdfGotoLink> = emptyList()
+        override fun close() = Unit
+    }
 }

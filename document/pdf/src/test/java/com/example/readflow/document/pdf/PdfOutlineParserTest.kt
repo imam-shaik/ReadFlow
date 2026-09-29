@@ -66,6 +66,22 @@ class PdfOutlineParserTest {
     }
 
     @Test
+    fun `action-style GoTo destinations resolve - issue 9 real-world form`() {
+        // Most writers emit /A << /S /GoTo /D [page /XYZ] >> instead of bare /Dest.
+        val bytes = pdf(
+            "<< /Type /Catalog /Outlines 2 0 R >>", // 1
+            "<< /Type /Outlines /First 3 0 R >>", // 2
+            "<< /Title (Chapter) /A << /S /GoTo /D [5 0 R /XYZ null null null] >> /Next 6 0 R >>", // 3
+            "<< /Type /Page >>", // 4 → page 0
+            "<< /Type /Page >>", // 5 → page 1
+            "<< /Title (Escaped \\\\ (title\\)) /A << /S /GoTo /D 4 0 R >> >>", // 6
+        )
+        val result = PdfOutlineParser.parse(bytes, pageCount = 2)
+        assertEquals(listOf("Chapter", "Escaped \\ (title)"), result.entries.map { it.title })
+        assertEquals(listOf(1, 0), result.entries.map { it.pageIndex })
+    }
+
+    @Test
     fun `no outlines key yields empty entries`() {
         val bytes = pdf(
             "<< /Type /Catalog >>", // 1

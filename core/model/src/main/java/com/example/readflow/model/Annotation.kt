@@ -7,9 +7,35 @@ enum class AnnotationType { HIGHLIGHT, UNDERLINE, STRIKE, NOTE, IMAGE, CROP, BOO
 @Serializable
 data class NormRect(val l: Float, val t: Float, val r: Float, val b: Float)
 
-/** PDF anchor: page + normalized rects (0..1 page space) + quote for re-anchor (D8). */
+/**
+ * PDF anchor: page + normalized rects (0..1 page space) + quote for re-anchor
+ * (D8). For drawings, [ink] carries the persisted strokes so the reader can
+ * re-render the ink layer on every visit (issue #5 — ink used to vanish).
+ */
 @Serializable
-data class PdfAnchor(val page: Int, val rects: List<NormRect>, val quote: String?)
+data class PdfAnchor(
+    val page: Int,
+    val rects: List<NormRect>,
+    val quote: String?,
+    val ink: List<InkStroke> = emptyList(),
+)
+
+/**
+ * One freehand ink stroke on a PDF page: points in 0..1 page space plus the
+ * display stroke width the user picked (dips) and the pen colour. Persisted
+ * inside a drawing annotation's IMAGE anchor so ink re-renders on the page
+ * after process death — a cropped PNG alone cannot restore the ink layer.
+ */
+@Serializable
+data class InkStroke(
+    val points: List<NormPoint>,
+    val widthDp: Float,
+    val colorArgb: Int,
+)
+
+/** A point in 0..1 page space (both axes normalized to the page box). */
+@Serializable
+data class NormPoint(val x: Float, val y: Float)
 
 /** Reflow anchor: Readium Locator JSON + quote context for re-anchor (D8). */
 @Serializable

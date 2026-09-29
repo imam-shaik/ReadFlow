@@ -22,6 +22,8 @@ import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
+import com.example.readflow.model.InkStroke
+import com.example.readflow.model.NormPoint
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.PdfAnchor
 import com.example.readflow.model.ProgressSnapshot
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Issue #8: the currently long-pressed PDF word — page + its 0..1 page-space
@@ -53,18 +56,31 @@ data class PdfWordSelection(
     val rects: List<NormRect>,
 )
 
-/** Issue #8: a persisted PDF highlight's rects, drawn as an overlay while reading. */
+/**
+ * Issue #8: a persisted PDF highlight's rects, drawn as an overlay while
+ * reading. Rects come from the platform's glyph-accurate search bounds.
+ */
 data class PdfHighlightOverlay(
     val page: Int,
     val rects: List<NormRect>,
     val colorArgb: Int,
 )
 
-/** Issue #9: a drawing stroke point in 0..1 page space (norm of the display box). */
-data class NormPoint(val x: Float, val y: Float)
+/**
+ * Issue #9: capture/tool state for the rendered PDF page. TEXT is the default
+ * (tap zones + long-press word selection); DRAW and AREA replace the tap zones
+ * with their tool layer; ERASER removes previously drawn strokes.
+ */
+enum class CaptureMode { NONE, TEXT, DRAW, ERASER, AREA }
 
-/** Issue #9: capture tool state for the rendered PDF page. */
-enum class CaptureMode { NONE, DRAW, AREA }
+/**
+ * Issue #9: ink toolbar configuration — the user picks colour and width once
+ * and every following stroke uses them until changed (issue #3 parity for ink).
+ */
+data class InkToolState(
+    val colorArgb: Int = ReaderViewModel.DEFAULT_INK_COLOR,
+    val widthDp: Float = ReaderViewModel.DEFAULT_INK_WIDTH_DP,
+)
 
 sealed interface ReaderUiState {
     data object Loading : ReaderUiState
@@ -167,6 +183,16 @@ class ReaderViewModel @Inject constructor(
     /** The long-pressed word on the rendered PDF page (null when none). */
     val pdfWordSelection: StateFlow<PdfWordSelection?> = _pdfWordSelection.asStateFlow()
 
+    /**
+     * Issue #3: the last-used highlight colour — remembered across highlights
+     * AND across sessions, so new highlights reuse it until the user picks
+     * another colour.
+     */
+    private val _lastHighlightColor = MutableStateFlow(DEFAULT_HIGHLIGHT_COLOR)
+
+    /** Last-used highlight colour (observed by the UI colour bar + chips). */
+    val lastHighlightColor: StateFlow<Int> = _lastHighlightColor.asStateFlow()
+
     /** Persisted highlights with rects for the current book — drawn as overlays. */
     val pdfHighlightOverlays: StateFlow<List<PdfHighlightOverlay>> = annotationRepository
         .observe(bookId, AnnotationType.HIGHLIGHT)
@@ -187,8 +213,8 @@ class ReaderViewModel @Inject constructor(
 
     /**
      * Issue #8: long-press on the rendered page — highlights the word under the
-     * point when the platform can map text geometry (API 35+ with a text layer;
-     * scanned PDFs stay honestly unselectable). Returns the hit for the UI.
+     * point when the platform can map text geometry (API 31+ via the extension-13
+     * renderer or API 35+ natively; scanned PDFs stay honestly unselectable).
      */
     fun onPdfWordTap(page: Int, normX: Float, normY: Float) {
         val s = session ?: return
@@ -197,12 +223,25 @@ class ReaderViewModel @Inject constructor(
                 ?: return@launch
             // Audit gap fix: refine the anchor with glyph-accurate search bounds
             // so the highlight hugs the ink (multi-line words included); the
-            // coarse line-box estimate remains the fallback.
-            val refined = runCatching { s.wordRectsFor(page, coarse.word) }.getOrNull()
+            // coarse line-box estimate remains the fallback. The same word often
+            // appears several times per page — pick the occurrence nearest the point.
+            var best: com.example.readflow.document.PdfTextHit? = null
+            var bestDistance = Float.MAX_VALUE
+            for (occurrence in 0 until MAX_OCCURRENCE_PROBES) {
+                val hit = runCatching { s.wordRectsFor(page, coarse.word, occurrence) }.getOrNull() ?: break
+                val rect = hit.rects.firstOrNull() ?: continue
+                val dx = (rect.l + rect.r) / 2f - normX
+                val dy = (rect.t + rect.b) / 2f - normY
+                val distance = dx * dx + dy * dy
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    best = hit
+                }
+            }
             _pdfWordSelection.value = PdfWordSelection(
                 page = page,
                 words = listOf(coarse.word),
-                rects = refined?.rects ?: listOf(coarse.rect),
+                rects = best?.rects ?: listOf(coarse.rect),
             )
         }
     }
@@ -211,37 +250,111 @@ class ReaderViewModel @Inject constructor(
         _pdfWordSelection.value = null
     }
 
+    /**
+     * Issue #3: remembers the picked highlight colour for every following
+     * highlight (in this session and after a restart via DataStore).
+     */
+    fun onHighlightColorPicked(color: Int) {
+        _lastHighlightColor.value = color
+        viewModelScope.launch { runCatching { settingsRepository.setLastHighlightColor(color) } }
+    }
+
+    /** Removes a highlight directly from the page overlay path (soft, undoable). */
+    fun deleteHighlightById(id: String) {
+        viewModelScope.launch {
+            annotationRepository.softDelete(id)
+            session?.removeHighlight(id)
+        }
+    }
+
     // ---- Issue #9: draw-on-page + area screenshot annotations ---------------
 
     private val _captureMode = MutableStateFlow(CaptureMode.NONE)
 
-    /** Active capture tool over the rendered page (PDF only). */
+    /** Active tool over the rendered page (PDF only). */
     val captureMode: StateFlow<CaptureMode> = _captureMode.asStateFlow()
+
+    /** Issue #9: ink colour + width chosen in the toolbar; applied to new strokes. */
+    private val _inkTool = MutableStateFlow(InkToolState())
+
+    /** Current ink tool state (colour + width) for the draw toolbar. */
+    val inkTool: StateFlow<InkToolState> = _inkTool.asStateFlow()
+
+    /**
+     * Issue #9: live ink strokes for THIS book, from the IMAGE annotations'
+     * persisted anchors — the page overlay draws them again after a page turn,
+     * process death, or app restart (they previously vanished — user issue #5).
+     */
+    val inkStrokes: StateFlow<List<Pair<Int, List<InkStroke>>>> = annotationRepository
+        .observe(bookId, AnnotationType.IMAGE)
+        .map { list ->
+            list.mapNotNull { annotation ->
+                runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
+                    ?.takeIf { anchor -> anchor.ink.isNotEmpty() }
+                    ?.let { anchor -> anchor.page to anchor.ink }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _captureInFlight = MutableStateFlow(false)
     val captureInFlight: StateFlow<Boolean> = _captureInFlight.asStateFlow()
 
     fun setCaptureMode(mode: CaptureMode) {
         _captureMode.value = mode
+        if (mode == CaptureMode.NONE) _pdfWordSelection.value = null
+    }
+
+    /** Issue #9: toolbar colour/width pick for new ink. */
+    fun setInkTool(colorArgb: Int, widthDp: Float) {
+        _inkTool.value = InkToolState(colorArgb, widthDp)
+    }
+
+    /** Issue #9 (eraser): soft-deletes the drawing annotation holding [stroke]. */
+    fun eraseStroke(page: Int, stroke: InkStroke) {
+        viewModelScope.launch {
+            val target = annotationRepository.observe(bookId, AnnotationType.IMAGE).first()
+                .firstOrNull { annotation ->
+                    runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
+                        ?.let { it.page == page && it.ink.any { s -> s == stroke } } == true
+                } ?: return@launch
+            annotationRepository.softDelete(target.id)
+        }
+    }
+
+    /** Issue #9: erase everything drawn on [page] (one-tap cleanup). */
+    fun clearInkOnPage(page: Int) {
+        viewModelScope.launch {
+            annotationRepository.observe(bookId, AnnotationType.IMAGE).first()
+                .filter { annotation ->
+                    runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
+                        ?.let { it.page == page && it.ink.isNotEmpty() } == true
+                }
+                .forEach { annotationRepository.softDelete(it.id) }
+        }
     }
 
     /**
-     * Issue #9 (F9.4-analogue for PDF): persists a freehand drawing as a PNG in
-     * app-private storage and an IMAGE annotation anchored to the page. Points
-     * are 0..1 display-box coordinates; the crop box maps onto a fresh ≥ 2×
+     * Issue #9 (F9.4-analogue for PDF): persists a freehand drawing both ways —
+     * the strokes live in the IMAGE annotation's anchor (so the ink overlay
+     * re-renders on every visit — user issue #5) AND a flattened PNG crop is
+     * attached as media (so the drawing shows in the annotations list/export).
+     * Points are 0..1 page-space coordinates; the crop maps onto a fresh ≥ 2×
      * re-render so the saved ink stays sharp.
      */
-    fun saveDrawing(page: Int, points: List<NormPoint>, colorArgb: Int) {
-        if (points.size < DRAW_MIN_POINTS) return
+    fun saveDrawing(page: Int, strokes: List<InkStroke>) {
+        val flat = strokes.flatMap { it.points }
+        if (flat.size < DRAW_MIN_POINTS) return
         val s = session ?: return
         if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                val minX = points.minOf { it.x }
-                val maxX = points.maxOf { it.x }
-                val minY = points.minOf { it.y }
-                val maxY = points.maxOf { it.y }
-                val bitmap = s.renderRegion(page, FULL_PAGE_RECT, CROP_RENDER_SCALE)
+                val minX = flat.minOf { it.x }
+                val maxX = flat.maxOf { it.x }
+                val minY = flat.minOf { it.y }
+                val maxY = flat.maxOf { it.y }
+                // Flattened crop with ink baked in — the list/export preview.
+                val bitmap = s.renderFlattenedPage(page, CROP_RENDER_SCALE, strokes)
+                var mediaPath: String? = null
                 if (bitmap != null) {
                     val crop = android.graphics.Bitmap.createBitmap(
                         bitmap,
@@ -252,25 +365,92 @@ class ReaderViewModel @Inject constructor(
                         ((maxY - minY + 2 * INK_PADDING) * bitmap.height).toInt()
                             .coerceIn(1, bitmap.height),
                     )
-                    val location = ReadingLocation.Pdf(page = page)
-                    val snapshot = s.progress.value
-                    val mediaPath = persistPng(crop, "$bookId-draw-${System.currentTimeMillis()}.png")
-                    annotationRepository.create(
-                        bookId = bookId,
-                        type = AnnotationType.IMAGE,
-                        anchorJson = anchorJsonFor(location),
-                        sortKey = sortKeyFor(location, snapshot),
-                        quote = null,
-                        color = colorArgb,
-                        mediaPath = mediaPath,
-                    )
+                    mediaPath = persistPng(crop, "$bookId-draw-${System.currentTimeMillis()}.png")
                 }
+                val location = ReadingLocation.Pdf(page = page)
+                val snapshot = s.progress.value
+                annotationRepository.create(
+                    bookId = bookId,
+                    type = AnnotationType.IMAGE,
+                    anchorJson = Mappers.pdfAnchorToJson(
+                        PdfAnchor(page = page, rects = emptyList(), quote = null, ink = strokes),
+                    ),
+                    sortKey = sortKeyFor(location, snapshot),
+                    quote = null,
+                    color = strokes.lastOrNull()?.colorArgb,
+                    mediaPath = mediaPath,
+                )
                 _captureMode.value = CaptureMode.NONE
             } finally {
                 _captureInFlight.value = false
             }
         }
     }
+
+    /**
+     * Issue #5: exports the annotated PDF — every page is re-rendered at the
+     * export scale with the book's ink strokes baked in, written through
+     * `PdfDocument`, and streamed to the user-picked SAF destination. No
+     * storage permission (N-permissions); the original file is never modified
+     * (N3: never touch user files — the export is a NEW document).
+     */
+    fun exportAnnotatedPdf(destination: android.net.Uri) {
+        val s = session ?: return
+        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            var failed = false
+            try {
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val doc = android.graphics.pdf.PdfDocument()
+                    try {
+                        for (pageIndex in 0 until s.progress.value.totalPages) {
+                            val bitmap = s.renderFlattenedPage(pageIndex, EXPORT_RENDER_SCALE, inkOnPage(pageIndex))
+                                ?: continue
+                            val pageInfo = android.graphics.pdf.PdfDocument.PageInfo
+                                .Builder(bitmap.width, bitmap.height, pageIndex + EXPORT_PAGE_BASE)
+                                .create()
+                            val page = doc.startPage(pageInfo)
+                            page.canvas.drawBitmap(bitmap, 0f, 0f, null)
+                            doc.finishPage(page)
+                            bitmap.recycle()
+                        }
+                        val staged = fileStore.annotationsDir
+                            .resolve("$bookId-annotated-${System.currentTimeMillis()}.pdf")
+                        java.io.FileOutputStream(staged).use { out ->
+                            doc.writeTo(out)
+                            out.fd.sync()
+                        }
+                        appContext.contentResolver.openOutputStream(destination, "wt")?.use { out ->
+                            staged.inputStream().use { it.copyTo(out) }
+                            out.flush()
+                        } ?: throw java.io.IOException("Couldn't open export destination")
+                        staged.delete()
+                    } finally {
+                        doc.close()
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+            } finally {
+                _captureInFlight.value = false
+            }
+            _exportFailed.value = failed
+        }
+    }
+
+    /** Issue #5: one-shot toast state for the annotated-PDF export. */
+    private val _exportFailed = MutableStateFlow(false)
+    val exportFailed: StateFlow<Boolean> = _exportFailed.asStateFlow()
+
+    fun consumeExportFailure() {
+        _exportFailed.value = false
+    }
+
+    /** Ink strokes recorded on [page] (from the live annotations stream). */
+    private fun inkOnPage(page: Int): List<InkStroke> =
+        inkStrokes.value.filter { it.first == page }.flatMap { it.second }
 
     /**
      * Issue #9 (F9.5): captures the dragged region as an area screenshot — the
@@ -586,8 +766,23 @@ class ReaderViewModel @Inject constructor(
         searchJob = viewModelScope.launch {
             val hits = runCatching { s.search(query) }.getOrDefault(emptyList())
             _searchResults.value = hits
+            // Issue #8: land on the first hit's page so the on-page markers are
+            // immediately visible without a manual jump.
+            (hits.firstOrNull()?.location as? ReadingLocation.Pdf)?.let { hitLocation ->
+                if ((s.currentLocation() as? ReadingLocation.Pdf)?.page != hitLocation.page) {
+                    runCatching { goToLocation(hitLocation) }
+                }
+            }
         }
     }
+
+    /**
+     * Issue #8: rects of the search hits on [page], for the live on-page
+     * highlight markers drawn while the search sheet is open.
+     */
+    fun searchRectsOnPage(page: Int, results: List<com.example.readflow.document.SearchHit>): List<NormRect> =
+        results.filter { (it.location as? ReadingLocation.Pdf)?.page == page }
+            .flatMap { it.rects }
 
     fun closeSearch() {
         _searchActive.value = false
@@ -682,6 +877,13 @@ class ReaderViewModel @Inject constructor(
         }
 
     init {
+        // Issue #3: the remembered highlight colour is available before open()
+        // finishes so the first highlight already uses the last-picked colour.
+        viewModelScope.launch {
+            runCatching { settingsRepository.settings.first() }.onSuccess { settings ->
+                _lastHighlightColor.value = settings.lastHighlightColor
+            }
+        }
         open(password = null)
     }
 
@@ -926,6 +1128,24 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #8: fallback tint for pre-colour highlight rows (spec yellow). */
         const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
+
+        /** Issue #8: how many same-word occurrences the selection refinement probes. */
+        const val MAX_OCCURRENCE_PROBES = 8
+
+        /** Issue #9: default ink colour (indigo 500) for new drawing sessions. */
+        const val DEFAULT_INK_COLOR = 0xFF3F51B5.toInt()
+
+        /** Issue #9: default ink width in dips (≈ the legacy 4 px at ~1× density). */
+        const val DEFAULT_INK_WIDTH_DP = 3f
+
+        /** Issue #9: ink widths offered in the draw toolbar (dips). */
+        val INK_WIDTH_CHOICES_DP = listOf(2f, 3f, 5f, 8f)
+
+        /** Issue #5: annotated-PDF export re-render scale (bounded by RenderBudget). */
+        const val EXPORT_RENDER_SCALE = 2f
+
+        /** Issue #5: PdfDocument pages number from 1 — the export's first page. */
+        const val EXPORT_PAGE_BASE = 1
 
         /** Issue #9: area-crop/drawing re-render scale (spec F9.5: ≥ 2× density). */
         const val CROP_RENDER_SCALE = 2f

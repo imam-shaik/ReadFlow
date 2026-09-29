@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,15 +37,24 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.EditOff
 import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,7 +88,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +104,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.graphics.asImageBitmap
@@ -99,10 +116,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import com.example.readflow.model.InkStroke
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.feature.reader.CaptureMode
-import com.example.readflow.feature.reader.NormPoint
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
@@ -115,7 +132,70 @@ private const val RENDER_QUALITY_FACTOR = 2f
 /** Issue #8: tap-zone percents sum to this base (settings contract). */
 private const val ZONE_PERCENT_BASE = 100
 
-/** Issue #8: alpha of highlight rects drawn over the rendered page. */
+/** Issue #5: MIME for the annotated-PDF export (named, rule 13). */
+private const val PDF_MIME_TYPE = "application/pdf"
+
+/** Issue #5: suggested filename for the annotated-PDF export. */
+private const val EXPORT_SUGGESTED_NAME = "ReadFlow-annotated.pdf"
+
+/** Issue #2: bookmarks anchor 0-based; the sheet jumps 1-based. */
+private const val BOOKMARK_PAGE_OFFSET = 1
+
+/** Issue #3: highlight colour chip diameter in the picker bar. */
+private const val HIGHLIGHT_CHIP_SIZE_DP = 48
+
+/** Issue #9: persisted/preview ink widths divide the page width by this to get px. */
+private const val INK_WIDTH_DIVISOR = 1000f
+
+/** Issue #9: a dot's radius is its stroke width divided by this. */
+private const val DOT_RADIUS_FACTOR = 2f
+
+/** Issue #9: ink colour chips offered by the draw toolbar (spec-consistent set). */
+private val INK_TOOL_COLOURS = listOf(
+    0xFF3F51B5.toInt() to "indigo",
+    0xFFE53935.toInt() to "red",
+    0xFF43A047.toInt() to "green",
+    0xFF212121.toInt() to "black",
+)
+
+/** Issue #9: draw-toolbar chip diameter. */
+private const val INK_CHIP_SIZE_DP = 28
+
+/** Issue #9: width-preview dot diameter scale inside its chip. */
+private const val INK_CHIP_WIDTH_SCALE_DP = 2
+
+/**
+ * Issue #9: normalizes a display-space stroke to page space, running it through
+ * the shared Catmull-Rom smoothing first — committed ink and the live preview
+ * follow the exact same curve so what the user sees is what gets saved.
+ */
+private fun smoothedNorm(stroke: List<Offset>, boxWidth: Float, boxHeight: Float): List<com.example.readflow.model.NormPoint> {
+    if (stroke.size < 2 || boxWidth <= 0f || boxHeight <= 0f) return emptyList()
+    val norm = stroke.map { pt ->
+        com.example.readflow.model.NormPoint(pt.x / boxWidth, (pt.y / boxHeight).coerceIn(0f, 1f))
+    }
+    return com.example.readflow.document.InkRenderer.smooth(norm)
+}
+
+/** Issue #9: ink stroke widths offered by the draw toolbar (dips, named per rule 13). */
+private val INK_TOOL_WIDTHS_DP = listOf(2f, 3f, 5f, 8f)
+
+/** Issue #9: alpha of the live ink preview drawn on the tool canvas. */
+private const val LIVE_INK_ALPHA = 1f
+
+/** Issue #9: eraser touch radius factor over the on-screen stroke width. */
+private const val ERASER_RADIUS_FACTOR = 3f
+
+/** Issue #1: icon count shown inline in the top bar before the overflow menu. */
+private const val TOP_BAR_INLINE_ACTIONS = 4
+
+/** Issue #7: fraction of the viewport left under a short page (vertical centring). */
+private const val SHORT_PAGE_VERTICAL_BIAS = 0.5f
+
+/** Issue #8: live search-marker alpha over the page. */
+private const val SEARCH_MARKER_ALPHA = 0.45f
+
+/** Issue #8: persisted highlight overlay alpha (kept from the audit). */
 private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
 
 /** Issue #8: tint of the live word selection before a colour is picked. */
@@ -123,12 +203,6 @@ private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
 
 /** Issue #8: selected-word preview length cap in the chip row. */
 private const val MAX_SELECTION_PREVIEW_CHARS = 24
-
-/** Issue #9: ink colour for freehand drawing (indigo 500). */
-private const val DRAW_INK_ARGB = 0xFF3F51B5.toInt()
-
-/** Issue #9: ink stroke width in px on the display box. */
-private const val DRAW_STROKE_WIDTH = 4f
 
 /** Issue #9: a stroke shorter than this many points is ignored as noise. */
 private const val DRAW_MIN_LIVE_POINTS = 2
@@ -232,9 +306,27 @@ fun ReaderScreen(
             captureInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
             onSetCaptureMode = viewModel::setCaptureMode,
             onSaveDrawing = viewModel::saveDrawing,
+            onEraseStroke = viewModel::eraseStroke,
+            onClearInk = viewModel::clearInkOnPage,
             onSaveAreaCrop = viewModel::saveAreaCrop,
             onCaptureReflowArea = viewModel::saveReflowAreaCrop,
             onAttachImage = viewModel::attachImage,
+            // Issue #9: ink tool + persisted strokes for the on-page overlay.
+            inkTool = viewModel.inkTool.collectAsStateWithLifecycle().value,
+            onSetInkTool = viewModel::setInkTool,
+            inkStrokes = viewModel.inkStrokes.collectAsStateWithLifecycle().value,
+            // Issue #3: last-used highlight colour, remembered across sessions.
+            lastHighlightColor = viewModel.lastHighlightColor.collectAsStateWithLifecycle().value,
+            onPickHighlightColor = viewModel::onHighlightColorPicked,
+            onDeleteHighlight = viewModel::deleteHighlightById,
+            // Issue #5: export the annotated PDF (ink flattened into pages).
+            onExportAnnotatedPdf = viewModel::exportAnnotatedPdf,
+            exportInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
+            exportFailed = viewModel.exportFailed.collectAsStateWithLifecycle().value,
+            onConsumeExportFailure = viewModel::consumeExportFailure,
+            // Issue #8: live search hits for the on-page markers.
+            pdfSearchResults = viewModel.searchResults.collectAsStateWithLifecycle().value,
+            bookmarksForSheet = viewModel.bookmarks.collectAsStateWithLifecycle().value,
         )
 
         // Show the resume toast only over the ready reader.
@@ -379,20 +471,41 @@ private fun ReadyReader(
     captureMode: CaptureMode,
     captureInFlight: Boolean,
     onSetCaptureMode: (CaptureMode) -> Unit,
-    onSaveDrawing: (Int, List<NormPoint>, Int) -> Unit,
+    onSaveDrawing: (Int, List<InkStroke>) -> Unit,
+    onEraseStroke: (Int, InkStroke) -> Unit,
+    onClearInk: (Int) -> Unit,
     onSaveAreaCrop: (Int, NormRect) -> Unit,
     onCaptureReflowArea: (NormRect, android.view.View) -> Unit,
     onAttachImage: (android.net.Uri) -> Unit,
+    inkTool: InkToolState,
+    onSetInkTool: (Int, Float) -> Unit,
+    inkStrokes: List<Pair<Int, List<InkStroke>>>,
+    lastHighlightColor: Int,
+    onPickHighlightColor: (Int) -> Unit,
+    onDeleteHighlight: (String) -> Unit,
+    onExportAnnotatedPdf: (android.net.Uri) -> Unit,
+    exportInFlight: Boolean,
+    exportFailed: Boolean,
+    onConsumeExportFailure: () -> Unit,
+    pdfSearchResults: List<com.example.readflow.document.SearchHit>,
+    bookmarksForSheet: List<com.example.readflow.model.Annotation>,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var highlightBarOpen by remember { mutableStateOf(false) }
+    var bookmarksOpen by remember { mutableStateOf(false) }
+    var overflowOpen by remember { mutableStateOf(false) }
     // F9.4: attach an image to the book's annotations (Photo Picker — no
     // storage permission; N-permissions rule).
     val imagePicker = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> uri?.let(onAttachImage) }
+    // Issue #5: "save PDF with changes" — the user picks the destination via
+    // SAF; every page is exported with ink flattened in (N-permissions, N3).
+    val exportLauncher = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument(PDF_MIME_TYPE),
+    ) { uri -> uri?.let(onExportAnnotatedPdf) }
     val bookmarkOn = isBookmarked(bookmarks)
     val progress = state.progress
     val settings = state.settings
@@ -435,6 +548,15 @@ private fun ReadyReader(
     val timeLeftLabel = stringResource(ReaderR.string.reader_time_left, minutesLeft)
     var goToOpen by remember { mutableStateOf(false) }
 
+    val snackbarExportFailed = stringResource(ReaderR.string.reader_export_failed)
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(exportFailed) {
+        if (exportFailed) {
+            android.widget.Toast.makeText(context, snackbarExportFailed, android.widget.Toast.LENGTH_SHORT).show()
+            onConsumeExportFailure()
+        }
+    }
+
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -469,10 +591,48 @@ private fun ReadyReader(
                         )
                     },
                     actions = {
-                        IconButton(onClick = { goToOpen = true }) {
+                        // Issue #1: the top bar previously rendered 12 IconButtons in
+                        // one row — on common widths the back arrow overlapped the
+                        // first actions. Only [TOP_BAR_INLINE_ACTIONS] high-frequency
+                        // actions stay inline; the rest live in the overflow menu.
+                        IconButton(onClick = { searchOpen = true }) {
                             Icon(
-                                Icons.Default.Numbers,
-                                contentDescription = stringResource(ReaderR.string.reader_go_to_page),
+                                Icons.Default.Search,
+                                contentDescription = stringResource(ReaderR.string.reader_search),
+                            )
+                        }
+                        // Issue #9: one toggle for the draw/text tool mode — the
+                        // active tool's icon shows in its place.
+                        IconButton(
+                            onClick = {
+                                onSetCaptureMode(
+                                    when (captureMode) {
+                                        CaptureMode.DRAW, CaptureMode.ERASER -> CaptureMode.TEXT
+                                        else -> CaptureMode.DRAW
+                                    },
+                                )
+                            },
+                        ) {
+                            Icon(
+                                when (captureMode) {
+                                    CaptureMode.DRAW, CaptureMode.ERASER -> Icons.Default.EditOff
+                                    else -> Icons.Default.Draw
+                                },
+                                contentDescription = stringResource(
+                                    if (captureMode == CaptureMode.DRAW || captureMode == CaptureMode.ERASER) {
+                                        ReaderR.string.reader_text_mode
+                                    } else {
+                                        ReaderR.string.reader_draw_mode
+                                    },
+                                ),
+                            )
+                        }
+                        // F9.2: highlight entry point — opens the colour toolbar
+                        // anchored at the current selection (reflow) or page (PDF).
+                        IconButton(onClick = { highlightBarOpen = true }) {
+                            Icon(
+                                Icons.Default.FormatColorFill,
+                                contentDescription = stringResource(ReaderR.string.reader_highlight),
                             )
                         }
                         // F9.8: bookmark toggle with state-dependent icon + label (N7).
@@ -485,86 +645,89 @@ private fun ReadyReader(
                                 ),
                             )
                         }
-                        // F9.3: standalone note pinned at the current position.
-                        IconButton(onClick = { noteOpen = true }) {
-                            Icon(
-                                Icons.Default.EditNote,
-                                contentDescription = stringResource(ReaderR.string.reader_add_note),
-                            )
-                        }
-                        // F9.2: highlight entry point — opens the colour toolbar
-                        // anchored at the current selection (reflow) or page (PDF).
-                        IconButton(onClick = { highlightBarOpen = true }) {
-                            Icon(
-                                Icons.Default.FormatColorFill,
-                                contentDescription = stringResource(ReaderR.string.reader_highlight),
-                            )
-                        }
-                        // F9.4: attach an image annotation (Photo Picker).
-                        IconButton(
-                            onClick = {
-                                imagePicker.launch(
-                                    androidx.activity.result.PickVisualMediaRequest(
-                                        androidx.activity.result.contract.ActivityResultContracts
-                                            .PickVisualMedia.ImageOnly,
-                                    ),
+                        // Issue #1: everything else — overflow menu.
+                        Box {
+                            IconButton(onClick = { overflowOpen = true }) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = stringResource(ReaderR.string.reader_open_menu),
                                 )
-                            },
-                        ) {
-                            Icon(
-                                Icons.Default.AddPhotoAlternate,
-                                contentDescription = stringResource(ReaderR.string.reader_attach_image),
-                            )
-                        }
-                        // Issue #9: draw + area-screenshot tools over the PDF page.
-                        IconButton(
-                            onClick = {
-                                onSetCaptureMode(
-                                    if (captureMode == CaptureMode.DRAW) CaptureMode.NONE else CaptureMode.DRAW,
+                            }
+                            DropdownMenu(
+                                expanded = overflowOpen,
+                                onDismissRequest = { overflowOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_go_to_page)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        goToOpen = true
+                                    },
                                 )
-                            },
-                        ) {
-                            Icon(
-                                Icons.Default.Draw,
-                                contentDescription = stringResource(ReaderR.string.reader_draw_mode),
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                onSetCaptureMode(
-                                    if (captureMode == CaptureMode.AREA) CaptureMode.NONE else CaptureMode.AREA,
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_bookmarks)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        bookmarksOpen = true
+                                    },
                                 )
-                            },
-                        ) {
-                            Icon(
-                                Icons.Default.Crop,
-                                contentDescription = stringResource(ReaderR.string.reader_area_screenshot),
-                            )
-                        }
-                        // F7: TOC + search entries in the top bar (F7 top-bar spec).
-                        IconButton(onClick = { searchOpen = true }) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = stringResource(ReaderR.string.reader_search),
-                            )
-                        }
-                        IconButton(onClick = { tocOpen = true }) {
-                            Icon(
-                                Icons.Default.MenuBook,
-                                contentDescription = stringResource(ReaderR.string.reader_toc),
-                            )
-                        }
-                        IconButton(onClick = onOpenAnnotations) {
-                            Icon(
-                                Icons.Default.CollectionsBookmark,
-                                contentDescription = stringResource(ReaderR.string.reader_open_annotations),
-                            )
-                        }
-                        IconButton(onClick = onSpeedRead) {
-                            Icon(
-                                Icons.Default.Speed,
-                                contentDescription = stringResource(ReaderR.string.reader_speed_reading),
-                            )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_add_note)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        noteOpen = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_attach_image)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        imagePicker.launch(
+                                            androidx.activity.result.PickVisualMediaRequest(
+                                                androidx.activity.result.contract.ActivityResultContracts
+                                                    .PickVisualMedia.ImageOnly,
+                                            ),
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_area_screenshot)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        onSetCaptureMode(
+                                            if (captureMode == CaptureMode.AREA) CaptureMode.NONE else CaptureMode.AREA,
+                                        )
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_toc)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        tocOpen = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_open_annotations)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        onOpenAnnotations()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_speed_reading)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        onSpeedRead()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_export_annotated)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        exportLauncher.launch(EXPORT_SUGGESTED_NAME)
+                                    },
+                                )
+                            }
                         }
                     },
                 )
@@ -700,17 +863,29 @@ private fun ReadyReader(
                     val rightStartFraction = leftFraction + centreFraction
                     // Issue #9: on-screen page box (px) for tool coordinate mapping.
                     var displaySize by remember { mutableStateOf(IntSize.Zero) }
+                    // Issue #9: ink captured in the active draw session (display px).
+                    var strokes by remember(page) {
+                        mutableStateOf(listOf<List<Offset>>(emptyList()))
+                    }
+                    var liveStroke by remember(page) { mutableStateOf(listOf<Offset>()) }
+                    // Issue #9: leaving draw mode with unsaved ink discards it —
+                    // committed strokes live in the repository the moment they are saved.
+                    val drawingActive = captureMode == CaptureMode.DRAW || captureMode == CaptureMode.ERASER
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(scrollState),
                     ) {
-                        // F8 tall pages: the content scrolls, so the bottom of the page
-                        // is reachable (FillWidth without a scroll used to cut it off).
+                        // Issue #7: a short page used to stick to the top because the
+                        // outer box only set a MIN height — the image filled from the
+                        // top and the empty space pooled below. The page box now fills
+                        // the viewport and CENTRES the page content vertically; a tall
+                        // page simply overflows and scrolls from its top as before.
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = viewportHeight),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 Modifier
@@ -728,10 +903,17 @@ private fun ReadyReader(
                                         .fillMaxWidth()
                                         .onSizeChanged { displaySize = it },
                                 )
-                                // Issue #8: persisted highlight rects under the page.
+                                // Issue #8/#9: overlays in page space — persisted
+                                // highlights, the live word selection, search-hit
+                                // markers, and the committed ink strokes.
                                 val pageOverlays = pdfHighlightOverlays.filter { it.page == page }
                                 val selection = pdfWordSelection?.takeIf { it.page == page }
-                                if (pageOverlays.isNotEmpty() || selection != null) {
+                                val searchRects = if (searchOpen) pdfSearchResults else emptyList()
+                                if (
+                                    pageOverlays.isNotEmpty() || selection != null ||
+                                    searchRects.isNotEmpty() ||
+                                    inkStrokes.any { it.first == page }
+                                ) {
                                     Canvas(Modifier.matchParentSize()) {
                                         val displayWidth = size.width
                                         val displayHeight =
@@ -759,82 +941,230 @@ private fun ReadyReader(
                                                 )
                                             }
                                         }
+                                        // Issue #8: live markers over THIS page's search hits.
+                                        searchRects.forEach { hit ->
+                                            hit.rects.forEach { rect ->
+                                                drawNorm(
+                                                    rect,
+                                                    Color(SELECTION_TINT_ARGB).copy(alpha = SEARCH_MARKER_ALPHA),
+                                                )
+                                            }
+                                        }
                                         selection?.rects?.forEach { rect ->
                                             drawNorm(rect, Color(SELECTION_TINT_ARGB))
+                                        }
+                                        // Issue #9: committed ink re-renders on every visit —
+                                        // smoothed exactly like the live preview.
+                                        inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                            pageInk.forEach { stroke ->
+                                                val smoothed = com.example.readflow.document.InkRenderer.smooth(stroke.points)
+                                                if (smoothed.size < DRAW_MIN_LIVE_POINTS) {
+                                                    smoothed.firstOrNull()?.let { p ->
+                                                        drawCircle(
+                                                            color = Color(stroke.colorArgb),
+                                                            radius = stroke.widthDp * displayWidth / INK_WIDTH_DIVISOR / DOT_RADIUS_FACTOR,
+                                                            center = Offset(p.x * displayWidth, p.y * displayHeight),
+                                                        )
+                                                    }
+                                                    return@forEach
+                                                }
+                                                for (i in 1 until smoothed.size) {
+                                                    drawLine(
+                                                        color = Color(stroke.colorArgb),
+                                                        start = Offset(
+                                                            smoothed[i - 1].x * displayWidth,
+                                                            smoothed[i - 1].y * displayHeight,
+                                                        ),
+                                                        end = Offset(
+                                                            smoothed[i].x * displayWidth,
+                                                            smoothed[i].y * displayHeight,
+                                                        ),
+                                                        strokeWidth = stroke.widthDp * displayWidth / INK_WIDTH_DIVISOR,
+                                                        cap = StrokeCap.Round,
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                            // Issue #9: freehand ink layer — replaces the tap zones
-                            // while the tool is active so drags draw ink.
-                            if (captureMode == CaptureMode.DRAW) {
-                                var strokes by remember(page) {
-                                    mutableStateOf(listOf<List<Offset>>(emptyList()))
+                            // Issue #9: draw/eraser tool layer — replaces the tap zones
+                            // while active so drags draw ink or erase strokes.
+                            if (drawingActive) {
+                                // Smoothing: the input path is resampled through the
+                                // Catmull-Rom spline shared with InkRenderer so the live
+                                // line matches the committed ink.
+                                fun smoothedDisplay(stroke: List<Offset>): List<Offset> {
+                                    if (stroke.size <= 2) return stroke
+                                    val norm = stroke.map { pt ->
+                                        com.example.readflow.model.NormPoint(
+                                            pt.x / displaySize.width.coerceAtLeast(1),
+                                            pt.y / displaySize.height.coerceAtLeast(1),
+                                        )
+                                    }
+                                    return com.example.readflow.document.InkRenderer.smooth(norm)
+                                        .map { p -> Offset(p.x * displaySize.width, p.y * displaySize.height) }
                                 }
-                                var liveStroke by remember(page) { mutableStateOf(listOf<Offset>()) }
                                 Canvas(
                                     Modifier
                                         .matchParentSize()
-                                        .pointerInput(page) {
-                                            detectDragGestures(
-                                                onDragStart = { offset -> liveStroke = listOf(offset) },
-                                                onDrag = { change, _ ->
-                                                    change.consume()
-                                                    liveStroke = liveStroke + change.position
-                                                },
-                                                onDragEnd = {
-                                                    if (liveStroke.size >= DRAW_MIN_LIVE_POINTS) {
-                                                        strokes = strokes + listOf(liveStroke)
+                                        .pointerInput(page, captureMode) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown()
+                                                // Palm rejection (stylus guide): when a stylus
+                                                // is in the gesture, additional LARGE touch
+                                                // pointers are treated as palms and ignored.
+                                                val stylus = down.type == PointerType.Stylus
+                                                val points = mutableListOf(down.position)
+                                                if (captureMode == CaptureMode.ERASER) {
+                                                    // Erase by hit-test: any committed ink point
+                                                    // under the eraser radius loses its stroke.
+                                                    val radius = size.width * inkTool.widthDp /
+                                                        INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
+                                                    inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                                        pageInk.forEach { stroke ->
+                                                            stroke.points.forEach { p ->
+                                                                val dx = p.x * size.width - down.position.x
+                                                                val dy = p.y * size.height - down.position.y
+                                                                if (dx * dx + dy * dy <= radius * radius) {
+                                                                    onEraseStroke(page, stroke)
+                                                                }
+                                                            }
+                                                        }
                                                     }
-                                                    liveStroke = emptyList()
-                                                },
-                                            )
+                                                }
+                                                drag(down.id) { change ->
+                                                    change.consume()
+                                                    if (stylus && change.type != PointerType.Stylus) return@drag
+                                                    if (captureMode == CaptureMode.DRAW) {
+                                                        points.add(change.position)
+                                                    } else {
+                                                        val radius = size.width * inkTool.widthDp /
+                                                            INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
+                                                        inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                                            pageInk.forEach { stroke ->
+                                                                stroke.points.forEach { p ->
+                                                                    val dx = p.x * size.width - change.position.x
+                                                                    val dy = p.y * size.height - change.position.y
+                                                                    if (dx * dx + dy * dy <= radius * radius) {
+                                                                        onEraseStroke(page, stroke)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (captureMode == CaptureMode.DRAW && points.size >= DRAW_MIN_LIVE_POINTS) {
+                                                    strokes = strokes + listOf(points.toList())
+                                                }
+                                            }
                                         },
                                 ) {
-                                    fun drawStroke(stroke: List<Offset>) {
-                                        if (stroke.size < DRAW_MIN_LIVE_POINTS) return
-                                        for (i in 1 until stroke.size) {
+                                    fun drawStrokePath(pointsPx: List<Offset>, widthPx: Float, argb: Int) {
+                                        if (pointsPx.size < DRAW_MIN_LIVE_POINTS) return
+                                        for (i in 1 until pointsPx.size) {
                                             drawLine(
-                                                color = Color(DRAW_INK_ARGB),
-                                                start = stroke[i - 1],
-                                                end = stroke[i],
-                                                strokeWidth = DRAW_STROKE_WIDTH,
+                                                color = Color(argb).copy(alpha = LIVE_INK_ALPHA),
+                                                start = pointsPx[i - 1],
+                                                end = pointsPx[i],
+                                                strokeWidth = widthPx,
                                                 cap = StrokeCap.Round,
                                             )
                                         }
                                     }
-                                    strokes.forEach(::drawStroke)
-                                    drawStroke(liveStroke)
+                                    strokes.forEach { stroke ->
+                                        drawStrokePath(
+                                            smoothedDisplay(stroke),
+                                            inkTool.widthDp * size.width / INK_WIDTH_DIVISOR,
+                                            inkTool.colorArgb,
+                                        )
+                                    }
+                                    drawStrokePath(
+                                        smoothedDisplay(liveStroke),
+                                        inkTool.widthDp * size.width / INK_WIDTH_DIVISOR,
+                                        inkTool.colorArgb,
+                                    )
                                 }
-                                // Ink toolbar: confirm (map to page space, crop from a
-                                // fresh re-render) or cancel.
+                                // Ink toolbar: undo, page-clear, save, exit.
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .padding(bottom = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
+                                    IconButton(onClick = {
+                                        val last = strokes.lastOrNull() ?: return@IconButton
+                                        strokes = strokes.dropLast(1)
+                                        liveStroke = emptyList()
+                                    }, enabled = strokes.isNotEmpty()) {
+                                        Icon(
+                                            Icons.Default.Undo,
+                                            contentDescription = stringResource(ReaderR.string.reader_ink_undo),
+                                        )
+                                    }
+                                    INK_TOOL_COLOURS.forEach { (colour, name) ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(INK_CHIP_SIZE_DP.dp)
+                                                .background(Color(colour), androidx.compose.foundation.shape.CircleShape)
+                                                .clickable(onClick = { onSetInkTool(colour, inkTool.widthDp) })
+                                                .semantics { contentDescription = name },
+                                        )
+                                    }
+                                    INK_TOOL_WIDTHS_DP.forEach { width ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(INK_CHIP_SIZE_DP.dp)
+                                                .clickable(onClick = { onSetInkTool(inkTool.colorArgb, width) })
+                                                .semantics {
+                                                    contentDescription = width.toString()
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size((width * INK_CHIP_WIDTH_SCALE_DP).dp)
+                                                    .background(
+                                                        Color(inkTool.colorArgb),
+                                                        androidx.compose.foundation.shape.CircleShape,
+                                                    ),
+                                            )
+                                        }
+                                    }
                                     TextButton(
                                         onClick = {
                                             val boxW = displaySize.width.coerceAtLeast(1).toFloat()
-                                            val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                            val normStrokes = strokes.map { stroke ->
-                                                stroke.map { pt ->
-                                                    NormPoint(pt.x / boxW, (pt.y / imgH).coerceIn(0f, 1f))
-                                                }
+                                            val boxH = displaySize.height.coerceAtLeast(1).toFloat()
+                                            val ink = strokes.map { stroke ->
+                                                InkStroke(
+                                                    points = smoothedNorm(stroke, boxW, boxH),
+                                                    widthDp = inkTool.widthDp,
+                                                    colorArgb = inkTool.colorArgb,
+                                                )
+                                            }.filter { it.points.isNotEmpty() }
+                                            if (ink.isNotEmpty()) {
+                                                onSaveDrawing(page, ink)
+                                                strokes = listOf(emptyList())
+                                                liveStroke = emptyList()
                                             }
-                                            onSaveDrawing(
-                                                page,
-                                                normStrokes.flatten(),
-                                                DRAW_INK_ARGB,
-                                            )
-                                            strokes = listOf(emptyList())
-                                            liveStroke = emptyList()
                                         },
-                                        enabled = displaySize != IntSize.Zero && strokes.any { it.isNotEmpty() },
+                                        enabled = displaySize != IntSize.Zero && strokes.any { it.isNotEmpty() } && !captureInFlight,
                                     ) { Text(stringResource(ReaderR.string.reader_capture_save)) }
-                                    TextButton(onClick = { onSetCaptureMode(CaptureMode.NONE) }) {
-                                        Text(stringResource(ReaderR.string.reader_capture_cancel))
+                                    TextButton(
+                                        onClick = {
+                                            onSetCaptureMode(
+                                                if (captureMode == CaptureMode.ERASER) CaptureMode.DRAW else CaptureMode.ERASER,
+                                            )
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CleaningServices,
+                                            contentDescription = stringResource(ReaderR.string.reader_ink_eraser),
+                                        )
+                                        Text(stringResource(ReaderR.string.reader_ink_eraser))
+                                    }
+                                    TextButton(onClick = { onSetCaptureMode(CaptureMode.TEXT) }) {
+                                        Text(stringResource(ReaderR.string.reader_text_mode))
                                     }
                                 }
                             }
@@ -854,9 +1184,9 @@ private fun ReadyReader(
                             // drag anywhere scrolls, a tap still turns the page.
                             // Issue #8: a long press selects the word under the point
                             // (zone-local offset → page-space via the zone fractions).
-                            // Issue #9: while a capture tool is active the zones step
-                            // aside so drags draw ink / select the area instead.
-                            if (captureMode == CaptureMode.NONE) Row(modifier = Modifier.matchParentSize()) {
+                            // Issue #6: TEXT mode is the explicit default — while a draw
+                            // tool is active the zones step aside so drags draw ink.
+                            if (captureMode == CaptureMode.NONE || captureMode == CaptureMode.TEXT) Row(modifier = Modifier.matchParentSize()) {
                                 Box(
                                     modifier = Modifier
                                         .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
@@ -984,15 +1314,33 @@ private fun ReadyReader(
     }
 
     // F9.2: five highlight colours (yellow/blue/green/purple/red per spec).
+    // Issue #3: the last-used colour is preselected and one tap re-applies it;
+    // picking a colour remembers it for every following highlight.
     if (highlightBarOpen) {
         HighlightColourBar(
             background = background,
             content = content,
+            selectedColor = lastHighlightColor,
             onPick = { colour ->
                 highlightBarOpen = false
+                onPickHighlightColor(colour)
                 onCreateHighlight(colour)
             },
             onDismiss = { highlightBarOpen = false },
+        )
+    }
+
+    // Issue #2: visual bookmark list — page, label, added date; tap navigates.
+    if (bookmarksOpen) {
+        BookmarksSheet(
+            bookmarks = bookmarksForSheet,
+            background = background,
+            content = content,
+            onJump = { page ->
+                bookmarksOpen = false
+                onGoToPage(page)
+            },
+            onDismiss = { bookmarksOpen = false },
         )
     }
 
@@ -1122,11 +1470,15 @@ private val HIGHLIGHT_COLOURS = listOf(
     0xFFE57373.toInt() to "red",
 )
 
-/** F9.2: colour picker row for new highlights; labels serve TalkBack (N7). */
+/**
+ * F9.2: colour picker row for new highlights; labels serve TalkBack (N7).
+ * Issue #3: the last-used colour carries a check and is the one-tap default.
+ */
 @Composable
 private fun HighlightColourBar(
     background: Color,
     content: Color,
+    selectedColor: Int,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1139,17 +1491,27 @@ private fun HighlightColourBar(
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 HIGHLIGHT_COLOURS.forEach { (colour, name) ->
+                    val selected = colour == selectedColor
                     Box(
                         modifier = Modifier
                             .padding(4.dp)
-                            .size(48.dp)
+                            .size(HIGHLIGHT_CHIP_SIZE_DP.dp)
                             .background(
                                 color = Color(colour),
                                 shape = androidx.compose.foundation.shape.CircleShape,
                             )
                             .clickable(onClick = { onPick(colour) })
                             .semantics { contentDescription = name },
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -1161,6 +1523,62 @@ private fun HighlightColourBar(
             ) { Text(stringResource(ReaderR.string.reader_cancel)) }
         },
     )
+}
+
+/**
+ * Issue #2: the visual bookmark list. Each row shows the page label, the
+ * bookmark's auto label, and its date; tapping navigates to that page.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BookmarksSheet(
+    bookmarks: List<com.example.readflow.model.Annotation>,
+    background: Color,
+    content: Color,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = background,
+        contentColor = content,
+    ) {
+        if (bookmarks.isEmpty()) {
+            Text(
+                text = stringResource(ReaderR.string.reader_bookmarks_empty),
+                modifier = Modifier.padding(24.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            LazyColumn(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+            ) {
+                items(bookmarks, key = { it.id }) { bookmark ->
+                    val page = runCatching {
+                        com.example.readflow.data.local.Mappers.pdfAnchorFromJson(bookmark.anchorJson).page
+                    }.getOrNull() ?: 0
+                    TextButton(
+                        onClick = { onJump(page + BOOKMARK_PAGE_OFFSET) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = content),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                text = stringResource(ReaderR.string.reader_search_page, (page + BOOKMARK_PAGE_OFFSET).toString()),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                text = bookmark.label ?: stringResource(ReaderR.string.reader_bookmark_unlabelled),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** F7: TOC bottom sheet — flat list of the engine's TOC entries, tap to jump. */

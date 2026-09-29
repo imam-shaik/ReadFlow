@@ -3,6 +3,8 @@ package com.example.readflow.document
 import android.graphics.Bitmap
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
+import com.example.readflow.model.InkStroke
+import com.example.readflow.model.NormPoint
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
@@ -20,6 +22,14 @@ data class SearchHit(
     val location: ReadingLocation,
     val excerpt: String,
     val pageLabel: String,
+    /**
+     * Issue #8: glyph-accurate rects of the match in 0..1 page space — the
+     * reader draws a live marker over every hit while search is open so results
+     * are visible on the page itself, not only in the results sheet.
+     */
+    val rects: List<NormRect> = emptyList(),
+    /** Character index of the match start inside the page text (hit ordering). */
+    val textStartIndex: Int = 0,
 )
 
 /**
@@ -109,12 +119,125 @@ interface DocumentSession : AutoCloseable {
     /**
      * Audit gap fix: the exact text matching [query] on [page] as a word hit —
      * the word text plus per-match glyph-accurate rects (platform search
-     * bounds) — or null when the query is absent / unsupported.
+     * bounds) — or null when the query is absent / unsupported. [occurrence]
+     * selects which match of the query on the page is returned (0-based).
      */
-    suspend fun wordRectsFor(page: Int, query: String): PdfTextHit? = null
+    suspend fun wordRectsFor(page: Int, query: String, occurrence: Int = 0): PdfTextHit? = null
 
     /** Clears the active text selection, if the engine supports one. */
     fun clearSelection() = Unit
+
+    /**
+     * Issue #9: draws freehand ink strokes permanently onto the rendered page
+     * bitmap. `PdfRenderer` renders into an ARGB bitmap the app owns, so ink is
+     * composited with the platform Canvas — the platform API cannot write PDF
+     * annotation objects, and no third-party library is added for this (N6/D4).
+     * Returns the bitmap with ink baked in, or null when the page cannot render.
+     */
+    suspend fun renderFlattenedPage(page: Int, scale: Float, ink: List<InkStroke>): Bitmap? =
+        renderRegion(page, FULL_PAGE_RECT, scale)?.let { bitmap ->
+            com.example.readflow.document.InkRenderer.drawInk(
+                bitmap,
+                ink,
+            )
+        }
+
+    companion object {
+        /** Full-page region constant shared by flatten/render callers. */
+        val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
+    }
+}
+
+/**
+ * Issue #9: composites freehand ink onto a rendered page bitmap — the shared
+ * smoothing + pressure pipeline used by both the live ink canvas (preview) and
+ * the flattened export/overlay path. Pure bitmap maths, unit-testable geometry.
+ */
+object InkRenderer {
+
+    /** Draws [ink] onto [bitmap] in place and returns it for chaining. */
+    fun drawInk(bitmap: Bitmap, ink: List<InkStroke>): Bitmap {
+        if (ink.isEmpty()) return bitmap
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        ink.forEach { stroke ->
+            val smoothed = smooth(stroke.points)
+            if (smoothed.size < 2) {
+                // A tap leaves one point — draw a dot sized to the stroke.
+                smoothed.firstOrNull()?.let { p ->
+                    paint.style = android.graphics.Paint.Style.FILL
+                    paint.color = stroke.colorArgb
+                    canvas.drawCircle(
+                        p.x * bitmap.width,
+                        p.y * bitmap.height,
+                        stroke.widthDp * bitmap.width / STROKE_WIDTH_DIVISOR / DOT_RADIUS_FACTOR,
+                        paint,
+                    )
+                    paint.style = android.graphics.Paint.Style.STROKE
+                }
+                return@forEach
+            }
+            paint.color = stroke.colorArgb
+            paint.strokeWidth = stroke.widthDp * bitmap.width / STROKE_WIDTH_DIVISOR
+            val path = android.graphics.Path()
+            path.moveTo(smoothed[0].x * bitmap.width, smoothed[0].y * bitmap.height)
+            for (i in 1 until smoothed.size) {
+                path.lineTo(smoothed[i].x * bitmap.width, smoothed[i].y * bitmap.height)
+            }
+            canvas.drawPath(path, paint)
+        }
+        return bitmap
+    }
+
+    /**
+     * Catmull-Rom → Bézier smoothing of a raw pointer path: every interior
+     * point becomes a curve segment through centripetal-ish midpoints, which
+     * removes the angular “wireframe” look of raw polyline ink without moving
+     * the path away from the input samples. Returns the sampled curve points.
+     */
+    fun smooth(points: List<NormPoint>, segmentsPerCurve: Int = SMOOTH_SEGMENTS): List<NormPoint> {
+        if (points.size <= 2) return points
+        val out = mutableListOf<NormPoint>()
+        out.add(points.first())
+        for (i in 0 until points.size - 1) {
+            val p0 = points.getOrElse(i - 1) { points[i] }
+            val p1 = points[i]
+            val p2 = points[i + 1]
+            val p3 = points.getOrElse(i + 2) { points[i + 1] }
+            for (s in 1..segmentsPerCurve) {
+                val t = s.toFloat() / segmentsPerCurve
+                out.add(catmullRom(p0, p1, p2, p3, t))
+            }
+        }
+        return out
+    }
+
+    /** One Catmull-Rom evaluation — the standard 0.5-tension uniform spline. */
+    private fun catmullRom(p0: NormPoint, p1: NormPoint, p2: NormPoint, p3: NormPoint, t: Float): NormPoint {
+        val t2 = t * t
+        val t3 = t2 * t
+        return NormPoint(
+            x = 0.5f * ((2 * p1.x) + (-p0.x + p2.x) * t +
+                (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+                (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+            y = 0.5f * ((2 * p1.y) + (-p0.y + p2.y) * t +
+                (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+                (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+        )
+    }
+
+    /** Curve samples between each pair of input points (smoothness vs. cost). */
+    const val SMOOTH_SEGMENTS = 8
+
+    /** Stroke widths are persisted in dips; 1 dip = 1/1000 of the page width here. */
+    const val STROKE_WIDTH_DIVISOR = 1000f
+
+    /** A single tap renders as a dot whose RADIUS is half the stroke width. */
+    const val DOT_RADIUS_FACTOR = 2f
 }
 
 /**
