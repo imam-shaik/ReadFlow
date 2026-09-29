@@ -15,11 +15,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -33,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +56,13 @@ import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.goals.R as GoalsR
+
+/** F12.2 wizard modes (rule 13): named, not magic flags. */
+private const val GOAL_MODE_DAYS = 0
+private const val GOAL_MODE_DATE = 1
+
+/** Milliseconds per day for the epoch-day conversion of the date picker value. */
+private const val MILLIS_PER_DAY = 24L * 60 * 60 * 1000
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,8 +138,8 @@ fun GoalsScreen(
     if (dialogOpen) {
         NewGoalDialog(
             books = state.books,
-            onCreate = { bookId, days, minutes, reminderMinutes, mask ->
-                viewModel.createGoal(bookId, days, minutes, reminderMinutes, mask)
+            onCreate = { bookId, days, minutes, reminderMinutes, mask, dateIso ->
+                viewModel.createGoal(bookId, days, minutes, reminderMinutes, mask, dateIso)
                 dialogOpen = false
             },
             onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
@@ -251,7 +262,14 @@ private fun ReadingDaysPicker(
 @Composable
 private fun NewGoalDialog(
     books: List<com.example.readflow.model.Book>,
-    onCreate: (bookId: String, days: Int, minutes: Int?, reminderMinutes: Int?, mask: Int) -> Unit,
+    onCreate: (
+        bookId: String,
+        days: Int,
+        minutes: Int?,
+        reminderMinutes: Int?,
+        mask: Int,
+        dateIso: String?,
+    ) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -264,9 +282,24 @@ private fun NewGoalDialog(
     var reminderMinute by remember { mutableStateOf("00") }
     // F12.1: reading days — chips per weekday, presets for common patterns.
     var readingDaysMask by remember { mutableStateOf(GoalEngine.MASK_EVERY_DAY) }
+    // F12.2: finish-by-days vs finish-by-date.
+    var goalMode by remember { mutableStateOf(GOAL_MODE_DAYS) }
+    var dateMillis by remember { mutableStateOf<Long?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val days = daysText.toIntOrNull()
-    val canCreate = selectedBookId != null && days != null && days > 0
+    // Only the date mode produces a date target — a leftover pick must not
+    // override the typed day count after switching modes.
+    val selectedDateIso: String? = if (goalMode == GOAL_MODE_DATE) {
+        dateMillis?.let { java.time.LocalDate.ofEpochDay(it / MILLIS_PER_DAY).toString() }
+    } else {
+        null
+    }
+    val canCreate = selectedBookId != null &&
+        (
+            (goalMode == GOAL_MODE_DAYS && days != null && days > 0) ||
+                (goalMode == GOAL_MODE_DATE && selectedDateIso != null)
+            )
     val reminderMinutes = if (reminderEnabled) {
         val hour = reminderHour.toIntOrNull()?.coerceIn(0, 23)
         val minute = reminderMinute.toIntOrNull()?.coerceIn(0, 59)
@@ -322,13 +355,59 @@ private fun NewGoalDialog(
                             }
                     }
                 }
-                OutlinedTextField(
-                    value = daysText,
-                    onValueChange = { input -> daysText = input.filter(Char::isDigit).take(3) },
-                    label = { Text(stringResource(GoalsR.string.goals_dialog_days)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // F12.2: two ways to set the finish line — a duration in days or a
+                // concrete calendar date. The derived counterpart is always previewed
+                // so the reader sees exactly what they commit to (pure GoalEngine math).
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = goalMode == GOAL_MODE_DAYS,
+                        onClick = { goalMode = GOAL_MODE_DAYS },
+                        label = { Text(stringResource(GoalsR.string.goal_mode_days)) },
+                    )
+                    FilterChip(
+                        selected = goalMode == GOAL_MODE_DATE,
+                        onClick = { goalMode = GOAL_MODE_DATE },
+                        label = { Text(stringResource(GoalsR.string.goal_mode_date)) },
+                    )
+                }
+                if (goalMode == GOAL_MODE_DAYS) {
+                    OutlinedTextField(
+                        value = daysText,
+                        onValueChange = { input -> daysText = input.filter(Char::isDigit).take(3) },
+                        label = { Text(stringResource(GoalsR.string.goals_dialog_days)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        supportingText = {
+                            val days = daysText.toIntOrNull()
+                            if (days != null && days > 0) {
+                                Text(
+                                    stringResource(
+                                        GoalsR.string.goal_finish_on,
+                                        GoalEngine.finishByDate(GoalEngine.today(), days).toString(),
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = selectedDateIso ?: "",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(GoalsR.string.goal_finish_by_date)) },
+                        placeholder = { Text(stringResource(GoalsR.string.goal_finish_by_date_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            IconButton(onClick = { showDatePicker = true }) {
+                                Icon(
+                                    Icons.Default.DateRange,
+                                    contentDescription = stringResource(GoalsR.string.goal_pick_date),
+                                )
+                            }
+                        },
+                    )
+                }
                 ReadingDaysPicker(
                     mask = readingDaysMask,
                     onChange = { readingDaysMask = it },
@@ -388,10 +467,11 @@ private fun NewGoalDialog(
                         val bookId = selectedBookId ?: return@Button
                         onCreate(
                             bookId,
-                            days ?: return@Button,
+                            days ?: 1,
                             minutesText.toIntOrNull(),
                             if (reminderEnabled) reminderMinutes else null,
                             readingDaysMask,
+                            selectedDateIso,
                         )
                     },
                 ) {
@@ -404,4 +484,26 @@ private fun NewGoalDialog(
             }
         },
     )
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = dateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dateMillis = datePickerState.selectedDateMillis
+                    showDatePicker = false
+                }) {
+                    Text(stringResource(GoalsR.string.goal_date_select))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(GoalsR.string.goals_dialog_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

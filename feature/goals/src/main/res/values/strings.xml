@@ -36,4 +36,11 @@
     <string name="goal_day_f">F</string>
     <string name="goal_day_s">S</string>
     <string name="goal_day_s2">S</string>
+    <string name="goal_mode_days">In days</string>
+    <string name="goal_mode_date">By date</string>
+    <string name="goal_finish_by_date">Finish by</string>
+    <string name="goal_finish_by_date_hint">Pick a date</string>
+    <string name="goal_pick_date">Pick finish date</string>
+    <string name="goal_date_select">Select</string>
+    <string name="goal_finish_on">Finish on %1$s</string>
 </resources>
