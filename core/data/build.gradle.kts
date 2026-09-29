@@ -31,7 +31,8 @@ android {
             // Robolectric loads a full android-all image per test JVM; the 512 MB
             // default OOMs the DAO suite (verified: "Java heap space"). AGP 9 unit-test
             // tasks are AndroidUnitTest (not Gradle Test), so the DSL below is the only
-            // place the forked JVM heap is honoured.
+            // place the forked JVM heap is honoured. 2 GB: one Roblectric fork at a
+            // time (max-workers=1) plus the daemon fits free RAM; 1 GB OOMs the sandbox.
             all { test ->
                 test.maxHeapSize = TEST_JVM_HEAP
             }

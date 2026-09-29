@@ -62,3 +62,14 @@ tasks.register("checkModuleDependencies") {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Test JVM budget (Phase 17): every Android unit-test task forks its own JVM;
+// Roblectric + Room tests OOM the machine's default heap. A bounded 1 GB fork
+// × workers.max=4 keeps parallel module tests inside the 2 GB Gradle budget.
+// ---------------------------------------------------------------------------
+subprojects {
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        maxHeapSize = "1g"
+    }
+}
