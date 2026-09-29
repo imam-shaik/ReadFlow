@@ -172,4 +172,94 @@ class GoalEngineTest {
         assertEquals(1, calc.readingDaysLeft)
         assertEquals(10, calc.dailyTargetPages)
     }
+
+    // ---- F12.2 finish-by-date ↔ days conversion ----------------------------
+
+    @Test
+    fun finishByDate_includesStartDay() {
+        assertEquals(mondayBase.plusDays(6), GoalEngine.finishByDate(mondayBase, 7))
+        assertEquals(mondayBase, GoalEngine.finishByDate(mondayBase, 1))
+    }
+
+    @Test
+    fun targetDaysBetween_includesStartDay_andNeverZero() {
+        assertEquals(7, GoalEngine.targetDaysBetween(mondayBase, mondayBase.plusDays(6)))
+        // Same-day finish is 1 day; a past date clamps to 1 (never 0 or negative).
+        assertEquals(1, GoalEngine.targetDaysBetween(mondayBase, mondayBase))
+        assertEquals(1, GoalEngine.targetDaysBetween(mondayBase, mondayBase.minusDays(3)))
+    }
+
+    @Test
+    fun finishByDate_and_targetDaysBetween_roundTrip() {
+        val by = GoalEngine.finishByDate(mondayBase, 13)
+        assertEquals(13, GoalEngine.targetDaysBetween(mondayBase, by))
+    }
+
+    // ---- F12.2 pause (ADR-003) ----------------------------------------------
+
+    @Test
+    fun pausedFinishDay_extendsByEveryPausedDay() {
+        // 7-day goal started Monday: finish Sunday. A 3-day pause pushes it to Wednesday.
+        assertEquals(
+            mondayBase.plusDays(9),
+            GoalEngine.pausedFinishDay(mondayBase, targetDays = 7, totalPausedDays = 3),
+        )
+        assertEquals(mondayBase.plusDays(6), GoalEngine.pausedFinishDay(mondayBase, 7, 0))
+        // Negative history can never shorten the window.
+        assertEquals(mondayBase.plusDays(6), GoalEngine.pausedFinishDay(mondayBase, 7, -3))
+    }
+
+    @Test
+    fun pace_frozenHorizon_duringActivePause() {
+        // 5 calendar days from start, then pause for 3 days: the plan horizon
+        // freezes at pausedOn−1, so exactly those 5 days are expected.
+        val start = mondayBase
+        val pausedOn = start.plusDays(5)
+        val today = pausedOn.plusDays(3)
+        val p = GoalEngine.pace(start, today, emptySet(), goalDays = 7, pausedOn = pausedOn)
+        assertEquals(5, p.expectedDays)
+        assertEquals(0, p.achievedDays)
+        assertFalse(p.onPace)
+    }
+
+    @Test
+    fun pace_settledPauses_removedFromExpectedDays() {
+        // Start Monday, resume next Monday, 7 paused days total: on that day the
+        // reader is measured over 8 calendar days minus 7 paused = 1 expected day.
+        val today = mondayBase.plusDays(7)
+        val p = GoalEngine.pace(mondayBase, today, emptySet(), 7, pausedDays = 7)
+        assertEquals(1, p.expectedDays)
+    }
+
+    @Test
+    fun pace_pause_dayOne_neverNegative() {
+        val p = GoalEngine.pace(mondayBase, mondayBase.plusDays(2), emptySet(), 7, pausedDays = 5)
+        assertEquals(1, p.expectedDays)
+    }
+
+    @Test
+    fun pace_readingDuringPause_stillCountsAsAchieved() {
+        val pausedOn = mondayBase.plusDays(2)
+        val today = pausedOn.plusDays(2)
+        val days = setOf(mondayBase, mondayBase.plusDays(1), pausedOn.plusDays(1))
+        val p = GoalEngine.pace(mondayBase, today, days, 10, pausedOn = pausedOn)
+        assertEquals(3, p.achievedDays)
+    }
+
+    @Test
+    fun pace_noPause_matchesOriginalSemantics() {
+        val days = setOf(mondayBase, mondayBase.plusDays(1))
+        val p = GoalEngine.pace(mondayBase, mondayBase.plusDays(1), days, 5)
+        assertEquals(2, p.expectedDays)
+        assertEquals(2, p.achievedDays)
+        assertTrue(p.onPace)
+    }
+
+    @Test
+    fun pace_pausedOnFutureDate_ignored() {
+        // A pausedOn after today (clock skew guard) must not freeze the horizon.
+        val days = setOf(mondayBase, mondayBase.plusDays(1))
+        val p = GoalEngine.pace(mondayBase, mondayBase.plusDays(1), days, 5, pausedOn = mondayBase.plusDays(9))
+        assertEquals(2, p.expectedDays)
+    }
 }

@@ -1,5 +1,6 @@
 package com.example.readflow.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -104,6 +105,11 @@ data class GoalEntity(
     val minutesPerDay: Int?,
     val status: String,
     val createdAt: Long,
+    /** F12.2 (ADR-003): epoch ms the goal was paused at; null while not paused. */
+    val pausedAt: Long? = null,
+    /** F12.2 (ADR-003): calendar days already removed from the pace plan by past pauses. */
+    @ColumnInfo(defaultValue = "0")
+    val pausedDays: Int = 0,
 )
 
 @Serializable

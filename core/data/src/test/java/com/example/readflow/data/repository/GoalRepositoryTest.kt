@@ -1,0 +1,231 @@
+package com.example.readflow.data.repository
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.model.GoalStatus
+import java.time.LocalDate
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * F12.2 (ADR-003): repository-level goal lifecycle ops — pause/resume/extend/
+ * markDone/edit — against an in-memory Room database, with a fake reminder
+ * scheduler capturing goal↔reminder coupling.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GoalRepositoryTest {
+
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var repository: GoalRepository
+    private lateinit var scheduler: FakeScheduler
+
+    private val monday = LocalDate.of(2026, 9, 21)
+
+    private class FakeScheduler : GoalReminderScheduler {
+        val scheduled = mutableListOf<Pair<String, Int>>() // reminderId to mask
+        val cancelled = mutableListOf<String>()
+
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+            scheduled += reminderId to daysMask
+        }
+
+        override fun cancel(reminderId: String) {
+            cancelled += reminderId
+        }
+    }
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        scheduler = FakeScheduler()
+        repository = GoalRepository(
+            goalDao = db.goalDao(),
+            reminderDao = db.reminderDao(),
+            scheduler = scheduler,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private suspend fun createGoal(targetDays: Int = 10, mask: Int = 0b0111_1111): com.example.readflow.model.Goal =
+        repository.create(
+            bookId = "b1",
+            startDate = monday.toString(),
+            targetDays = targetDays,
+            readingDaysMask = mask,
+            startPage = 0,
+            minutesPerDay = 30,
+        )
+
+    private suspend fun createReminder(goalId: String, daysMask: Int = 0b0111_1111): String {
+        val entity = com.example.readflow.data.local.ReminderEntity(
+            id = "r-$goalId",
+            goalId = goalId,
+            bookId = "b1",
+            timeMinutesOfDay = 20 * 60,
+            daysMask = daysMask,
+            everyNDays = null,
+            enabled = true,
+            preciseTime = false,
+            snoozedUntil = null,
+            skipDate = null,
+            lastFiredAt = null,
+        )
+        db.reminderDao().upsert(entity)
+        return entity.id
+    }
+
+    @Test
+    fun pause_setsStatusAndSilencesReminders() = runTest {
+        val goal = createGoal()
+        createReminder(goal.id)
+
+        val paused = repository.pause(goal.id, now = 1_000L)
+
+        assertTrue(paused)
+        val after = repository.get(goal.id)!!
+        assertEquals(GoalStatus.PAUSED, after.status)
+        assertNotNull(after.pausedAt)
+        assertFalse(db.reminderDao().getById("r-${goal.id}")!!.enabled)
+        assertEquals(listOf("r-${goal.id}"), scheduler.cancelled)
+    }
+
+    @Test
+    fun pause_isIdempotent() = runTest {
+        val goal = createGoal()
+        assertTrue(repository.pause(goal.id, now = 1_000L))
+        // Second pause on a PAUSED goal must be rejected, preserving the original pausedAt.
+        assertFalse(repository.pause(goal.id, now = 2_000L))
+        assertEquals(1_000L, repository.get(goal.id)!!.pausedAt)
+    }
+
+    @Test
+    fun resume_reactivates_andCreditsPausedSpan() = runTest {
+        val goal = createGoal()
+        createReminder(goal.id)
+        val pausedOn = monday
+        // Pause Monday; resume next Monday → 7 calendar days of pause to credit.
+        val pausedAtMs = pausedOn.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        db.goalDao().upsert(
+            db.goalDao().getById(goal.id)!!.copy(
+                status = GoalStatus.PAUSED.name,
+                pausedAt = pausedAtMs,
+            ),
+        )
+
+        val resumed = repository.resume(goal.id, today = monday.plusDays(7))!!
+
+        assertEquals(GoalStatus.ACTIVE, resumed.status)
+        assertNull(resumed.pausedAt)
+        assertEquals(7, resumed.pausedDays)
+        assertTrue(db.reminderDao().getById("r-${goal.id}")!!.enabled)
+        assertEquals(listOf("r-${goal.id}"), scheduler.scheduled.map { it.first })
+    }
+
+    @Test
+    fun resume_withoutPause_returnsNull() = runTest {
+        val goal = createGoal()
+        assertNull(repository.resume(goal.id, today = monday))
+    }
+
+    @Test
+    fun extend_growsTargetDays_andShiftsDatedTarget() = runTest {
+        val goal = createGoal(targetDays = 10)
+        repository.edit(goal.id, targetDate = monday.plusDays(9).toString())
+
+        val extended = repository.extend(goal.id, extraDays = 5)!!
+
+        assertEquals(15, extended.targetDays)
+        assertEquals(monday.plusDays(14).toString(), extended.targetDate)
+    }
+
+    @Test
+    fun extend_rejectsNonPositiveExtra() = runTest {
+        val goal = createGoal()
+        try {
+            repository.extend(goal.id, extraDays = 0)
+            org.junit.Assert.fail("expected IllegalArgumentException")
+        } catch (expected: IllegalArgumentException) {
+            // named contract (rule 13): extension must be a positive number of days
+        }
+    }
+
+    @Test
+    fun markDone_closesGoal_andDisablesReminders() = runTest {
+        val goal = createGoal()
+        createReminder(goal.id)
+
+        repository.markDone(goal.id, now = 5_000L)
+
+        val done = repository.get(goal.id)!!
+        assertEquals(GoalStatus.DONE, done.status)
+        assertNull(done.pausedAt)
+        assertFalse(db.reminderDao().getById("r-${goal.id}")!!.enabled)
+        assertEquals(listOf("r-${goal.id}"), scheduler.cancelled)
+    }
+
+    @Test
+    fun edit_updatesTargets_andReschedulesRemindersOnMaskChange() = runTest {
+        val goal = createGoal(targetDays = 10, mask = 0b0111_1111)
+        createReminder(goal.id, daysMask = 0b0111_1111)
+
+        val edited = repository.edit(
+            id = goal.id,
+            targetDays = 20,
+            readingDaysMask = com.example.readflow.model.GoalEngine.MASK_WEEKDAYS_MON_FRI,
+            minutesPerDay = 45,
+        )!!
+
+        assertEquals(20, edited.targetDays)
+        assertEquals(45, edited.minutesPerDay)
+        assertEquals(com.example.readflow.model.GoalEngine.MASK_WEEKDAYS_MON_FRI, edited.readingDaysMask)
+        // F12.3 coupling: reminder mask follows the goal mask, scheduler re-armed.
+        assertEquals(
+            com.example.readflow.model.GoalEngine.MASK_WEEKDAYS_MON_FRI,
+            db.reminderDao().getById("r-${goal.id}")!!.daysMask,
+        )
+        assertEquals(listOf("r-${goal.id}"), scheduler.scheduled.map { it.first })
+    }
+
+    @Test
+    fun edit_keepsDateTarget_whenOnlyMaskChanges() = runTest {
+        val goal = createGoal()
+        val date = monday.plusDays(20).toString()
+        repository.edit(goal.id, targetDate = date)
+
+        val edited = repository.edit(goal.id, readingDaysMask = 0b0000_0001)!!
+
+        assertEquals(date, edited.targetDate)
+    }
+
+    @Test
+    fun edit_replacesDateTarget_withDaysTarget() = runTest {
+        val goal = createGoal()
+        repository.edit(goal.id, targetDate = monday.plusDays(20).toString())
+        assertEquals(monday.plusDays(20).toString(), repository.get(goal.id)!!.targetDate)
+
+        val edited = repository.edit(goal.id, targetDays = 14)!!
+
+        assertEquals(14, edited.targetDays)
+        assertNull(edited.targetDate)
+    }
+}

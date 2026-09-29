@@ -70,6 +70,12 @@ class GoalsViewModel @Inject constructor(
                             today = today,
                             daysRead = qualifyingDays,
                             goalDays = goal.targetDays ?: 0,
+                            pausedDays = goal.pausedDays,
+                            pausedOn = goal.pausedAt?.let { pausedAt ->
+                                java.time.Instant.ofEpochMilli(pausedAt)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .toLocalDate()
+                            },
                         ),
                     )
                 }
@@ -119,6 +125,8 @@ class GoalsViewModel @Inject constructor(
 
     /**
      * F12.1: create a goal with a user-chosen reading-day mask (chips in the wizard).
+     * F12.2: finish-by-date mode — [targetDateIso] (yyyy-MM-dd) wins over
+     * [targetDays], which is then derived so both stay consistent.
      * Reminders default to the same days as the goal (F12.3) unless overridden.
      */
     fun createGoal(
@@ -127,15 +135,21 @@ class GoalsViewModel @Inject constructor(
         minutesPerDay: Int?,
         reminderTimeMinutes: Int? = null,
         readingDaysMask: Int = GoalEngine.defaultDaysMask(),
+        targetDateIso: String? = null,
     ) {
         viewModelScope.launch {
+            val start = GoalEngine.today()
+            val days = targetDateIso?.let { iso ->
+                GoalEngine.targetDaysBetween(start, GoalEngine.parseDay(iso))
+            } ?: targetDays
             val goal = goalRepository.create(
                 bookId = bookId,
-                startDate = GoalEngine.dayKey(GoalEngine.today()),
-                targetDays = targetDays,
+                startDate = GoalEngine.dayKey(start),
+                targetDays = days,
                 readingDaysMask = readingDaysMask,
                 startPage = 0,
                 minutesPerDay = minutesPerDay,
+                targetDate = targetDateIso,
             )
             if (reminderTimeMinutes != null) {
                 val reminder = reminderRepository.create(
@@ -150,7 +164,7 @@ class GoalsViewModel @Inject constructor(
     }
 
     fun cancelGoal(goalId: String) {
-        viewModelScope.launch { goalRepository.setStatus(goalId, com.example.readflow.model.GoalStatus.CANCELLED) }
+        viewModelScope.launch { goalRepository.cancel(goalId) }
     }
 
     companion object {

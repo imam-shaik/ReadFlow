@@ -2,18 +2,51 @@ package com.example.readflow.data.repository
 
 import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.GoalEntity
+import com.example.readflow.data.local.ReminderDao
+import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.model.Goal
+import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.GoalStatus
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
-/** Goals repository (spec F11). */
+/**
+ * Scheduling seam for goal↔reminder coupling (F12.2/ADR-003). [ReminderScheduler]
+ * satisfies this in production (WorkManager); tests substitute a fake without an
+ * Android context.
+ */
+interface GoalReminderScheduler {
+    fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String)
+    fun cancel(reminderId: String)
+}
+
+/** Production binding of the seam onto the WorkManager-backed scheduler. */
+@Singleton
+class WorkManagerGoalReminderScheduler @Inject constructor(
+    private val scheduler: ReminderScheduler,
+) : GoalReminderScheduler {
+    override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+        scheduler.schedule(timeMinutesOfDay, daysMask, reminderId)
+    }
+
+    override fun cancel(reminderId: String) {
+        scheduler.cancel(reminderId)
+    }
+}
+
+/** Goals repository (spec F11/F12.2). */
 @Singleton
 class GoalRepository @Inject constructor(
     private val goalDao: GoalDao,
+    private val reminderDao: ReminderDao,
+    private val scheduler: GoalReminderScheduler,
 ) {
     fun observeAll(): Flow<List<Goal>> = goalDao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -48,7 +81,133 @@ class GoalRepository @Inject constructor(
         return goal.toDomain()
     }
 
-    suspend fun setStatus(id: String, status: GoalStatus) = goalDao.setStatus(id, status.name)
+    /**
+     * F12.2: a done goal is closed forever — status flips first, then the goal's
+     * reminders are unscheduled and disabled so nothing fires for it again.
+     */
+    suspend fun markDone(id: String, now: Long = System.currentTimeMillis()) {
+        val goal = goalDao.getById(id) ?: return
+        goalDao.upsert(goal.copy(status = GoalStatus.DONE.name, pausedAt = null))
+        remindersFor(id).forEach { reminder ->
+            scheduler.cancel(reminder.id)
+            reminderDao.upsert(reminder.copy(enabled = false))
+        }
+    }
+
+    /**
+     * F12.2 (ADR-003): pause freezes the pace horizon and silences the goal's
+     * reminders (WorkManager work cancelled + row disabled). The pause day itself
+     * is never a reading day. Idempotent: pausing a paused goal is a no-op.
+     */
+    suspend fun pause(id: String, now: Long = System.currentTimeMillis()): Boolean {
+        val goal = goalDao.getById(id) ?: return false
+        if (goal.status != GoalStatus.ACTIVE.name || goal.pausedAt != null) return false
+        goalDao.upsert(goal.copy(status = GoalStatus.PAUSED.name, pausedAt = now))
+        remindersFor(id).forEach { reminder ->
+            scheduler.cancel(reminder.id)
+            reminderDao.upsert(reminder.copy(enabled = false))
+        }
+        return true
+    }
+
+    /**
+     * F12.2 (ADR-003): resume from pause. The plan window extends by the whole
+     * pause span ([GoalEngine.pausedFinishDay] shows the effective finish line;
+     * pace recomputes from the folded [pausedDays]), so the daily target is
+     * preserved. Re-enables and reschedules reminders. Idempotent guards:
+     * resuming a goal that is not paused returns null.
+     */
+    suspend fun resume(
+        id: String,
+        today: LocalDate = LocalDate.now(),
+        now: Long = System.currentTimeMillis(),
+    ): Goal? {
+        val goal = goalDao.getById(id) ?: return null
+        val pausedAtMs = goal.pausedAt ?: return null
+        val pausedOn = Instant.ofEpochMilli(pausedAtMs).atZone(ZoneId.systemDefault()).toLocalDate()
+        // The pause day itself is never a reading day, so the span to credit is
+        // [pausedOn … yesterday]; if the user reopens the goal later than the
+        // pause start, the same span already covers it.
+        val span = ChronoUnit.DAYS.between(pausedOn, today).toInt().coerceAtLeast(0)
+        val updated = goal.copy(
+            status = GoalStatus.ACTIVE.name,
+            pausedAt = null,
+            pausedDays = goal.pausedDays + span,
+        )
+        goalDao.upsert(updated)
+        remindersFor(id).forEach { reminder ->
+            reminderDao.upsert(reminder.copy(enabled = true))
+            scheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminder.id)
+        }
+        return updated.toDomain()
+    }
+
+    /**
+     * F12.2: user-abandoned goal — closed like [markDone] but flagged CANCELLED;
+     * reminders are silenced so a cancelled goal never notifies again.
+     */
+    suspend fun cancel(id: String) {
+        val goal = goalDao.getById(id) ?: return
+        goalDao.upsert(goal.copy(status = GoalStatus.CANCELLED.name, pausedAt = null))
+        remindersFor(id).forEach { reminder ->
+            scheduler.cancel(reminder.id)
+            reminderDao.upsert(reminder.copy(enabled = false))
+        }
+    }
+
+    /**
+     * F12.2: extend a goal that outlived its horizon without resetting history —
+     * [extraDays] shift the finish line by growing [targetDays] (and [targetDate]
+     * by the same amount when the goal is dated).
+     */
+    suspend fun extend(id: String, extraDays: Int): Goal? {
+        require(extraDays > 0) { "extraDays must be positive, was $extraDays" }
+        val goal = goalDao.getById(id) ?: return null
+        val currentDays = goal.targetDays ?: 1
+        val updated = goal.copy(
+            targetDays = currentDays + extraDays,
+            targetDate = goal.targetDate?.let { date ->
+                GoalEngine.dayKey(GoalEngine.parseDay(date).plusDays(extraDays.toLong()))
+            },
+        )
+        goalDao.upsert(updated)
+        return updated.toDomain()
+    }
+
+    /**
+     * F12.2: edit targets/days/mask. Mask changes reschedule reminders so
+     * notifications follow the goal days (F12.3). [startDate]/[startPage] are
+     * immutable — they anchor every already-measured delta.
+     */
+    suspend fun edit(
+        id: String,
+        targetDays: Int? = null,
+        targetDate: String? = null,
+        readingDaysMask: Int? = null,
+        minutesPerDay: Int? = null,
+    ): Goal? {
+        val goal = goalDao.getById(id) ?: return null
+        val updated = goal.copy(
+            targetDays = targetDays ?: goal.targetDays,
+            targetDate = when {
+                targetDate !== null -> targetDate
+                targetDays !== null -> null // days target supersedes a stale date
+                else -> goal.targetDate
+            },
+            readingDaysMask = readingDaysMask ?: goal.readingDaysMask,
+            minutesPerDay = minutesPerDay ?: goal.minutesPerDay,
+        )
+        goalDao.upsert(updated)
+        if (readingDaysMask != null && readingDaysMask != goal.readingDaysMask) {
+            remindersFor(id).forEach { reminder ->
+                reminderDao.upsert(reminder.copy(daysMask = readingDaysMask))
+                scheduler.schedule(reminder.timeMinutesOfDay, readingDaysMask, reminder.id)
+            }
+        }
+        return updated.toDomain()
+    }
+
+    private suspend fun remindersFor(goalId: String): List<ReminderEntity> = reminderDao.forGoal(goalId)
 
     private fun GoalEntity.toDomain() = Goal(
         id = id,
@@ -61,5 +220,7 @@ class GoalRepository @Inject constructor(
         minutesPerDay = minutesPerDay,
         status = runCatching { GoalStatus.valueOf(status) }.getOrDefault(GoalStatus.ACTIVE),
         createdAt = createdAt,
+        pausedAt = pausedAt,
+        pausedDays = pausedDays,
     )
 }

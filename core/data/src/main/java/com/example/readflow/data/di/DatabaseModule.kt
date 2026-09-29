@@ -27,7 +27,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): ReadFlowDatabase =
         Room.databaseBuilder(context, ReadFlowDatabase::class.java, ReadFlowDatabase.NAME)
-            .addMigrations(ReadFlowDatabase.MIGRATION_1_2)
+            .addMigrations(ReadFlowDatabase.MIGRATION_1_2, ReadFlowDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigrationOnDowngrade()
             .build()
 

@@ -8,6 +8,7 @@ enum class GoalProgress { ON_TRACK, AHEAD, BEHIND, DONE }
  * Per-book reading goal (spec F12.1).
  * [readingDaysMask]: Mon=1<<0 … Sun=1<<6.
  * Finish target is either [targetDays] (finish in N days) or [targetDate] (yyyy-MM-dd).
+ * [pausedAt]/[pausedDays] carry F12.2 pause state (ADR-003): null/0 when never paused.
  */
 data class Goal(
     val id: String,
@@ -20,6 +21,8 @@ data class Goal(
     val minutesPerDay: Int?,
     val status: GoalStatus,
     val createdAt: Long,
+    val pausedAt: Long? = null,
+    val pausedDays: Int = 0,
 )
 
 data class GoalCalculation(

@@ -46,18 +46,32 @@ object GoalEngine {
         val finished: Boolean,
     )
 
+    /**
+     * Pace over the plan window. [pausedDays] removes settled pause spans from
+     * the elapsed budget (F12.2/ADR-003 — days the goal was paused are never
+     * expected of the reader); [pausedOn] freezes the horizon for an *active*
+     * pause at the day before it began. Reading done during a pause still
+     * counts as achieved.
+     */
     fun pace(
         createdAt: LocalDate,
         today: LocalDate,
         daysRead: Set<LocalDate>,
         goalDays: Int,
+        pausedDays: Int = 0,
+        pausedOn: LocalDate? = null,
     ): Pace {
-        val elapsed = ChronoUnit.DAYS.between(createdAt, today).toInt().coerceAtLeast(0)
+        val horizon = if (pausedOn != null && !pausedOn.isAfter(today)) {
+            pausedOn.minusDays(1)
+        } else {
+            today
+        }
+        val elapsed = (ChronoUnit.DAYS.between(createdAt, horizon).toInt() - pausedDays).coerceAtLeast(0)
         val expected = elapsed + 1
         val achieved = daysRead.count { !it.isBefore(createdAt) }
         val goalMet = goalDays > 0 && achieved >= goalDays
         val behind = achieved < expected
-        val finished = today.isAfter(createdAt.plusDays(goalDays.toLong() * 2L)) && !goalMet
+        val finished = horizon.isAfter(createdAt.plusDays((goalDays.toLong() + pausedDays) * 2L)) && !goalMet
         return Pace(
             achievedDays = achieved,
             expectedDays = expected,
@@ -162,6 +176,34 @@ object GoalEngine {
             deltaPages = deltaPages,
         )
     }
+
+    /**
+     * F12.2: finish-by-date helper — the [LocalDate] that "finish in [days] days"
+     * means, start day included. Inverse of [targetDaysBetween]. Pure so the wizard
+     * can show the concrete date before creating the goal.
+     */
+    fun finishByDate(startDay: LocalDate, days: Int): LocalDate =
+        startDay.plusDays(days.toLong().coerceAtLeast(1) - 1)
+
+    /**
+     * F12.2: days needed to finish by [by] starting [startDay] (start included),
+     * always ≥ 1 — inverse of [finishByDate]. Used by the edit flow when the user
+     * changes the finish-by date so [targetDays] stays consistent.
+     */
+    fun targetDaysBetween(startDay: LocalDate, by: LocalDate): Int =
+        ChronoUnit.DAYS.between(startDay, by).toInt().coerceAtLeast(0) + 1
+
+    /**
+     * F12.2 (ADR-003): the goal's finish line after pauses — start day + target
+     * days + every paused calendar day. Pure counterpart of the pause-aware
+     * [pace]: the plan window extends by the pause span, so the original daily
+     * target is preserved. Used by the UI to show the effective finish date.
+     */
+    fun pausedFinishDay(
+        startDay: LocalDate,
+        targetDays: Int,
+        totalPausedDays: Int,
+    ): LocalDate = startDay.plusDays(targetDays.toLong().coerceAtLeast(1) - 1 + totalPausedDays.toLong().coerceAtLeast(0))
 
     /** Inclusive masked-day count in [from, to]. */
     private fun countMaskedDays(from: LocalDate, to: LocalDate, mask: Int): Int {

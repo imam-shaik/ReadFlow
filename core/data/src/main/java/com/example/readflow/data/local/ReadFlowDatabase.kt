@@ -26,7 +26,7 @@ class Converters {
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -54,6 +54,18 @@ abstract class ReadFlowDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE books ADD COLUMN indexProgress INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE books ADD COLUMN indexProgressTotal INTEGER DEFAULT NULL")
+            }
+        }
+
+        /**
+         * v2 → v3 (F12.2, ADR-003): goal pause support. Additive columns with SQL
+         * defaults — no data moves, no back-fill. (Kotlin defaults alone would not
+         * put DEFAULTs in the schema; Room validates the DDL exactly.)
+         */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE goals ADD COLUMN pausedAt INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE goals ADD COLUMN pausedDays INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

@@ -192,6 +192,10 @@ interface GoalDao {
 
     @Query("UPDATE goals SET status = :status WHERE id = :id")
     suspend fun setStatus(id: String, status: String)
+
+    /** F12.2 (ADR-003): goals currently paused (any state they were in when paused). */
+    @Query("SELECT * FROM goals WHERE pausedAt IS NOT NULL")
+    suspend fun pausedOnce(): List<GoalEntity>
 }
 
 @Dao
@@ -216,6 +220,10 @@ interface ReminderDao {
 
     @Query("UPDATE reminders SET snoozedUntil = :until WHERE id = :id")
     suspend fun snooze(id: String, until: Long?)
+
+    /** F12.2 (ADR-003): reminders belonging to a goal — pause/resume coupling. */
+    @Query("SELECT * FROM reminders WHERE goalId = :goalId")
+    suspend fun forGoal(goalId: String): List<ReminderEntity>
 }
 
 @Dao
