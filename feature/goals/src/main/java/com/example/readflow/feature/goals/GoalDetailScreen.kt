@@ -1,0 +1,430 @@
+package com.example.readflow.feature.goals
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.readflow.feature.goals.R as GoalsR
+
+/** Named constant (rule 13): one Extend +7 days step per action. */
+private const val EXTEND_DAYS_STEP = 7
+
+/**
+ * F12.2 goal detail: calculation card (days since, pages since, days left,
+ * pages/day, minutes/day, ahead/behind) + the lifecycle actions and the
+ * completion summary sheet (B.4).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GoalDetailScreen(
+    onBack: () -> Unit,
+    viewModel: GoalDetailViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    var showEdit by remember { mutableStateOf(false) }
+    var showConfirmDone by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(state.bookTitle.ifBlank { stringResource(GoalsR.string.goals_title) }) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(GoalsR.string.goal_action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        when {
+            state.missing -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(GoalsR.string.goal_missing),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(32.dp),
+                )
+            }
+
+            state.goal == null -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(Modifier.padding(32.dp))
+            }
+
+            else -> {
+                val goal = state.goal
+                if (goal != null) {
+                val calc = state.calculation
+                GoalDetailContent(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    bookTitle = state.bookTitle,
+                    paused = goal.pausedAt != null,
+                    status = goal.status.name,
+                    daysSince = calc?.daysSinceStart ?: 0,
+                    pagesSince = calc?.pagesSinceStart ?: 0,
+                    readingDaysLeft = calc?.readingDaysLeft ?: 0,
+                    dailyTargetPages = calc?.dailyTargetPages ?: 0,
+                    dailyMinutes = calc?.dailyMinutes ?: 0,
+                    progressState = calc?.progressState?.name ?: "",
+                    totalPages = state.totalPages,
+                    currentPage = state.currentPage,
+                    onEdit = { showEdit = true },
+                    onPause = viewModel::pause,
+                    onResume = viewModel::resume,
+                    onExtend = viewModel::extendBy,
+                    onMarkDone = { showConfirmDone = true },
+                )
+                if (showEdit) {
+                    EditGoalDialog(
+                        currentDays = goal.targetDays ?: 1,
+                        currentMask = goal.readingDaysMask,
+                        currentMinutes = goal.minutesPerDay,
+                        onSave = { days, mask, minutes ->
+                            viewModel.edit(days, mask, minutes)
+                            showEdit = false
+                        },
+                        onDismiss = { showEdit = false },
+                    )
+                }
+                if (showConfirmDone) {
+                    AlertDialog(
+                        onDismissRequest = { showConfirmDone = false },
+                        title = { Text(stringResource(GoalsR.string.goal_confirm_done_title)) },
+                        text = { Text(stringResource(GoalsR.string.goal_confirm_done_body)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showConfirmDone = false
+                                viewModel.markDone()
+                            }) {
+                                Text(stringResource(GoalsR.string.goal_mark_done))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showConfirmDone = false }) {
+                                Text(stringResource(GoalsR.string.goals_dialog_cancel))
+                            }
+                        },
+                    )
+                }
+                state.completedSummary?.let { summary ->
+                    CompletionSheet(
+                        daysTaken = summary.daysTaken,
+                        pagesRead = summary.pagesRead,
+                        pausedDays = summary.pausedDays,
+                        onDismiss = viewModel::dismissSummary,
+                    )
+                }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalDetailContent(
+    modifier: Modifier = Modifier,
+    bookTitle: String,
+    paused: Boolean,
+    status: String,
+    daysSince: Int,
+    pagesSince: Int,
+    readingDaysLeft: Int,
+    dailyTargetPages: Int,
+    dailyMinutes: Int,
+    progressState: String,
+    totalPages: Int,
+    currentPage: Int,
+    onEdit: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onExtend: (Int) -> Unit,
+    onMarkDone: () -> Unit,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(bookTitle, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = when {
+                            paused -> stringResource(GoalsR.string.goal_paused)
+                            status == "DONE" -> stringResource(GoalsR.string.goals_met)
+                            else -> stringResource(GoalsR.string.goal_status_active)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (paused) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                    val fraction = if (totalPages > 0) {
+                        (currentPage.toFloat() / totalPages).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = "book progress: ${(fraction * 100).toInt()} percent"
+                            },
+                    )
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailRow(stringResource(GoalsR.string.goal_days_since), daysSince.toString())
+                    DetailRow(stringResource(GoalsR.string.goal_pages_since), pagesSince.toString())
+                    DetailRow(stringResource(GoalsR.string.goal_reading_days_left), readingDaysLeft.toString())
+                    DetailRow(stringResource(GoalsR.string.goal_daily_pages), dailyTargetPages.toString())
+                    DetailRow(stringResource(GoalsR.string.goal_daily_minutes), dailyMinutes.toString())
+                    Text(
+                        text = when (progressState) {
+                            "AHEAD" -> stringResource(GoalsR.string.goal_state_ahead)
+                            "BEHIND" -> stringResource(GoalsR.string.goal_state_behind)
+                            "DONE" -> stringResource(GoalsR.string.goal_state_done)
+                            else -> stringResource(GoalsR.string.goal_state_on_track)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (progressState == "BEHIND") {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (paused) {
+                    Button(onClick = onResume, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(GoalsR.string.goal_resume))
+                    }
+                } else {
+                    OutlinedButton(onClick = onPause, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(GoalsR.string.goal_pause))
+                    }
+                }
+                OutlinedButton(onClick = { onExtend(EXTEND_DAYS_STEP) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(GoalsR.string.goal_extend, EXTEND_DAYS_STEP))
+                }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(GoalsR.string.goal_edit))
+                }
+                if (status == "ACTIVE" || status == "PAUSED") {
+                    Button(onClick = onMarkDone, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(GoalsR.string.goal_mark_done))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** F12.2 edit: targets and reading days; mask edits re-arm reminders (F12.3). */
+@Composable
+private fun EditGoalDialog(
+    currentDays: Int,
+    currentMask: Int,
+    currentMinutes: Int?,
+    onSave: (targetDays: Int?, mask: Int?, minutes: Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var daysText by remember { mutableStateOf(currentDays.toString()) }
+    var minutesText by remember { mutableStateOf(currentMinutes?.toString().orEmpty()) }
+    var mask by remember { mutableStateOf(currentMask) }
+    val days = daysText.toIntOrNull()?.takeIf { it > 0 }
+    val minutes = minutesText.toIntOrNull()?.takeIf { it > 0 }
+    val changed = days != null && days != currentDays || mask != currentMask || minutes != currentMinutes
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(GoalsR.string.goal_edit_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = daysText,
+                    onValueChange = { input -> daysText = input.filter(Char::isDigit).take(3) },
+                    label = { Text(stringResource(GoalsR.string.goals_dialog_days)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ReadingDaysPicker(mask = mask, onChange = { mask = it })
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { input -> minutesText = input.filter(Char::isDigit).take(3) },
+                    label = { Text(stringResource(GoalsR.string.goals_dialog_minutes)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = changed,
+                onClick = { onSave(days, mask.takeIf { it != currentMask }, minutes) },
+            ) {
+                Text(stringResource(GoalsR.string.goal_edit_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(GoalsR.string.goals_dialog_cancel))
+            }
+        },
+    )
+}
+
+/** B.4: completion summary — captured at the done transition, never recomputed. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompletionSheet(
+    daysTaken: Int,
+    pagesRead: Int,
+    pausedDays: Int,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(GoalsR.string.goal_completed_title), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(GoalsR.string.goal_completed_days, daysTaken), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(GoalsR.string.goal_completed_pages, pagesRead), style = MaterialTheme.typography.bodyLarge)
+            if (pausedDays > 0) {
+                Text(
+                    stringResource(GoalsR.string.goal_completed_paused, pausedDays),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            Button(onClick = onDismiss, modifier = Modifier.padding(top = 8.dp)) {
+                Text(stringResource(GoalsR.string.goal_completed_close))
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun GoalDetailContentPreview() {
+    MaterialTheme {
+        GoalDetailContent(
+            bookTitle = "The Pragmatic Programmer",
+            paused = false,
+            status = "ACTIVE",
+            daysSince = 4,
+            pagesSince = 61,
+            readingDaysLeft = 6,
+            dailyTargetPages = 15,
+            dailyMinutes = 30,
+            progressState = "AHEAD",
+            totalPages = 352,
+            currentPage = 61,
+            onEdit = {},
+            onPause = {},
+            onResume = {},
+            onExtend = {},
+            onMarkDone = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun GoalDetailContentPausedPreview() {
+    MaterialTheme {
+        GoalDetailContent(
+            bookTitle = "A Book With A Rather Long Title That Wraps",
+            paused = true,
+            status = "PAUSED",
+            daysSince = 9,
+            pagesSince = 40,
+            readingDaysLeft = 3,
+            dailyTargetPages = 22,
+            dailyMinutes = 44,
+            progressState = "BEHIND",
+            totalPages = 352,
+            currentPage = 101,
+            onEdit = {},
+            onPause = {},
+            onResume = {},
+            onExtend = {},
+            onMarkDone = {},
+        )
+    }
+}

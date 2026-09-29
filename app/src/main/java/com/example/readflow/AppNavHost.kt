@@ -27,6 +27,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.readflow.feature.annotations.AnnotationsScreen
+import com.example.readflow.feature.goals.GoalDetailScreen
 import com.example.readflow.feature.goals.GoalsScreen
 import com.example.readflow.feature.goals.StatsScreen
 import com.example.readflow.feature.library.LibraryScreen
@@ -55,9 +56,11 @@ private object Routes {
     const val READER = "reader/{bookId}"
     const val ANNOTATIONS = "annotations/{bookId}"
     const val SPEED = "speed/{bookId}"
+    const val GOAL_DETAIL = "goal/{goalId}"
     fun reader(bookId: String) = "reader/$bookId"
     fun annotations(bookId: String) = "annotations/$bookId"
     fun speed(bookId: String) = "speed/$bookId"
+    fun goalDetail(goalId: String) = "goal/$goalId"
 }
 
 @Composable
@@ -132,7 +135,17 @@ fun AppNavHost() {
             ) {
                 SpeedReadingScreen(onBack = { navController.popBackStack() })
             }
-            composable(Routes.GOALS) { GoalsScreen() }
+            composable(Routes.GOALS) {
+                GoalsScreen(
+                    onOpenGoal = { goalId -> navController.navigate(Routes.goalDetail(goalId)) },
+                )
+            }
+            composable(
+                route = Routes.GOAL_DETAIL,
+                arguments = listOf(navArgument("goalId") { type = NavType.StringType }),
+            ) {
+                GoalDetailScreen(onBack = { navController.popBackStack() })
+            }
             composable(Routes.STATS) { StatsScreen() }
             composable(Routes.SETTINGS) { SettingsScreen() }
         }

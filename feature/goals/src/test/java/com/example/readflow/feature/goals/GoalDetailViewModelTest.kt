@@ -1,0 +1,193 @@
+package com.example.readflow.feature.goals
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.GoalReminderScheduler
+import com.example.readflow.data.repository.GoalRepository
+import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.GoalStatus
+import com.example.readflow.model.IndexState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * F12.2: GoalDetailViewModel against the real repository stack over in-memory
+ * Room — calculation exposure, pause/resume, and the completion summary capture.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GoalDetailViewModelTest {
+
+    private val mainDispatcher = UnconfinedTestDispatcher()
+
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var goalRepository: GoalRepository
+    private lateinit var viewModel: GoalDetailViewModel
+    private var goalId: String = ""
+
+    private class FakeScheduler : GoalReminderScheduler {
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) = Unit
+        override fun cancel(reminderId: String) = Unit
+    }
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        goalRepository = GoalRepository(
+            goalDao = db.goalDao(),
+            reminderDao = db.reminderDao(),
+            scheduler = FakeScheduler(),
+        )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+        Dispatchers.resetMain()
+    }
+
+    private suspend fun seedGoal() {
+        val today = GoalEngine.today()
+        val startDay = today.minusDays(3)
+        db.bookDao().insert(
+            com.example.readflow.data.local.BookEntity(
+                id = "b1",
+                title = "Detail Book",
+                author = null,
+                format = "PDF",
+                sha256 = "hash-b1",
+                sizeBytes = 1L,
+                storedPath = "/b1.pdf",
+                readablePath = null,
+                coverPath = null,
+                totalPages = 352,
+                totalWords = 88_000,
+                status = "READING",
+                favorite = false,
+                importedAt = 1L,
+                lastOpenedAt = null,
+                languageTag = null,
+                indexState = IndexState.READY.name,
+                indexProgress = null,
+                indexProgressTotal = null,
+            ),
+        )
+        db.readingPositionDao().upsert(
+            com.example.readflow.data.local.ReadingPositionEntity(
+                bookId = "b1",
+                locationJson = "{}",
+                currentPage = 61,
+                fraction = 0.17f,
+                furthestPage = 61,
+                updatedAt = 1L,
+            ),
+        )
+        val goal = goalRepository.create(
+            bookId = "b1",
+            startDate = startDay.toString(),
+            targetDays = 10,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            startPage = 0,
+            minutesPerDay = 30,
+        )
+        goalId = goal.id
+        viewModel = GoalDetailViewModel(
+            savedStateHandle = androidx.lifecycle.SavedStateHandle(
+                mapOf(GoalDetailViewModel.ARG_GOAL_ID to goalId),
+            ),
+            goalRepository = goalRepository,
+            bookRepository = BookRepository(
+                db.bookDao(),
+                db.readingPositionDao(),
+                db.annotationDao(),
+                db.sessionDao(),
+            ),
+            dailyStatDao = db.dailyStatDao(),
+        )
+    }
+
+    @Test
+    fun calculation_isExposedForGoalAndBook() = runTest {
+        seedGoal()
+
+        val state = viewModel.uiState.first { it.calculation != null }
+
+        assertEquals("Detail Book", state.bookTitle)
+        assertEquals(352, state.totalPages)
+        assertEquals(61, state.currentPage)
+        val calc = state.calculation!!
+        assertEquals(3, calc.daysSinceStart)
+        assertEquals(61, calc.pagesSinceStart)
+        // 10-day window, 3 days elapsed → 7 reading days left.
+        assertEquals(7, calc.readingDaysLeft)
+        // 291 pages over 7 reading days → ceil = 42/day.
+        assertEquals(42, calc.dailyTargetPages)
+        // Reader at 61 of the planned 4×42 → behind pace (threshold 0).
+        assertEquals("BEHIND", calc.progressState.name)
+    }
+
+    /** VM actions are async launches; await the observable Room state instead of racing. */
+    private suspend fun awaitStatus(expected: GoalStatus): com.example.readflow.model.Goal =
+        goalRepository.observeAll()
+            .first { goals -> goals.any { it.id == goalId && it.status == expected } }
+            .first { it.id == goalId }
+
+    @Test
+    fun markDone_capturesSummary_andClosesGoal() = runTest {
+        seedGoal()
+
+        viewModel.markDone()
+
+        val done = awaitStatus(GoalStatus.DONE)
+        val summary = viewModel.uiState.first { it.completedSummary != null }.completedSummary!!
+        // Start day inclusive: today − 3 + 1.
+        assertEquals(4, summary.daysTaken)
+        assertEquals(61, summary.pagesRead)
+        assertEquals(0, summary.pausedDays)
+        assertEquals(GoalStatus.DONE, done.status)
+    }
+
+    @Test
+    fun pause_resume_roundTrip_throughViewModel() = runTest {
+        seedGoal()
+
+        viewModel.pause()
+        awaitStatus(GoalStatus.PAUSED)
+
+        viewModel.resume()
+        val resumed = awaitStatus(GoalStatus.ACTIVE)
+        assertTrue(resumed.pausedAt == null)
+    }
+
+    @Test
+    fun extendBy_growsTarget() = runTest {
+        seedGoal()
+
+        viewModel.extendBy(7)
+
+        val extended = viewModel.uiState.first { it.goal?.targetDays == 17 }
+        assertEquals(17, extended.goal!!.targetDays)
+    }
+}
