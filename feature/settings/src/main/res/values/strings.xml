@@ -26,6 +26,11 @@
     <string name="settings_pane_speed">Speed reading</string>
     <string name="settings_pane_privacy">Privacy</string>
     <string name="settings_pane_accessibility">Accessibility</string>
+    <string name="settings_pane_annotations">Annotations</string>
+    <string name="settings_pane_notifications">Notifications</string>
+    <string name="settings_pane_storage">Storage &amp; backup</string>
+    <string name="settings_pane_typography">Typography</string>
+    <string name="settings_pane_licences">Licences</string>
     <string name="settings_pane_about">About</string>
     <string name="settings_privacy_body">ReadFlow works completely offline. Your books, notes, highlights and statistics are stored only on this device and never leave it. The app has no internet permission at all.</string>
     <string name="settings_privacy_analytics">Analytics (always off)</string>
@@ -35,4 +40,75 @@
     <string name="settings_version_format">Version %1$s</string>
     <string name="settings_switch_on">On</string>
     <string name="settings_switch_off">Off</string>
+
+    <!-- D.2 typography -->
+    <string name="settings_type_font_family">Font</string>
+    <string name="settings_type_font_follow_book">Follow book</string>
+    <string name="settings_type_font_size">Text size</string>
+    <string name="settings_type_font_size_format">Text size: %1$d%%</string>
+    <string name="settings_type_line_height">Line spacing</string>
+    <string name="settings_type_line_height_format">Line spacing: ×%1$.2f</string>
+    <string name="settings_type_paragraph_spacing">Paragraph spacing</string>
+    <string name="settings_type_paragraph_spacing_format">Paragraph spacing: ×%1$.2f</string>
+    <string name="settings_type_page_margins">Page margins</string>
+    <string name="settings_type_page_margins_format">Page margins: ×%1$.2f</string>
+    <string name="settings_type_justify">Justify text</string>
+    <string name="settings_type_hyphenation">Hyphenation</string>
+    <string name="settings_type_reset">Reset to publisher defaults</string>
+    <string name="settings_type_preview_title">Preview</string>
+    <string name="settings_type_preview_body">The quick brown fox jumps over the lazy dog while reading a beautifully typeset book.</string>
+    <string name="settings_type_applies_note">Applies to EPUB and document books; PDF pages stay as authored.</string>
+
+    <!-- D.1 annotations pane -->
+    <string name="settings_annotations_body">Annotations are numbered in the order you create them, per book. Every highlight and note is included in backups and item exports.</string>
+
+    <!-- D.1/E.3 notifications pane -->
+    <string name="settings_notifications_body">Reading-goal reminders are scheduled on this device only. Nothing is sent anywhere.</string>
+
+    <!-- D.3 backup / restore -->
+    <string name="backup_export">Export backup</string>
+    <string name="backup_import">Import backup</string>
+    <string name="backup_export_description">Saves your books’ reading data, annotations, goals, statistics and settings into one file. Book documents themselves are not copied — re-import them from your own storage.</string>
+    <string name="backup_import_description">Restores from a .readflowbackup file created by ReadFlow.</string>
+    <string name="backup_exporting">Writing backup…</string>
+    <string name="backup_inspecting">Reading backup file…</string>
+    <string name="backup_restoring">Restoring…</string>
+    <string name="backup_preview_title">Restore backup</string>
+    <string name="backup_preview_created">Created: %1$s</string>
+    <string name="backup_preview_app_version">App version: %1$s</string>
+    <string name="backup_preview_books">Books: %1$d</string>
+    <string name="backup_preview_annotations">Annotations: %1$d</string>
+    <string name="backup_preview_media">Media files: %1$d</string>
+    <string name="backup_mode_merge">Merge</string>
+    <string name="backup_mode_merge_description">Keeps everything on this device and adds anything missing from the backup.</string>
+    <string name="backup_mode_replace">Replace</string>
+    <string name="backup_mode_replace_description">Erases all current books, annotations, goals and statistics on this device, then restores the backup. This cannot be undone.</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_cancel">Cancel</string>
+    <string name="backup_done_exported">Backup saved.</string>
+    <string name="backup_done_restored_format">Backup restored — %1$d books.</string>
+    <string name="backup_error_corrupt">This backup file is damaged or was not created by ReadFlow.</string>
+    <string name="backup_error_unsupported">This backup was made by a newer version of ReadFlow.</string>
+    <string name="backup_error_export_failed">Couldn’t write the backup file. Please try again.</string>
+    <string name="backup_error_io">Couldn’t read the backup file.</string>
+
+    <!-- D.4 onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_get_started">Get started</string>
+    <string name="onboarding_1_title">Welcome to ReadFlow</string>
+    <string name="onboarding_1_body">Read PDFs, EPUB and documents — completely offline. Your library lives on this device and nowhere else.</string>
+    <string name="onboarding_2_title">Read your way</string>
+    <string name="onboarding_2_body">Highlight, take numbered notes, draw with your finger or stylus, and speed-read any text. Everything stays private.</string>
+    <string name="onboarding_3_title">Build a habit</string>
+    <string name="onboarding_3_body">Set reading goals with gentle daily reminders, and watch your progress build up day by day.</string>
+    <string name="onboarding_4_title">You’re in control</string>
+    <string name="onboarding_4_body">Back up or restore your whole library any time from Settings → Storage &amp; backup. Nothing ever leaves this device.</string>
+
+    <!-- D.4 licences pane -->
+    <string name="settings_licences_intro">ReadFlow is built on open-source software. Full licence texts follow.</string>
+    <string name="settings_licences_font_atkinsonhyperlegible">Atkinson Hyperlegible (font)</string>
+    <string name="settings_licences_font_inter">Inter (font)</string>
+    <string name="settings_licences_font_literata">Literata (font)</string>
 </resources>

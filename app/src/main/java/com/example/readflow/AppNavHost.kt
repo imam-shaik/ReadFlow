@@ -15,6 +15,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -26,6 +28,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.feature.annotations.AnnotationsScreen
 import com.example.readflow.feature.goals.GoalDetailScreen
 import com.example.readflow.feature.goals.GoalsScreen
@@ -33,6 +36,7 @@ import com.example.readflow.feature.goals.StatsScreen
 import com.example.readflow.feature.library.BookDetailScreen
 import com.example.readflow.feature.library.LibraryScreen
 import com.example.readflow.feature.reader.ReaderScreen
+import com.example.readflow.feature.settings.onboarding.OnboardingScreen
 import com.example.readflow.feature.settings.SettingsScreen
 import com.example.readflow.feature.speedread.SpeedReadingScreen
 
@@ -54,6 +58,7 @@ private object Routes {
     const val GOALS = "goals"
     const val STATS = "stats"
     const val SETTINGS = "settings"
+    const val ONBOARDING = "onboarding"
     const val READER = "reader/{bookId}"
     const val ANNOTATIONS = "annotations/{bookId}"
     const val SPEED = "speed/{bookId}"
@@ -66,9 +71,19 @@ private object Routes {
     fun bookDetail(bookId: String) = "book/$bookId"
 }
 
+/**
+ * @param settings the cached app settings — D.4: decides once whether the
+ * (skippable) onboarding flow precedes the library.
+ */
 @Composable
-fun AppNavHost() {
+fun AppNavHost(settings: SettingsRepository.AppSettings) {
     val navController = rememberNavController()
+    // D.4: the gate is decided ONCE per composition (remember) — finishing or
+    // skipping writes the flag, and the explicit navigate below drives the
+    // transition, so a mid-flow flag write can never rebuild the graph.
+    val startDestination by rememberSaveable {
+        mutableStateOf(if (settings.onboardingDone) Routes.LIBRARY else Routes.ONBOARDING)
+    }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
@@ -104,7 +119,7 @@ fun AppNavHost() {
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = Routes.LIBRARY,
+            startDestination = startDestination,
             // Scaffold's contract: apply the shell padding and consume it, so the
             // screens below count only the insets that are still unhandled.
             modifier = Modifier
@@ -161,6 +176,15 @@ fun AppNavHost() {
             }
             composable(Routes.STATS) { StatsScreen() }
             composable(Routes.SETTINGS) { SettingsScreen() }
+            composable(Routes.ONBOARDING) {
+                OnboardingScreen(
+                    onDone = {
+                        navController.navigate(Routes.LIBRARY) {
+                            popUpTo(Routes.ONBOARDING) { inclusive = true }
+                        }
+                    },
+                )
+            }
         }
     }
 }

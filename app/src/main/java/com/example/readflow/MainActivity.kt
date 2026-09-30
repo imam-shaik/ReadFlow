@@ -66,7 +66,7 @@ class MainActivity : FragmentActivity() {
                     // bar, so its icons follow that bar's colour (the reader passes
                     // its own reading-theme colour instead).
                     StatusBarAppearance(MaterialTheme.colorScheme.surface)
-                    AppNavHost()
+                    AppNavHost(settings = settings)
                 }
             }
         }

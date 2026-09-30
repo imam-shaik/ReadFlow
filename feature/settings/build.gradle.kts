@@ -26,10 +26,15 @@ android {
 dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
+    // D.2: typography constants (supported font families, size base) live on the
+    // neutral engine payload — the UI reads them, never engine types (N6).
+    implementation(project(":document:api"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
+    // Rule 8: every component ships a preview.
+    implementation(libs.compose.ui.tooling.preview)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.coroutines.android)
@@ -39,4 +44,15 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // SettingsViewModel tests run the real repository stack on Robolectric DataStore.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
+}
+android {
+    testOptions {
+        unitTests {
+            // Robolectric: include dependent-module resources in the test apks.
+            isIncludeAndroidResources = true
+        }
+    }
 }
