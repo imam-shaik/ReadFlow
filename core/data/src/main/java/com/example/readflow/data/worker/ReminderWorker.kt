@@ -74,8 +74,14 @@ class ReminderWorker @AssistedInject constructor(
             context.getString(com.example.readflow.data.R.string.reminder_body)
         }
 
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?: Intent().setClassName(context.packageName, "com.example.readflow.MainActivity")
+        // E.1/F12.4: the tap deep-links into the exact book (readflow://book/{id});
+        // only a reminder without a book falls back to the plain launcher intent.
+        val launchIntent = if (bookId != null) {
+            Intent(Intent.ACTION_VIEW, com.example.readflow.data.DeepLinks.bookUri(bookId))
+        } else {
+            context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent().setClassName(context.packageName, "com.example.readflow.MainActivity")
+        }
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pendingIntent = PendingIntent.getActivity(
             context,

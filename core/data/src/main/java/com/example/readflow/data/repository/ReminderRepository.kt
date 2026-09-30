@@ -4,6 +4,7 @@ import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.model.Reminder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
@@ -51,6 +52,10 @@ class ReminderRepository @Inject constructor(
     suspend fun delete(id: String) = reminderDao.delete(id)
 
     suspend fun markFired(id: String, at: Long) = reminderDao.markFired(id, at)
+
+    /** Current enabled rows — used by [ReminderChainRepairer] (E.3). */
+    suspend fun enabledOnce(): List<Reminder> =
+        observeAll().first().filter { it.enabled }
 
     private fun ReminderEntity.toDomain() = Reminder(
         id = id,

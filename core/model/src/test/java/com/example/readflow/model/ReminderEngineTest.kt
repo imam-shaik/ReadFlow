@@ -74,4 +74,74 @@ class ReminderEngineTest {
         assertFalse(ReminderEngine.shouldNotifyToday(monday, 0b0000100)) // Wednesday only
         assertTrue(ReminderEngine.shouldNotifyToday(monday, 0b0000001)) // Monday only
     }
+
+    // -- E.3: next occurrence after a fire (provider's fallback math) -----------
+
+    @Test
+    fun nextOccurrenceAfter_firedBeforeToday_returnsTodaySlot() {
+        val zone = java.time.ZoneId.of("UTC")
+        // Fired Monday 08:00 UTC; reminder is 20:00 daily → same day 20:00.
+        val firedAt = monday.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val next = ReminderEngine.nextOccurrenceAfter(
+            lastFiredAt = firedAt,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = everyDay,
+            zone = zone,
+        )
+
+        val expected = monday.atTime(20, 0).atZone(zone).toInstant()
+        assertEquals(expected, next)
+    }
+
+    @Test
+    fun nextOccurrenceAfter_firedAfterTodaySlot_rollsToNextMatchingDay() {
+        val zone = java.time.ZoneId.of("UTC")
+        // Fired Monday 21:00 UTC (after the 20:00 slot) → Tuesday 20:00.
+        val firedAt = monday.atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val next = ReminderEngine.nextOccurrenceAfter(
+            lastFiredAt = firedAt,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = everyDay,
+            zone = zone,
+        )
+
+        val expected = monday.plusDays(1).atTime(20, 0).atZone(zone).toInstant()
+        assertEquals(expected, next)
+    }
+
+    @Test
+    fun nextOccurrenceAfter_weekdayMask_skipsNonMatchingDays() {
+        val zone = java.time.ZoneId.of("UTC")
+        // Wednesday-only reminders: fired Monday 21:00 → next is Wednesday 20:00.
+        val firedAt = monday.atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val next = ReminderEngine.nextOccurrenceAfter(
+            lastFiredAt = firedAt,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = 0b0000100,
+            zone = zone,
+        )
+
+        val expected = monday.plusDays(2).atTime(20, 0).atZone(zone).toInstant()
+        assertEquals(expected, next)
+    }
+
+    @Test
+    fun nextOccurrenceAfter_exactSlotMoment_returnsNextWeek() {
+        val zone = java.time.ZoneId.of("UTC")
+        // Strictly-after semantics: a fire at exactly the slot time rolls a week.
+        val firedAt = monday.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val next = ReminderEngine.nextOccurrenceAfter(
+            lastFiredAt = firedAt,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = 0b0000001, // Mondays only
+            zone = zone,
+        )
+
+        val expected = monday.plusWeeks(1).atTime(20, 0).atZone(zone).toInstant()
+        assertEquals(expected, next)
+    }
 }
