@@ -903,6 +903,9 @@ class ReaderViewModel @Inject constructor(
                 onSuccess = { s ->
                     session?.close()
                     session = s
+                    // D.2: the user's typography rides with the session (reflow engines
+                    // apply it at navigation start; other engines ignore it).
+                    s.applyTypography(settings.toTypographyValues())
                     bookRepository.markOpened(bookId, System.currentTimeMillis())
                     sessionRecorder.start(bookId)
                     // F10: real words-per-page density feeds the words-read estimate.
@@ -1101,6 +1104,33 @@ class ReaderViewModel @Inject constructor(
                 }
             else -> false
         }
+    }
+
+    /** D.2: maps stored typography settings onto the neutral engine payload. */
+    private fun com.example.readflow.data.repository.SettingsRepository.AppSettings.toTypographyValues() =
+        com.example.readflow.document.TypographyValues(
+            fontFamily = typeFontFamily,
+            fontSizePercent = typeFontSizePercent,
+            lineHeight = typeLineHeight,
+            paragraphSpacing = typeParagraphSpacing,
+            pageMargins = typePageMargins,
+            justify = typeJustify,
+            hyphenation = typeHyphenation,
+        )
+
+    /** D.2: live typography change from the settings screen (next open / current session). */
+    fun setTypography(values: com.example.readflow.document.TypographyValues) {
+        viewModelScope.launch {
+            val repo = settingsRepository
+            repo.setTypeFontFamily(values.fontFamily)
+            repo.setTypeFontSizePercent(values.fontSizePercent)
+            repo.setTypeLineHeight(values.lineHeight)
+            repo.setTypeParagraphSpacing(values.paragraphSpacing)
+            repo.setTypePageMargins(values.pageMargins)
+            repo.setTypeJustify(values.justify)
+            repo.setTypeHyphenation(values.hyphenation)
+        }
+        session?.applyTypography(values)
     }
 
     private fun com.example.readflow.data.repository.SettingsRepository.AppSettings.toSnapshot() =

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,16 @@ class SettingsRepository @Inject constructor(
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val IMPORT_MAX_BYTES = longPreferencesKey("import_max_bytes")
         val GRID_VIEW = booleanPreferencesKey("library_grid_view")
+
+        // D.2 typography (F4.5/F13): reflow (EPUB/DOCX) presentation. Stored as
+        // JSON strings so the BackupCodec settings payload stays schema-stable.
+        val TYPE_FONT_FAMILY = stringPreferencesKey("type_font_family")
+        val TYPE_FONT_SIZE = stringPreferencesKey("type_font_size_percent")
+        val TYPE_LINE_HEIGHT = stringPreferencesKey("type_line_height")
+        val TYPE_PARAGRAPH_SPACING = stringPreferencesKey("type_paragraph_spacing")
+        val TYPE_PAGE_MARGINS = stringPreferencesKey("type_page_margins")
+        val TYPE_JUSTIFY = stringPreferencesKey("type_justify")
+        val TYPE_HYPHENATION = stringPreferencesKey("type_hyphenation")
     }
 
     data class AppSettings(
@@ -73,6 +84,15 @@ class SettingsRepository @Inject constructor(
         val onboardingDone: Boolean = false,
         val importMaxBytes: Long = DEFAULT_IMPORT_MAX_BYTES,
         val gridView: Boolean = false,
+        // D.2 typography: null = follow the book's publisher styles (named via
+        // TypographyKeys below; null means "unset" for every field).
+        val typeFontFamily: String? = null,
+        val typeFontSizePercent: Int? = null,
+        val typeLineHeight: Double? = null,
+        val typeParagraphSpacing: Double? = null,
+        val typePageMargins: Double? = null,
+        val typeJustify: Boolean? = null,
+        val typeHyphenation: Boolean? = null,
     ) {
         companion object {
             const val DEFAULT_IMPORT_MAX_BYTES = 1024L * 1024 * 1024 // 1 GB (F1.3)
@@ -104,6 +124,13 @@ class SettingsRepository @Inject constructor(
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             importMaxBytes = p[Keys.IMPORT_MAX_BYTES] ?: AppSettings.DEFAULT_IMPORT_MAX_BYTES,
             gridView = p[Keys.GRID_VIEW] ?: false,
+            typeFontFamily = p[Keys.TYPE_FONT_FAMILY]?.let { runCatching { Json.decodeFromString<String?>(it) }.getOrNull() },
+            typeFontSizePercent = p[Keys.TYPE_FONT_SIZE]?.let { runCatching { Json.decodeFromString<Int?>(it) }.getOrNull() },
+            typeLineHeight = p[Keys.TYPE_LINE_HEIGHT]?.let { runCatching { Json.decodeFromString<Double?>(it) }.getOrNull() },
+            typeParagraphSpacing = p[Keys.TYPE_PARAGRAPH_SPACING]?.let { runCatching { Json.decodeFromString<Double?>(it) }.getOrNull() },
+            typePageMargins = p[Keys.TYPE_PAGE_MARGINS]?.let { runCatching { Json.decodeFromString<Double?>(it) }.getOrNull() },
+            typeJustify = p[Keys.TYPE_JUSTIFY]?.let { runCatching { Json.decodeFromString<Boolean?>(it) }.getOrNull() },
+            typeHyphenation = p[Keys.TYPE_HYPHENATION]?.let { runCatching { Json.decodeFromString<Boolean?>(it) }.getOrNull() },
         )
     }
 
@@ -141,6 +168,36 @@ class SettingsRepository @Inject constructor(
     /** Issue #3: remember the last-used highlight colour across sessions. */
     suspend fun setLastHighlightColor(color: Int) =
         context.settingsStore.edit { it[Keys.LAST_HIGHLIGHT_COLOR] = color }
+
+    // -- D.2 typography setters (F4.5/F13) -----------------------------------
+
+    suspend fun setTypeFontFamily(value: String?) = context.settingsStore.edit {
+        it[Keys.TYPE_FONT_FAMILY] = Json.encodeToString<String?>(value)
+    }
+
+    suspend fun setTypeFontSizePercent(value: Int?) = context.settingsStore.edit {
+        it[Keys.TYPE_FONT_SIZE] = Json.encodeToString<Int?>(value)
+    }
+
+    suspend fun setTypeLineHeight(value: Double?) = context.settingsStore.edit {
+        it[Keys.TYPE_LINE_HEIGHT] = Json.encodeToString<Double?>(value)
+    }
+
+    suspend fun setTypeParagraphSpacing(value: Double?) = context.settingsStore.edit {
+        it[Keys.TYPE_PARAGRAPH_SPACING] = Json.encodeToString<Double?>(value)
+    }
+
+    suspend fun setTypePageMargins(value: Double?) = context.settingsStore.edit {
+        it[Keys.TYPE_PAGE_MARGINS] = Json.encodeToString<Double?>(value)
+    }
+
+    suspend fun setTypeJustify(value: Boolean?) = context.settingsStore.edit {
+        it[Keys.TYPE_JUSTIFY] = Json.encodeToString<Boolean?>(value)
+    }
+
+    suspend fun setTypeHyphenation(value: Boolean?) = context.settingsStore.edit {
+        it[Keys.TYPE_HYPHENATION] = Json.encodeToString<Boolean?>(value)
+    }
 
     suspend fun setFlagPdfNewEngine(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_PDF_NEW_ENGINE] = on }
     suspend fun setFlagEpubNewLayout(on: Boolean) = context.settingsStore.edit { it[Keys.FLAG_EPUB_NEW_LAYOUT] = on }
