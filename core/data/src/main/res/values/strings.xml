@@ -8,4 +8,6 @@
     <string name="reminder_skip_today">Skip today</string>
     <string name="reminder_channel_name">Reading reminders</string>
     <string name="reminder_channel_desc">Daily reminders for your reading goals.</string>
+    <string name="reminder_test_title">Test reminder</string>
+    <string name="reminder_test_body">This is how your reading reminders will look. You can dismiss it.</string>
 </resources>
