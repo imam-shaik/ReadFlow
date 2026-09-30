@@ -128,6 +128,13 @@ interface DocumentSession : AutoCloseable {
     fun clearSelection() = Unit
 
     /**
+     * D.2 typography (F4.5/F13): live reflow presentation changes. No-op default:
+     * PDF renders pages as authored. Implementations map these neutral values to
+     * their toolkit's preferences; a null value means "unset — follow the book".
+     */
+    fun applyTypography(values: TypographyValues) = Unit
+
+    /**
      * Issue #9: draws freehand ink strokes permanently onto the rendered page
      * bitmap. `PdfRenderer` renders into an ARGB bitmap the app owns, so ink is
      * composited with the platform Canvas — the platform API cannot write PDF
@@ -145,6 +152,37 @@ interface DocumentSession : AutoCloseable {
     companion object {
         /** Full-page region constant shared by flatten/render callers. */
         val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
+    }
+}
+
+/**
+ * D.2: neutral typography payload crossing the engine boundary (N6 — no Readium
+ * types outside :document:reflow). Sizes are percent of the book default; the
+ * spacing multipliers and booleans map 1:1 onto reflow preferences. `null`
+ * fields stay unset (publisher styles win).
+ */
+data class TypographyValues(
+    val fontFamily: String? = null,
+    val fontSizePercent: Int? = null,
+    val lineHeight: Double? = null,
+    val paragraphSpacing: Double? = null,
+    val pageMargins: Double? = null,
+    val justify: Boolean? = null,
+    val hyphenation: Boolean? = null,
+) {
+    companion object {
+        /** D.2 font-family CSS names accepted across the settings boundary (Readium embedded set). Single source for the settings UI. */
+        val SUPPORTED_FONT_FAMILIES = setOf(
+            "sans-serif",
+            "serif",
+            "monospace",
+            "OpenDyslexic",
+            "AccessibleDfA",
+            "iA Writer Duospace",
+        )
+
+        /** D.2: font-size preference is a percent of the book default (100 = book size). */
+        const val FONT_SIZE_BASE_PERCENT = 100.0
     }
 }
 

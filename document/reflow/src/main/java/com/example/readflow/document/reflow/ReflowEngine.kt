@@ -314,20 +314,67 @@ internal class EpubSession(
     // ---- navigator wiring (engine-internal) -----------------------------
 
     /** Factory for the engine-owned navigator fragment (restores across process death). */
-    fun createFragmentFactory(initialLocator: Locator?): FragmentFactory {
+    fun createFragmentFactory(
+        initialLocator: Locator?,
+        initialPreferences: org.readium.r2.navigator.epub.EpubPreferences,
+    ): FragmentFactory {
         val navigatorFactory = EpubNavigatorFactory(publication)
         val locator = initialLocator ?: currentLocator ?: startLocator()
+        // Positional per the 3.3.0 signature: (Locator, List<Link>, EpubPreferences, Listener, …).
         return navigatorFactory.createFragmentFactory(
-            initialLocator = locator,
-            listener = navigatorListener,
+            locator,
+            emptyList(),
+            initialPreferences,
+            navigatorListener,
         )
     }
+
+    /** D.2: preferences for the navigator factory (initial submit may race attach). */
+    fun buildInitialPreferences(): org.readium.r2.navigator.epub.EpubPreferences =
+        buildPreferences(typography)
 
     /** Start-of-book locator for a first open (reading order is non-empty — see prepare). */
     private fun startLocator(): Locator = startContentLocator()
 
     fun attachNavigator(navigator: EpubNavigatorFragment) {
         this.navigator = navigator
+        // D.2: the user's typography applies from the very first rendered page.
+        navigator.submitPreferences(buildPreferences(typography))
+    }
+
+    /** D.2: last typography payload received (applied on attach, re-applied live). */
+    @Volatile
+    var typography: com.example.readflow.document.TypographyValues? = null
+        private set
+
+    override fun applyTypography(values: com.example.readflow.document.TypographyValues) {
+        typography = values
+        navigator?.submitPreferences(buildPreferences(values))
+    }
+
+    /** Maps neutral typography onto Readium EPUB preferences (3.3.0: family is a CSS string, hyphens a flag). */
+    private fun buildPreferences(values: com.example.readflow.document.TypographyValues?): org.readium.r2.navigator.epub.EpubPreferences {
+        if (values == null) return org.readium.r2.navigator.epub.EpubPreferences()
+        val family = values.fontFamily
+            ?.takeIf { it in com.example.readflow.document.TypographyValues.SUPPORTED_FONT_FAMILIES }
+            ?.let { org.readium.r2.navigator.preferences.FontFamily(it) }
+        return org.readium.r2.navigator.epub.EpubPreferences(
+            fontFamily = family,
+            fontSize = values.fontSizePercent?.let {
+                it / com.example.readflow.document.TypographyValues.FONT_SIZE_BASE_PERCENT
+            },
+            lineHeight = values.lineHeight,
+            paragraphSpacing = values.paragraphSpacing,
+            pageMargins = values.pageMargins,
+            textAlign = values.justify?.let { justified ->
+                if (justified) {
+                    org.readium.r2.navigator.preferences.TextAlign.JUSTIFY
+                } else {
+                    org.readium.r2.navigator.preferences.TextAlign.START
+                }
+            },
+            hyphens = values.hyphenation,
+        )
     }
 
     fun onLocatorChanged(locator: Locator) {

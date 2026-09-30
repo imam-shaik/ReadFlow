@@ -34,7 +34,11 @@ internal class ReflowReaderFragment : Fragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val pending = pendingSession
         childFragmentManager.fragmentFactory = when {
-            pending != null -> pending.session.createFragmentFactory(pending.initialLocator)
+            pending != null -> pending.session.createFragmentFactory(
+                pending.initialLocator,
+                // D.2: user typography from the very first rendered page.
+                pending.session.buildInitialPreferences(),
+            )
             savedInstanceState != null ->
                 // Process-death restore before the session exists: Readium's documented
                 // dummy factory restores the view; the host then closes the screen.
