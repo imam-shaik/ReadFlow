@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.readflow.data.DeepLinks
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.ui.theme.ReadFlowTheme
@@ -34,10 +35,13 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var importIntentBus: ImportIntentBus
 
+    @Inject lateinit var deepLinkBus: DeepLinkBus
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleImportIntent(intent)
+        handleDeepLinkIntent(intent)
         // Issue #15: the cached application-scoped StateFlow is read directly, so
         // rotation (activity recreation) starts from the last known settings and
         // the theme can no longer flip black/white while DataStore re-emits.
@@ -66,7 +70,7 @@ class MainActivity : FragmentActivity() {
                     // bar, so its icons follow that bar's colour (the reader passes
                     // its own reading-theme colour instead).
                     StatusBarAppearance(MaterialTheme.colorScheme.surface)
-                    AppNavHost(settings = settings)
+                    AppNavHost(settings = settings, deepLinkBus = deepLinkBus)
                 }
             }
         }
@@ -76,6 +80,19 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         // singleTask launchMode: "Open with" while running arrives here.
         handleImportIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    /**
+     * E.1/F12.4: `readflow://book/{id}` VIEW intents (reminder taps) post the
+     * book id to the bus; the nav graph consumes it exactly once. Any other
+     * scheme/host is ignored — only our own deep links are handled (§7.3).
+     */
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == DeepLinks.SCHEME && data.host == DeepLinks.BOOK_HOST) {
+            data.lastPathSegment?.takeIf { it.isNotBlank() }?.let(deepLinkBus::postBook)
+        }
     }
 
     /**

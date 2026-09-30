@@ -64,6 +64,20 @@
 
     <!-- D.1/E.3 notifications pane -->
     <string name="settings_notifications_body">Reading-goal reminders are scheduled on this device only. Nothing is sent anywhere.</string>
+    <string name="settings_notifications_permission_granted">Notifications allowed</string>
+    <string name="settings_notifications_permission_denied">Notifications are turned off</string>
+    <string name="settings_notifications_allow">Allow notifications</string>
+    <string name="settings_notifications_denied_banner">Reminders can’t reach you while notifications are off. Allow them to keep your reading streak going.</string>
+    <string name="settings_notifications_open_system_settings">Open system settings</string>
+    <string name="settings_reminder_next">Next reminder</string>
+    <string name="settings_reminder_active_count_format">Active reminders: %1$d</string>
+    <string name="settings_reminder_none">No reminders scheduled yet. Create a reading goal to add one.</string>
+    <string name="settings_reminder_missed">The reminder schedule looks broken (no reminder is queued).</string>
+    <string name="settings_reminder_repair">Repair schedule</string>
+    <string name="settings_reminder_repaired_format">Rescheduled %1$d reminder(s).</string>
+    <string name="settings_reminder_test">Send test reminder</string>
+    <string name="settings_reminder_test_posted">Test notification sent — check your notification shade.</string>
+    <string name="settings_reminder_test_denied">Notifications are turned off, so the test couldn’t be shown.</string>
 
     <!-- D.3 backup / restore -->
     <string name="backup_export">Export backup</string>

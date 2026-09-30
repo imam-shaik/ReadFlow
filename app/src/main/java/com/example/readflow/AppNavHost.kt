@@ -14,6 +14,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,7 +28,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.feature.annotations.AnnotationsScreen
 import com.example.readflow.feature.goals.GoalDetailScreen
@@ -76,7 +79,10 @@ private object Routes {
  * (skippable) onboarding flow precedes the library.
  */
 @Composable
-fun AppNavHost(settings: SettingsRepository.AppSettings) {
+fun AppNavHost(
+    settings: SettingsRepository.AppSettings,
+    deepLinkBus: DeepLinkBus,
+) {
     val navController = rememberNavController()
     // D.4: the gate is decided ONCE per composition (remember) — finishing or
     // skipping writes the flag, and the explicit navigate below drives the
@@ -87,6 +93,18 @@ fun AppNavHost(settings: SettingsRepository.AppSettings) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
+
+    // E.1/F12.4: a pending `readflow://book/{id}` (notification tap) opens the
+    // reader once the graph exists; the bus slot is consumed exactly once.
+    // onboardingDone guarantees the target is reachable (not blocked by the gate).
+    val pendingBookId by deepLinkBus.bookId.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingBookId, settings.onboardingDone) {
+        val bookId = pendingBookId ?: return@LaunchedEffect
+        if (settings.onboardingDone) {
+            deepLinkBus.consumeBook()
+            navController.navigate(Routes.reader(bookId))
+        }
+    }
 
     Scaffold(
         // Each screen owns its system-bar insets (every one has a TopAppBar that
@@ -144,6 +162,7 @@ fun AppNavHost(settings: SettingsRepository.AppSettings) {
             composable(
                 route = Routes.READER,
                 arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
+                deepLinks = listOf(navDeepLink { uriPattern = com.example.readflow.data.DeepLinks.BOOK_PATTERN }),
             ) {
                 ReaderScreen(
                     onBack = { navController.popBackStack() },

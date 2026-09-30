@@ -203,7 +203,7 @@ fun SettingsScreen(
                 SettingsPane.GESTURES -> GesturesPane(settings, viewModel)
                 SettingsPane.SPEED -> SpeedPane(settings, viewModel)
                 SettingsPane.ANNOTATIONS -> AnnotationsPane()
-                SettingsPane.NOTIFICATIONS -> NotificationsPane()
+                SettingsPane.NOTIFICATIONS -> NotificationsPane(viewModel)
                 SettingsPane.PRIVACY -> PrivacyPane()
                 SettingsPane.STORAGE -> StoragePane(viewModel)
                 SettingsPane.ACCESSIBILITY -> AccessibilityPane(settings, viewModel)
@@ -517,15 +517,169 @@ private fun AnnotationsPane() {
 }
 
 /**
- * Notifications pane (D.1): static honesty while reminder health lands in
- * Wave E (E.3 adds next-reminder/missed/permission rows here).
+ * Notifications pane (D.1 + E.2/E.3): permission state with system-settings
+ * routing, next-occurrence row, missed-schedule repair, and a test reminder.
  */
 @Composable
-private fun NotificationsPane() {
-    Text(
-        text = stringResource(SettingsR.string.settings_notifications_body),
-        style = MaterialTheme.typography.bodyMedium,
-    )
+private fun NotificationsPane(viewModel: SettingsViewModel) {
+    val health by viewModel.reminderHealth.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Callbacks record WHICH message; the string resolves in composition via
+    // stringResource (lint LocalContextGetResourceValueCall: context.getString
+    // is not configuration-aware).
+    var pendingMessage by remember { mutableStateOf<PaneMessage?>(null) }
+    val messageText = when (val pending = pendingMessage) {
+        PaneMessage.PERMISSION_GRANTED -> stringResource(SettingsR.string.settings_notifications_permission_granted)
+        PaneMessage.PERMISSION_DENIED -> stringResource(SettingsR.string.settings_notifications_permission_denied)
+        PaneMessage.TEST_POSTED -> stringResource(SettingsR.string.settings_reminder_test_posted)
+        PaneMessage.TEST_DENIED -> stringResource(SettingsR.string.settings_reminder_test_denied)
+        is PaneMessage.REPAIRED -> stringResource(SettingsR.string.settings_reminder_repaired_format, pending.count)
+        null -> null
+    }
+    messageText?.let { text ->
+        LaunchedEffect(text) {
+            snackbarHostState.showSnackbar(text)
+            pendingMessage = null
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        pendingMessage = if (granted) {
+            PaneMessage.PERMISSION_GRANTED
+        } else {
+            PaneMessage.PERMISSION_DENIED
+        }
+    }
+
+    Column {
+        Text(
+            text = stringResource(SettingsR.string.settings_notifications_body),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val current = health
+        when {
+            // E.2: denied — honest banner straight to the OS notification settings.
+            current != null && !current.notificationsGranted -> {
+                Text(
+                    text = stringResource(SettingsR.string.settings_notifications_denied_banner),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(viewModel.notificationSettingsIntent)
+                    }.onFailure {
+                        // Some OEM builds lack the exact screen — fall back to app details.
+                        context.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.fromParts("package", context.packageName, null),
+                            ),
+                        )
+                    }
+                }) {
+                    Text(stringResource(SettingsR.string.settings_notifications_open_system_settings))
+                }
+            }
+            current != null -> {
+                Text(
+                    text = stringResource(SettingsR.string.settings_notifications_permission_granted),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> Unit // health not loaded yet — rows render below on first emission
+        }
+
+        // E.3: next-occurrence row (honest copy when nothing is scheduled).
+        val noneLabel = stringResource(SettingsR.string.settings_reminder_none)
+        val nextLabel = current?.let { state ->
+            viewModel.formatNextOccurrence(state.nextOccurrence) ?: noneLabel
+        }
+        if (nextLabel != null) {
+            Text(
+                text = stringResource(SettingsR.string.settings_reminder_next) + ": " + nextLabel,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        current?.let { state ->
+            if (state.enabledCount > 0) {
+                Text(
+                    text = stringResource(
+                        SettingsR.string.settings_reminder_active_count_format,
+                        state.enabledCount,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (state.missedLastFire) {
+                Text(
+                    text = stringResource(SettingsR.string.settings_reminder_missed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        // E.2: contextual request (denied users get the banner above instead).
+        if (current == null || current.notificationsGranted) {
+            TextButton(onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    pendingMessage = PaneMessage.PERMISSION_GRANTED
+                }
+            }) {
+                Text(stringResource(SettingsR.string.settings_notifications_allow))
+            }
+        }
+
+        // E.2: test-fire — posts through the same OS gating as real reminders.
+        TextButton(onClick = {
+            pendingMessage = if (viewModel.sendTestReminder() == TestReminderResult.POSTED) {
+                PaneMessage.TEST_POSTED
+            } else {
+                PaneMessage.TEST_DENIED
+            }
+        }) {
+            Text(stringResource(SettingsR.string.settings_reminder_test))
+        }
+
+        // E.3: repair a broken worker chain (self-healing path).
+        if (current?.missedLastFire == true) {
+            TextButton(onClick = {
+                viewModel.repairReminderChains { repaired ->
+                    pendingMessage = PaneMessage.REPAIRED(repaired)
+                }
+            }) {
+                Text(stringResource(SettingsR.string.settings_reminder_repair))
+            }
+        }
+        current?.let { state ->
+            if (state.enabledCount == 0 && !state.missedLastFire) {
+                Text(
+                    text = stringResource(SettingsR.string.settings_reminder_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    // Local host for the pane's own snackbars (nested Scaffold would double-pad).
+    SnackbarHost(hostState = snackbarHostState)
+}
+
+/** Which snackbar the pane should show; resolved to text in composition. */
+private sealed interface PaneMessage {
+    data object PERMISSION_GRANTED : PaneMessage
+    data object PERMISSION_DENIED : PaneMessage
+    data object TEST_POSTED : PaneMessage
+    data object TEST_DENIED : PaneMessage
+    data class REPAIRED(val count: Int) : PaneMessage
 }
 
 /** Privacy screen (F13/§7.2): honest, static statements — nothing leaves the device. */

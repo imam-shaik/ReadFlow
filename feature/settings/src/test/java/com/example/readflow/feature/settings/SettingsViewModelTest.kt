@@ -6,12 +6,22 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.data.backup.BackupPreview
 import com.example.readflow.data.backup.RestoreMode
 import com.example.readflow.data.backup.RestoreResult
+import com.example.readflow.data.notifications.TestReminderSender
+import com.example.readflow.data.repository.GoalReminderScheduler
+import com.example.readflow.data.repository.ReminderChainRepairer
+import com.example.readflow.data.repository.ReminderHealthProvider
+import com.example.readflow.data.repository.ReminderHealthSource
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.TypographyValues
 import com.example.readflow.model.AppError
 import com.example.readflow.ui.theme.ReaderTheme
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -83,16 +93,74 @@ class SettingsViewModelTest {
         }
     }
 
+    /** Records test-reminder sends; controllable OS-gating outcome. */
+    private class FakeNotifier : com.example.readflow.data.notifications.TestReminderSender {
+        var granted = true
+        var sends = 0
+
+        override fun sendTestReminder(): Boolean {
+            sends++
+            return granted
+        }
+    }
+
+    /** Controllable health source (same fake shape as the core/data suite). */
+    private class FakeHealthSource : ReminderHealthSource {
+        val schedules = mutableMapOf<String, MutableStateFlow<Long?>>()
+
+        override fun observeNextScheduledMillis(reminderId: String): Flow<Long?> =
+            schedules.getOrPut(reminderId) { MutableStateFlow(null) }
+    }
+
+    /** Recording scheduler for the repair path. */
+    private class RecordingScheduler : GoalReminderScheduler {
+        var scheduledCount = 0
+
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+            scheduledCount++
+        }
+
+        override fun cancel(reminderId: String) = Unit
+    }
+
     private lateinit var repository: SettingsRepository
     private lateinit var viewModel: SettingsViewModel
     private val gateway = RecordingGateway()
+    private val notifier = FakeNotifier()
+    private val scheduler = RecordingScheduler()
 
     @Before
     fun setUp() {
         Dispatchers.setMain(mainDispatcher)
         val context = ApplicationProvider.getApplicationContext<Context>()
         repository = SettingsRepository(context)
-        viewModel = SettingsViewModel(repository, gateway)
+        val healthProvider = ReminderHealthProvider(
+            com.example.readflow.data.repository.ReminderRepository(
+                androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.readflow.data.local.ReadFlowDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
+                    .reminderDao(),
+            ),
+            FakeHealthSource(),
+            context,
+        )
+        viewModel = SettingsViewModel(
+            repository = repository,
+            backup = gateway,
+            notifier = notifier,
+            repairer = ReminderChainRepairer(
+                com.example.readflow.data.repository.ReminderRepository(
+                    androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.readflow.data.local.ReadFlowDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .build()
+                        .reminderDao(),
+                ),
+                scheduler,
+            ),
+            healthProvider = healthProvider,
+            clock = Clock.fixed(Instant.ofEpochMilli(1_790_000_000_000L), ZoneId.of("UTC")),
+            appPackage = context.packageName,
+        )
     }
 
     @After
@@ -309,6 +377,66 @@ class SettingsViewModelTest {
         repository.setReaderTheme(ReaderTheme.SEPIA.name)
 
         assertEquals(ReaderTheme.SEPIA.name, repository.settings.first().readerTheme)
+    }
+
+    // -- E.2/E.3 reminder health & test-fire -------------------------------------
+
+    @Test
+    fun sendTestReminder_posted_whenSenderConfirms() = runTest {
+        notifier.granted = true
+
+        assertEquals(TestReminderResult.POSTED, viewModel.sendTestReminder())
+        assertEquals(1, notifier.sends)
+    }
+
+    @Test
+    fun sendTestReminder_suppressed_whenOsWouldBlock() = runTest {
+        notifier.granted = false
+
+        assertEquals(TestReminderResult.SUPPRESSED, viewModel.sendTestReminder())
+    }
+
+    @Test
+    fun repairReminderChains_reportsRepairedCount() = runTest {
+        var reported = -1
+
+        viewModel.repairReminderChains { reported = it }
+
+        // The repair launch finishes on Room's executors (real time); the VM's
+        // Main dispatcher is virtual here, so wait on a real dispatcher.
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (reported == -1 && System.currentTimeMillis() < deadline) {
+                kotlinx.coroutines.delay(25)
+            }
+        }
+
+        org.junit.Assert.assertEquals(0, reported)
+        org.junit.Assert.assertEquals(0, scheduler.scheduledCount)
+    }
+
+    @Test
+    fun formatNextOccurrence_matchesFormatterInClockZone() {
+        val instant = Instant.ofEpochMilli(1_790_000_000_000L)
+
+        val formatted = viewModel.formatNextOccurrence(instant)
+
+        val expected = java.time.ZonedDateTime.ofInstant(instant, ZoneId.of("UTC"))
+            .format(java.time.format.DateTimeFormatter.ofPattern("EEE dd.MM. HH:mm"))
+        assertEquals(expected, formatted)
+    }
+
+    @Test
+    fun formatNextOccurrence_nullStaysNull() {
+        assertNull(viewModel.formatNextOccurrence(null))
+    }
+
+    @Test
+    fun notificationSettingsIntent_targetsAppNotificationSettings() {
+        assertEquals(
+            android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            viewModel.notificationSettingsIntent.action,
+        )
     }
 
     private fun fakeUri(spec: String): Uri = Uri.parse(spec)

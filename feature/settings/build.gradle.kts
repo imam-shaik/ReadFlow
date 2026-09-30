@@ -47,6 +47,9 @@ dependencies {
     // SettingsViewModel tests run the real repository stack on Robolectric DataStore.
     testImplementation(libs.robolectric)
     testImplementation(libs.test.ext.junit)
+    // Reminder-health tests build the real ReminderRepository over in-memory Room.
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.room.ktx)
 }
 android {
     testOptions {

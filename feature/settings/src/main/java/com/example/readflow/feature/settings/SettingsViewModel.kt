@@ -7,6 +7,10 @@ import com.example.readflow.data.backup.BackupManager
 import com.example.readflow.data.backup.BackupPreview
 import com.example.readflow.data.backup.RestoreMode
 import com.example.readflow.data.backup.RestoreResult
+import com.example.readflow.data.notifications.TestReminderSender
+import com.example.readflow.data.repository.ReminderChainRepairer
+import com.example.readflow.data.repository.ReminderHealth
+import com.example.readflow.data.repository.ReminderHealthProvider
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.TypographyValues
 import dagger.Binds
@@ -14,6 +18,10 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.components.ViewModelComponent
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +48,11 @@ interface BackupGateway {
 class SettingsViewModel @Inject constructor(
     private val repository: SettingsRepository,
     private val backup: BackupGateway,
+    private val notifier: TestReminderSender,
+    private val repairer: ReminderChainRepairer,
+    healthProvider: ReminderHealthProvider,
+    private val clock: Clock,
+    @com.example.readflow.data.di.ApplicationId private val appPackage: String,
 ) : ViewModel() {
 
     val settings: StateFlow<SettingsRepository.AppSettings> =
@@ -166,6 +179,44 @@ class SettingsViewModel @Inject constructor(
         val IO: Int = R.string.backup_error_io
     }
 
+    // -- E.2/E.3 reminder health (F12.3/F12.5) ---------------------------------
+
+    /** Live reminder health; null until the first emission (pane shows a dash). */
+    val reminderHealth: StateFlow<ReminderHealth?> = healthProvider.observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(HEALTH_HOLD_MILLIS), null)
+
+    /**
+     * OS settings deep link (`ACTION_SETTINGS`) — the denied banner routes the
+     * user to the exact app notification settings screen on API 26+.
+     */
+    val notificationSettingsIntent = android.content.Intent(
+        android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+    ).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, appPackage)
+
+    /**
+     * E.2: fires one plainly-labelled test notification on the reminders
+     * channel. Returns what the UI should report — posted, or suppressed by
+     * the OS (permission denied / notifications off).
+     */
+    fun sendTestReminder(): TestReminderResult =
+        if (notifier.sendTestReminder()) {
+            TestReminderResult.POSTED
+        } else {
+            TestReminderResult.SUPPRESSED
+        }
+
+    /** E.3: re-books the worker chain for every enabled reminder. */
+    fun repairReminderChains(onRepaired: (Int) -> Unit) {
+        viewModelScope.launch { onRepaired(repairer.rescheduleAll()) }
+    }
+
+    /** Human date/time for the next occurrence (pane row; dash when null). */
+    fun formatNextOccurrence(occurrence: java.time.Instant?): String? {
+        occurrence ?: return null
+        return ZonedDateTime.ofInstant(occurrence, clock.zone)
+            .format(DateTimeFormatter.ofPattern(NEXT_OCCURRENCE_PATTERN))
+    }
+
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch { block() }
     }
@@ -173,8 +224,17 @@ class SettingsViewModel @Inject constructor(
     private companion object {
         /** WhileSubscribed hold: outlives rotation, releases on back-out. */
         const val SETTINGS_HOLD_MILLIS = 5_000L
+
+        /** Reminder-health hold (pane is usually the only collector). */
+        const val HEALTH_HOLD_MILLIS = 5_000L
+
+        /** "Sat 03.10. 20:00" — compact next-occurrence format for the pane row. */
+        const val NEXT_OCCURRENCE_PATTERN = "EEE dd.MM. HH:mm"
     }
 }
+
+/** Outcome of the E.2 test-reminder button. */
+enum class TestReminderResult { POSTED, SUPPRESSED }
 
 /** Backup flow state machine — every user-visible phase and failure is a type. */
 sealed interface BackupUiState {

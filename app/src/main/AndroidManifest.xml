@@ -60,6 +60,16 @@
                 <data android:mimeType="application/msword" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+
+            <!-- E.1/F12.4 deep links: notification taps land on the exact book.
+                 Keep scheme/host in sync with com.example.readflow.data.DeepLinks. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="readflow" />
+                <data android:host="book" />
+            </intent-filter>
         </activity>
 
         <!-- F12.4 notification actions (snooze/skip): explicitly-intent-only;

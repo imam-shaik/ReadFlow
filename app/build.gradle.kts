@@ -44,6 +44,14 @@ android {
         // Readium 3.3.0 is pending ADR-001 evaluation of 3.4.0. Not staleness bugs.
         disable += "NewerVersionAvailable"
     }
+
+    testOptions {
+        unitTests {
+            // Robolectric: tests must see the real merged manifest (deep-link
+            // intent filters) and app resources.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -85,6 +93,9 @@ dependencies {
     ksp(libs.hilt.androidx.compiler)
 
     testImplementation(libs.junit)
+    // E.1: Robolectric resolves the merged manifest for the deep-link filter test.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
     androidTestImplementation(libs.test.ext.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
