@@ -1,6 +1,7 @@
 package com.example.readflow.data.local
 
 import androidx.room.testing.MigrationTestHelper
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -9,10 +10,11 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * WS-5.2 migration harness (instrumented — needs a device or emulator; the
- * current machine is disk-blocked for emulator images). Schema v1 is created
- * from the exported JSON, migrated with [ReadFlowDatabase.MIGRATION_1_2] and
- * validated against v2. Newer migrations slot in below as additional cases.
+ * WS-5.2 migration harness (instrumented — device/emulator or CI). Every step
+ * (1→2, 2→3, 3→4) plus the full 1→4 chain is exercised against the exported
+ * schema JSONs; [MigrationTestHelper.runMigrationsAndValidate] checks the
+ * migrated DDL exactly, and each case asserts the data-side defaults the
+ * `ALTER TABLE ... DEFAULT` clauses hand to pre-existing rows.
  */
 class MigrationTest {
 
@@ -22,10 +24,16 @@ class MigrationTest {
         ReadFlowDatabase::class.java,
     )
 
+    /** Wipes any previous run's file so CI re-runs start from a clean schema. */
+    private fun freshDatabase(name: String, version: Int): SupportSQLiteDatabase {
+        InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(name)
+        return helper.createDatabase(name, version)
+    }
+
     @Test
     fun migrate1To2_keepsBookRowsAndAddsIndexProgress() = runTest {
-        val dbName = "migration-test.db"
-        helper.createDatabase(dbName, 1).use { v1 ->
+        val dbName = "migration-test-1-2.db"
+        freshDatabase(dbName, 1).use { v1 ->
             v1.execSQL(
                 """
                 INSERT INTO books (
@@ -49,6 +57,98 @@ class MigrationTest {
             // New v2 columns default to NULL for pre-existing rows (no back-fill needed).
             assertTrue(c.isNull(3))
             assertTrue(c.isNull(4))
+        }
+    }
+
+    @Test
+    fun migrate2To3_keepsGoalRows_andDefaultsPauseColumns() = runTest {
+        val dbName = "migration-test-2-3.db"
+        freshDatabase(dbName, 2).use { v2 ->
+            v2.execSQL(
+                """
+                INSERT INTO goals (
+                    id, bookId, startDate, targetDate, targetDays, readingDaysMask,
+                    startPage, minutesPerDay, status, createdAt
+                ) VALUES (
+                    'g1', 'b1', '2026-01-01', NULL, 10, 127,
+                    0, 30, 'ACTIVE', 1000
+                )
+                """.trimIndent(),
+            )
+        }
+        val v3 = helper.runMigrationsAndValidate(dbName, 3, true, ReadFlowDatabase.MIGRATION_2_3)
+        v3.query("SELECT pausedAt, pausedDays FROM goals WHERE id = 'g1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertTrue("pausedAt defaults to NULL (active goal)", c.isNull(0))
+            assertEquals("pausedDays defaults to 0", 0, c.getInt(1))
+        }
+    }
+
+    @Test
+    fun migrate3To4_keepsBookRows_andDefaultsSoftDeleteColumns() = runTest {
+        val dbName = "migration-test-3-4.db"
+        freshDatabase(dbName, 3).use { v3 ->
+            v3.execSQL(
+                """
+                INSERT INTO books (
+                    id, title, author, format, sha256, sizeBytes, storedPath, readablePath,
+                    coverPath, totalPages, totalWords, status, favorite, importedAt,
+                    lastOpenedAt, languageTag, indexState, indexProgress, indexProgressTotal
+                ) VALUES (
+                    'b3', 'v3 Book', NULL, 'PDF', 'hash-b3', 456, '/b3.pdf', NULL,
+                    NULL, 10, 1000, 'READING', 0, 2000,
+                    NULL, NULL, 'READY', 5, 99
+                )
+                """.trimIndent(),
+            )
+        }
+        val v4 = helper.runMigrationsAndValidate(dbName, 4, true, ReadFlowDatabase.MIGRATION_3_4)
+        v4.query("SELECT title, indexProgress, deletedAt, purgeNotes FROM books WHERE id = 'b3'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("v3 Book", c.getString(0))
+            assertEquals(5, c.getInt(1))
+            assertTrue("deletedAt defaults to NULL (live book)", c.isNull(2))
+            assertEquals("purgeNotes defaults to true", 1, c.getInt(3))
+        }
+    }
+
+    @Test
+    fun migrate1To4_fullChain_keepsBooks_andAppliesEveryStep() = runTest {
+        val dbName = "migration-test-1-4.db"
+        freshDatabase(dbName, 1).use { v1 ->
+            v1.execSQL(
+                """
+                INSERT INTO books (
+                    id, title, author, format, sha256, sizeBytes, storedPath, readablePath,
+                    coverPath, totalPages, totalWords, status, favorite, importedAt,
+                    lastOpenedAt, languageTag, indexState
+                ) VALUES (
+                    'b1', 'Old Title', NULL, 'PDF', 'hash-b1', 123, '/b1.pdf', NULL,
+                    NULL, 42, 4200, 'READING', 0, 1000,
+                    NULL, NULL, 'READY'
+                )
+                """.trimIndent(),
+            )
+        }
+        val v4 = helper.runMigrationsAndValidate(
+            dbName,
+            4,
+            true,
+            ReadFlowDatabase.MIGRATION_1_2,
+            ReadFlowDatabase.MIGRATION_2_3,
+            ReadFlowDatabase.MIGRATION_3_4,
+        )
+        v4.query(
+            "SELECT title, totalPages, indexProgress, indexProgressTotal, deletedAt, purgeNotes " +
+                "FROM books WHERE id = 'b1'",
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Old Title", c.getString(0))
+            assertEquals(42, c.getInt(1))
+            assertTrue(c.isNull(2))
+            assertTrue(c.isNull(3))
+            assertTrue("v4 soft-delete column added as NULL", c.isNull(4))
+            assertEquals(1, c.getInt(5))
         }
     }
 }

@@ -29,6 +29,11 @@ jobs:
       - name: Build + unit tests + lint
         run: ./gradlew assembleDebug testDebugUnitTest lint --console=plain --no-daemon
 
+      # RP-004 (WS-5.2): the instrumented migration harness must compile on
+      # every push — it only *runs* on a device/emulator, so package it here.
+      - name: Compile instrumented migration tests
+        run: ./gradlew :core:data:assembleAndroidTest --console=plain --no-daemon
+
       # MP-1.3: feature/core:ui must never depend on concrete engines (§4.2, N6).
       - name: Module dependency rules
         run: ./gradlew checkModuleDependencies --console=plain

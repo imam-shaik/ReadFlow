@@ -124,3 +124,41 @@ both layers work. Restored.
 
 **Known gaps.** The free-space path can't be simulated (real `usableSpace`);
 guarded by review + the `minFreeBytes=1` exercise of the check itself.
+
+### RP-004 — migration tests compile + full step coverage (HIGH) — DONE 2026-10-01
+
+**Finding.** `core:data` declared an instrumented migration test but had **no**
+`androidTestImplementation` dependencies and no `testInstrumentationRunner` —
+`MigrationTest.kt` couldn't compile or run. Coverage also stopped at v1→v2 of a
+v4 database (MIGRATION_2_3, MIGRATION_3_4 untested).
+
+**Fix.**
+- `gradle/libs.versions.toml`: `test-runner` = `androidx.test:runner:1.7.0` —
+  latest stable **verified** from Google's official maven group-index
+  (`dl.google.com/dl/android/maven2/androidx/test/group-index.xml`); pairs with
+  the pinned `testExtJunit` 1.3.0 (whose POM pulls monitor 1.8.0).
+- `core/data/build.gradle.kts`: `testInstrumentationRunner =
+  androidx.test.runner.AndroidJUnitRunner` + `androidTestImplementation` for
+  junit, test-ext-junit, test-runner, room-testing, coroutines-test (all
+  already-pinned catalog entries).
+- `MigrationTest.kt`: 4 cases now — 1→2 (existing), 2→3 (goals keep rows;
+  `pausedAt` NULL / `pausedDays` 0 defaults), 3→4 (books keep rows incl. index
+  progress; `deletedAt` NULL / `purgeNotes` 1 defaults), and the full 1→4
+  chain with all three migrations. Each `createDatabase` wipes the previous
+  run's file (CI re-runs). APIs confirmed against the actual room-testing
+  2.8.5 AAR bytecode (`javap`), not assumed.
+- `ci.yml`: new step `./gradlew :core:data:assembleAndroidTest` so the
+  instrumented harness can never rot unnoticed.
+
+**Commands + results**
+- `:core:data:assembleAndroidTest` → `BUILD SUCCESSFUL`;
+  `data-debug-androidTest.apk` produced; packaged manifest carries
+  `android:name="androidx.test.runner.AndroidJUnitRunner"`.
+- `:core:data:testDebugUnitTest` (unchanged unit suites still green) →
+  `BUILD SUCCESSFUL`.
+
+**Known gaps.** No device/emulator on this machine (`adb devices` empty; the
+audit already noted emulator images are disk-blocked) — the 4 instrumented
+tests are compiled and packaged but **not executed** here; CI/device run is
+the execution gate. `check`-level guard for other modules' androidTest deps is
+out of this phase (only `core:data` has androidTest sources).

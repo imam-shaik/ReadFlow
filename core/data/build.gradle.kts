@@ -11,6 +11,8 @@ android {
 
     defaultConfig {
         minSdk = 28
+        // RP-004: instrumented migration tests need the JUnit4 runner.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -74,4 +76,12 @@ dependencies {
     testImplementation(libs.work.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.test.ext.junit)
+
+    // RP-004: instrumented migration harness (WS-5.2) — compile + package here,
+    // execute on a device/CI runner.
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.test.ext.junit)
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.room.testing)
+    androidTestImplementation(libs.coroutines.test)
 }
