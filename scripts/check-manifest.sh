@@ -38,7 +38,20 @@ for permission in "${FORBIDDEN[@]}"; do
   fi
 done
 
+# Permissions the app is REQUIRED to hold (ADR-002): dropping one silently
+# breaks shipped behaviour (reminders die on reboot / can't post on API 33+).
+REQUIRED=(
+  "android.permission.POST_NOTIFICATIONS"
+  "android.permission.RECEIVE_BOOT_COMPLETED"
+)
+for permission in "${REQUIRED[@]}"; do
+  if ! grep -q "android:name=\"$permission\"" "$MANIFEST"; then
+    echo "MISSING REQUIRED PERMISSION in merged $VARIANT manifest: $permission (ADR-002)" >&2
+    FAILED=1
+  fi
+done
+
 if [ "$FAILED" -eq 0 ]; then
-  echo "Manifest guard OK: no forbidden permissions in $MANIFEST"
+  echo "Manifest guard OK: no forbidden permissions, all required present in $MANIFEST"
 fi
 exit "$FAILED"

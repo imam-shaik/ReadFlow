@@ -256,3 +256,56 @@ restored → 3/3 green.
 noted above); asserting channel creation end-to-end would need an app-module
 Robolectric test of `ReadFlowApplication.onCreate` — the constants + strings
 are compile-checked here.
+
+### RP-007 — boot re-arm: explicit permission + receiver test (HIGH) — DONE 2026-10-01
+
+**Finding + investigation.** The app source never declared
+`RECEIVE_BOOT_COMPLETED` although `ReminderRescheduleReceiver` filters for
+`BOOT_COMPLETED`. Deeper investigation (unzip of `work-runtime-2.12.0.aar`) showed
+the permission was **already present in the merged manifest, but only transitively**
+— work-runtime declares it for WorkManager's own internal receiver. So no runtime
+break existed *today*, but ReadFlow's F12.5 re-arm silently depended on a library
+manifest detail. TIME/TIMEZONE actions need no permission (protected broadcasts).
+
+**Fix.**
+- `app/src/main/AndroidManifest.xml`: explicit `<uses-permission
+  android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>` with a comment
+  stating the transitive situation (ADR-002 addendum).
+- `docs/decisions/ADR-002-post-notifications.md`: addendum records the truthful
+  Context (transitive provision found, explicit declaration chosen), decision,
+  alternatives (including "rely on work-runtime" — rejected), consequences.
+- `scripts/check-manifest.sh`: new `REQUIRED` list (`POST_NOTIFICATIONS`,
+  `RECEIVE_BOOT_COMPLETED`) — the guard now fails CI if either disappears from
+  the merged manifest (the forbidden-permission loop is unchanged).
+
+**Test evidence** (`ReminderRescheduleReceiverTest`, 3 tests, Robolectric):
+- `bootCompleted_rearmsEnabledReminder_andSkipsDisabled` — enabled reminder's
+  unique work appears (poll ≤5 s; receiver runs `goAsync()` + `Dispatchers.IO`),
+  disabled reminder stays unenqueued.
+- `timezoneChange_rearmsEnabledReminder` — `TIMEZONE_CHANGED` recomputes the slot.
+- `unrelatedAction_doesNotRearmAnything` — foreign action enqueues nothing.
+- Hilt note: the generated `onReceive` injects first and requires an
+  `@HiltAndroidApp` app, which Robolectric doesn't provide; the test pre-sets the
+  generated `injected` flag via reflection and assigns the `@Inject` fields
+  directly — subject under test is the re-arm logic, not Hilt wiring (no new
+  dependency added; comment in the test explains).
+
+**Mutation check:** action guard removed from `onReceive` → exactly
+`unrelatedAction_doesNotRearmAnything FAILED` (1/3); restored → 3/3 green.
+Guard negative check: synthetic manifest without the permission → `WOULD_FAIL_GUARD`;
+real merged manifest → `Manifest guard OK`.
+
+**Commands + results**
+- `.\gradlew.bat :core:data:testDebugUnitTest --tests "*ReminderRescheduleReceiverTest*"`
+  → `tests="3" failures="0"`; mutation run → `3 tests completed, 1 failed` (expected).
+- `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug :app:assembleDebug :app:lintDebug`
+  → `BUILD SUCCESSFUL`.
+- `bash scripts/check-manifest.sh debug` (via Git Bash) → `Manifest guard OK: no
+  forbidden permissions, all required present`, exit 0; merged manifest shows both
+  ADR-002 permissions.
+
+**Known gaps.** Actual system delivery of `TIME_SET`/`TIMEZONE_CHANGED`/reboot
+broadcasts can't be integration-tested without a device/emulator (same gate as
+RP-004) — the manifest registration + receiver logic are covered here. The
+`REQUIRED` guard can only fire once *both* the app declaration and work-runtime's
+contribution are gone; its logic was verified against a synthetic manifest.

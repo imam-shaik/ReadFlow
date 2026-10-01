@@ -6,6 +6,13 @@
          Justified in docs/decisions/ADR-002; nothing else is notified and nothing leaves the device. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- RECEIVE_BOOT_COMPLETED: required for F12.5 — without it the system never
+         delivers BOOT_COMPLETED. Currently also present transitively via
+         work-runtime, but this app's receiver must not depend on a library's
+         manifest detail (ADR-002 addendum). The receiving
+         ReminderRescheduleReceiver is not exported and only re-arms WorkManager work. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name=".ReadFlowApplication"
         android:allowBackup="true"
