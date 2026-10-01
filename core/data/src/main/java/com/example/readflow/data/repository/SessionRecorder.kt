@@ -41,7 +41,6 @@ class SessionRecorder @Inject constructor(
         val startedAt: Long,
         val localDate: String,
         val zoneId: String,
-        var lastNanos: Long,
         var accumulatedMs: Long,
         var pagesSinceFlush: Int,
         var pagesTotal: Int,
@@ -78,7 +77,6 @@ class SessionRecorder @Inject constructor(
             startedAt = now,
             localDate = GoalEngine.dayKey(today),
             zoneId = ZoneId.systemDefault().id,
-            lastNanos = System.nanoTime(),
             accumulatedMs = 0,
             pagesSinceFlush = 0,
             pagesTotal = 0,
@@ -174,12 +172,15 @@ class SessionRecorder @Inject constructor(
 
     private suspend fun flushLocked(): Written {
         val session = active ?: return Written(0, 0)
-        val now = System.nanoTime()
-        session.lastNanos = now
+        // Clock domain: the ledger stores epoch milliseconds (start/onActivity
+        // both use System.currentTimeMillis), so the flush horizon MUST be the
+        // same domain — nanoTime (uptime, same epoch-free origin) would land
+        // far before the frontier and credit nothing (RP-001).
+        val now = System.currentTimeMillis()
         // F10: settle the idle-paused active-time ledger — active time is the
         // union of [interaction, interaction + IDLE_TIMEOUT_MS) windows, so
         // wall-clock absence and flush cadence never inflate the count.
-        val (updatedLedger, activeDeltaMs) = ledger.creditUntil(now / 1_000_000L)
+        val (updatedLedger, activeDeltaMs) = ledger.creditUntil(now)
         ledger = updatedLedger
         val deltaMs = activeDeltaMs
         session.accumulatedMs += deltaMs
