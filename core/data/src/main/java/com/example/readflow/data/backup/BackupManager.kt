@@ -169,27 +169,50 @@ class BackupManager @Inject constructor(
 
     /**
      * Second import stage: applies a previously inspected archive. REPLACE wipes
-     * and restores the database in one transaction (backup → wipe → restore AC);
-     * MERGE upserts rows over the existing data without deleting anything.
-     * Settings are restored typed; staged media is published into the live dir
-     * here (RP-010) and annotation paths are remapped to this device's storage.
+     * and restores the database in one transaction (backup → wipe → restore AC)
+     * and then deletes the files its purge orphaned — except those a restored
+     * row still references, and never outside app-private storage (RP-011, N3);
+     * MERGE upserts rows over the existing data without deleting anything, and a
+     * sha256 collision keeps this device's file bindings (storedPath/
+     * readablePath/coverPath are device-local, RP-011). Settings are restored
+     * typed; staged media is published into the live dir here (RP-010) and
+     * annotation paths are remapped to this device's storage.
      */
     suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult =
         withContext(ioDispatcher) {
             val export = json.decodeFromString<DatabaseExport>(preview.databaseJson)
             val annotations = export.annotations.map { it.withRemappedMedia() }
-            val result = database.withTransaction {
+            val (result, stalePaths) = database.withTransaction {
                 // RP-009 (F13 MERGE): reconcile sha256 collisions first — the same
                 // document adopts the LOCAL id, so the unique index never fires and
                 // every dependent table remaps with it. REPLACE purges first,
-                // so no collisions can exist there.
+                // so no collisions can exist there. Read the live rows once,
+                // before any purge: id reconciliation AND the RP-011 stale-file
+                // set both need them as they were.
+                val localBooks = backupDao.allBooks()
                 val idMap = if (mode == RestoreMode.MERGE) {
-                    reconcileBookIds(export.books, backupDao.allBooks())
+                    reconcileBookIds(export.books, localBooks)
                 } else {
                     emptyMap()
                 }
+                val existingById = localBooks.associateBy { it.id }
                 fun remapBookId(id: String) = idMap[id] ?: id
-                val books = export.books.map { it.copy(id = remapBookId(it.id)) }
+                val books = export.books.map { incoming ->
+                    val local = idMap[incoming.id]?.let { existingById[it] }
+                    val row = incoming.copy(id = remapBookId(incoming.id))
+                    if (local == null) {
+                        row
+                    } else {
+                        // RP-011: path fields are device-local bindings — a
+                        // same-document merge keeps THIS device's files, never
+                        // the exporting device's paths (which don't exist here).
+                        row.copy(
+                            storedPath = local.storedPath,
+                            readablePath = local.readablePath,
+                            coverPath = local.coverPath,
+                        )
+                    }
+                }
                 val positions = export.positions.map { it.copy(bookId = remapBookId(it.bookId)) }
                 val remappedAnnotations = annotations.map { it.copy(bookId = remapBookId(it.bookId)) }
                 val sessions = export.sessions.map { it.copy(bookId = remapBookId(it.bookId)) }
@@ -198,10 +221,19 @@ class BackupManager @Inject constructor(
                     it.copy(bookId = it.bookId?.let { bookId -> remapBookId(bookId) })
                 }
                 val collectionBooks = export.collectionBooks.map { it.copy(bookId = remapBookId(it.bookId)) }
-                val existingById = if (mode == RestoreMode.MERGE) {
-                    backupDao.allBooks().associateBy { it.id }
+
+                // RP-011 (REPLACE): files the purge will orphan — read before it —
+                // minus every file a restored row still references.
+                val stalePaths = if (mode == RestoreMode.REPLACE) {
+                    val purged = localBooks.flatMap {
+                        listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
+                    } + backupDao.allAnnotations().mapNotNull { it.mediaPath }
+                    val kept = books.flatMap {
+                        listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
+                    } + remappedAnnotations.mapNotNull { it.mediaPath }
+                    purged.toSet() - kept.toSet()
                 } else {
-                    emptyMap()
+                    emptySet()
                 }
 
                 if (mode == RestoreMode.REPLACE) {
@@ -232,10 +264,11 @@ class BackupManager @Inject constructor(
                         RestoreMode.REPLACE -> books.size
                         RestoreMode.MERGE -> books.count { existingById[it.id] != it }
                     },
-                )
+                ) to stalePaths
             }
             preview.settings?.let { settingsRepository.restoreSettings(it) }
             applyStagedMedia()
+            deleteOwnedFiles(stalePaths)
             clearStaging()
             result
         }
@@ -275,6 +308,21 @@ class BackupManager @Inject constructor(
         File(context.cacheDir, RESTORE_DATABASE_FILE).delete()
         File(context.cacheDir, RESTORE_SETTINGS_FILE).delete()
         File(context.cacheDir, RESTORE_MEDIA_DIR).deleteRecursively()
+    }
+
+    /**
+     * RP-011: deletes files whose rows a REPLACE purge orphaned. Two guards:
+     * the set already excludes everything a restored row references, and only
+     * canonical paths inside app-private filesDir are followed (N3 — a row can
+     * point anywhere, deletion must not).
+     */
+    private fun deleteOwnedFiles(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        val root = runCatching { context.filesDir.canonicalFile.path }.getOrNull() ?: return
+        paths.forEach { path ->
+            val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return@forEach
+            if (file.path.startsWith(root + File.separator)) runCatching { file.delete() }
+        }
     }
 
     private fun appVersion(): String? =

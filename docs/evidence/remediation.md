@@ -504,3 +504,63 @@ inspect/discard — they live in app-private `cacheDir` (OS-clearable, no
 user-visible impact). `withRemappedMedia()` still splits on `'/'` only —
 correct on Android (always `/` in stored paths); `referencedMediaNames` uses
 `File.name` to be separator-safe on this test host.
+
+### RP-011 — REPLACE purge now deletes orphaned files (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `restore(REPLACE)` purged every row but left the
+files behind: book copies (`storedPath`), covers, converted caches
+(`readablePath`) and annotation media stayed on disk forever — `StorageSweeper`
+only age-gates `booksDir` (and only after an hour), never thumbnails/annotations/
+converted. Red: `AssertionError: purged book file deleted` (file still present).
+A second, interlocking defect surfaced while building the stale set: a MERGE
+sha256 collision (RP-009) applied the *exporting* device's `storedPath`/
+`coverPath` over the local row — paths that don't exist on this device
+(`expected:<[...files\books\local-1.pdf]> but was:<[/data/user/0/other.device/
+files/books/remote-1.pdf]>`) — the row then pointed nowhere, leaving the local
+copy unreferenced for `StorageSweeper` to delete an hour later, with a broken
+book in between.
+
+**Fix** (`BackupManager.restore()`).
+- Live rows read **once**, before any purge: they feed id reconciliation
+  (RP-009) and the stale-file set.
+- Collision rows (MERGE, id remapped) now keep the **local row's device-local
+  bindings** — `storedPath`, `readablePath`, `coverPath` — while content fields
+  (title/status/…) still come from the backup. Same-document merge therefore
+  keeps this device's files openable; foreign paths are never written.
+- REPLACE computes `stalePaths = (purged book paths + purged media paths) −
+  (restored book paths + restored media paths)` inside the transaction, returns
+  it with the `RestoreResult`, and deletes **after** the transaction commits
+  (failed restore ⇒ nothing deleted) via `deleteOwnedFiles()`.
+- `deleteOwnedFiles` guard (N3): canonicalised path must live under
+  `context.filesDir` + separator — a row may point anywhere (foreign restore,
+  corruption), deletion must not follow it out of app-private storage. Best
+  effort (`runCatching`), files only.
+
+**Test evidence** (`BackupManagerTest`, 11 tests; 3 new):
+- `replace_deletesPurgedFiles_keepsIncomingReferenced` — RED first
+  (`purged book file deleted`), green: stale book/cover/media gone, the file a
+  restored row references survives, `b2` row present.
+- `merge_collision_keepsDeviceLocalFileBindings` — RED first (foreign path
+  applied), green: title applied, local `storedPath`/`coverPath` kept, file
+  survives.
+- `replace_neverDeletesFilesOutsideAppPrivateStorage` — row pointing into
+  `cacheDir` survives REPLACE (guard behaviour; green pre-fix by construction).
+- Mutations (each → exactly 1 failure, then restored):
+  `deleteOwnedFiles(stalePaths)` call removed → REPLACE-file test fails;
+  app-private root check removed → outside-storage test fails
+  (`expected:<[...cache\outside.bin]> but was:… gone`). The path-binding fix
+  was red-verified directly before implementation (no mutation needed).
+
+**Commands + results**
+- `--tests "*BackupManagerTest*"`: red `tests="11" failures="2"` → `11/0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, total
+  `tests=128 failures=0`.
+
+**Known gaps.** A cross-device REPLACE still discards local book files not
+referenced by the backup (spec-intended: REPLACE = become exactly the backup;
+the dialog states destructiveness in full; originals are the user's files, N3).
+Stale-file deletion is best-effort: an undeletable file simply remains for
+`StorageSweeper`. Cover thumbnails for collision rows: local coverPath kept,
+so a re-render isn't triggered — correct (the local cover matches the row).

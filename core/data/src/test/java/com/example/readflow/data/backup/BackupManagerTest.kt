@@ -20,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,16 +61,23 @@ class BackupManagerTest {
         db.close()
     }
 
-    private fun book(id: String, sha: String, title: String) = BookEntity(
+    private fun book(
+        id: String,
+        sha: String,
+        title: String,
+        storedPath: String = "/books/$id.pdf",
+        readablePath: String? = null,
+        coverPath: String? = null,
+    ) = BookEntity(
         id = id,
         title = title,
         author = null,
         format = "PDF",
         sha256 = sha,
         sizeBytes = 1L,
-        storedPath = "/books/$id.pdf",
-        readablePath = null,
-        coverPath = null,
+        storedPath = storedPath,
+        readablePath = readablePath,
+        coverPath = coverPath,
         totalPages = 10,
         totalWords = null,
         status = "READING",
@@ -303,5 +311,79 @@ class BackupManagerTest {
         val snap = manager.snapshot()
 
         assertEquals(listOf("used.png"), snap.mediaNames)
+    }
+
+    @Test
+    fun replace_deletesPurgedFiles_keepsIncomingReferenced() = runTest {
+        val store = FileStore(context)
+        val localBook = File(store.booksDir, "b1.pdf").apply { writeText("OLD") }
+        val localCover = File(store.thumbnailsDir, "b1.png").apply { writeText("COVER") }
+        val localMedia = File(store.annotationsDir, "m1.png").apply { writeText("MEDIA") }
+        db.bookDao().insert(
+            book(id = "b1", sha = "S1", title = "Old", storedPath = localBook.absolutePath, coverPath = localCover.absolutePath),
+        )
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("a1", "b1", mediaPath = localMedia.absolutePath)),
+        )
+        val incomingBook = File(store.booksDir, "b2.pdf").apply { writeText("KEEP") }
+
+        val incoming = previewOf(
+            books = listOf(book(id = "b2", sha = "S2", title = "New", storedPath = incomingBook.absolutePath)),
+        )
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertFalse("purged book file deleted", localBook.exists())
+        assertFalse("purged cover deleted", localCover.exists())
+        assertFalse("purged annotation media deleted", localMedia.exists())
+        assertTrue("incoming-referenced file kept", incomingBook.exists())
+        assertEquals("b2", db.backupDao().allBooks().single().id)
+    }
+
+    @Test
+    fun merge_collision_keepsDeviceLocalFileBindings() = runTest {
+        val store = FileStore(context)
+        val localBook = File(store.booksDir, "local-1.pdf").apply { writeText("LOCAL") }
+        val localCover = File(store.thumbnailsDir, "local-1.png").apply { writeText("COVER") }
+        db.bookDao().insert(
+            book(
+                id = "local-1",
+                sha = "S1",
+                title = "Local",
+                storedPath = localBook.absolutePath,
+                coverPath = localCover.absolutePath,
+            ),
+        )
+
+        val incoming = previewOf(
+            books = listOf(
+                book(
+                    id = "remote-1",
+                    sha = "S1",
+                    title = "Remote",
+                    storedPath = "/data/user/0/other.device/files/books/remote-1.pdf",
+                    coverPath = "/data/user/0/other.device/files/thumbnails/remote-1.png",
+                ),
+            ),
+        )
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        val row = db.backupDao().allBooks().single()
+        assertEquals("title applied", "Remote", row.title)
+        assertEquals("stored path stays local", localBook.absolutePath, row.storedPath)
+        assertEquals("cover path stays local", localCover.absolutePath, row.coverPath)
+        assertTrue("local file survives", localBook.exists())
+    }
+
+    @Test
+    fun replace_neverDeletesFilesOutsideAppPrivateStorage() = runTest {
+        // N3 guard: a row may point anywhere (foreign restore, corruption);
+        // REPLACE must not follow it out of filesDir.
+        val outside = File(context.cacheDir, "outside.bin").apply { writeText("USER") }
+        db.bookDao().insert(book(id = "b1", sha = "S1", title = "Old", storedPath = outside.absolutePath))
+
+        val incoming = previewOf(books = listOf(book(id = "b2", sha = "S2", title = "New")))
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertTrue("file outside filesDir untouched", outside.exists())
     }
 }
