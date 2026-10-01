@@ -35,7 +35,7 @@
 | RP-009 | HIGH | `BackupManager` MERGE silently drops sha256-collision books | Reconcile by `sha256` (reuse local id); count actual changes | `BackupManagerTest` collision | DONE |
 | RP-010 | HIGH | `BackupManager` preview extracts media into live dir; sweep-all export | Stage in temp dir; clean on dismiss; export only referenced media | overwrite/cancel tests | DONE |
 | RP-011 | MED | REPLACE restore purges rows but not files | Delete purged rows' files/covers/converted/media | restore-replace file test | DONE |
-| RP-012 | MED | Restore never re-arms reminders | Call `ReminderChainRepairer.rescheduleAll()` after restore | restore test | TODO |
+| RP-012 | MED | Restore never re-arms reminders | Call `ReminderChainRepairer.rescheduleAll()` after restore | restore test | DONE |
 | RP-013 | MED | `SettingsBackup` carries 11/30 settings | Serialize all fields; drift-failing round-trip test | round-trip test | TODO |
 | RP-014 | MED | `BackupPreview` holds full DB JSON twice in UiState | Keep staged file path | preview test | TODO |
 | RP-015 | MED | `removeBookCompletely` unguarded `File.delete`, no `@Transaction` | Canonical app-private guard + transaction | guard test | TODO |

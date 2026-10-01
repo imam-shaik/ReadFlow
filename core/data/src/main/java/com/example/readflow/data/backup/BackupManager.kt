@@ -15,6 +15,7 @@ import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.data.local.SessionEntity
+import com.example.readflow.data.repository.ReminderChainRepairer
 import com.example.readflow.data.repository.SettingsBackup
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.repository.backupSettings
@@ -55,6 +56,7 @@ class BackupManager @Inject constructor(
     private val backupDao: BackupDao,
     private val fileStore: FileStore,
     private val settingsRepository: SettingsRepository,
+    private val reminderChainRepairer: ReminderChainRepairer,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -175,8 +177,9 @@ class BackupManager @Inject constructor(
      * MERGE upserts rows over the existing data without deleting anything, and a
      * sha256 collision keeps this device's file bindings (storedPath/
      * readablePath/coverPath are device-local, RP-011). Settings are restored
-     * typed; staged media is published into the live dir here (RP-010) and
-     * annotation paths are remapped to this device's storage.
+     * typed; staged media is published into the live dir here (RP-010),
+     * annotation paths are remapped to this device's storage, and enabled
+     * reminder chains are re-booked from the restored rows (RP-012).
      */
     suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult =
         withContext(ioDispatcher) {
@@ -270,6 +273,11 @@ class BackupManager @Inject constructor(
             applyStagedMedia()
             deleteOwnedFiles(stalePaths)
             clearStaging()
+            // RP-012: restored reminder rows outlive their WorkManager chains —
+            // re-book every enabled one from the post-restore state. Best
+            // effort: the restore itself already succeeded, and the E.3 health
+            // provider + Repair action are the safety net if enqueueing fails.
+            runCatching { reminderChainRepairer.rescheduleAll() }
             result
         }
 

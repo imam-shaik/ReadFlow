@@ -564,3 +564,43 @@ the dialog states destructiveness in full; originals are the user's files, N3).
 Stale-file deletion is best-effort: an undeletable file simply remains for
 `StorageSweeper`. Cover thumbnails for collision rows: local coverPath kept,
 so a re-render isn't triggered — correct (the local cover matches the row).
+
+### RP-012 — restore re-arms reminder chains (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `restore()` wrote `reminders` rows but nothing
+re-booked their WorkManager chains: a restored device had reminder rows with
+zero scheduled workers until the user happened to hit E.3 Repair. Red:
+`enabled reminder re-booked after restore expected:<[(510, 3, r1)]> but was:<[]>`.
+
+**Fix.** `BackupManager` now injects `ReminderChainRepairer` (same seam the
+E.3 Repair action and the goal flow use) and calls `rescheduleAll()` as the
+**last** step of `restore()` — after the transaction commits, settings, staged
+media, stale-file deletion and staging cleanup, so it reads the final
+post-restore state (REPLACE and MERGE alike). Best effort (`runCatching`):
+the restore already succeeded at that point; a scheduling failure degrades to
+the existing safety net (health provider flags the chain, Repair re-books),
+never to a false "restore failed".
+
+**Test evidence** (`BackupManagerTest`, 12 tests; 1 new):
+`restore_rebooksEnabledReminderChains` — REPLACE with one enabled reminder
+`(510, 3, r1)` asserts the recording fake received exactly that booking.
+Red before the call existed; mutation (call removed) → exactly that test
+fails (`12 tests completed, 1 failed`); restored → `tests="12" failures="0"`.
+Harness: `RecordingReminderScheduler : GoalReminderScheduler` +
+`ReminderRepository(db.reminderDao())` — no WorkManager needed (seam per
+ADR-003).
+
+**Commands + results**
+- `--tests "*BackupManagerTest*"`: red 1/12 → fix → `12/0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, total
+  `tests=129 failures=0`.
+
+**Known gaps.** Chains for reminders a REPLACE *dropped* are not cancelled by
+this call (rescheduleAll only books existing enabled rows); the orphaned
+worker's reminder lookup finds no row — same tolerance as a user deleting the
+reminder mid-chain. Cancelling on drop would be a follow-up (`GoalReminderScheduler`
+already exposes `cancel`). Pre-existing Kotlin warning
+`@ApplicationContext … applied to the value parameter only` noted during the
+red run — Hilt standard, untouched.

@@ -9,7 +9,11 @@ import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.data.local.SessionEntity
+import com.example.readflow.data.repository.GoalReminderScheduler
+import com.example.readflow.data.repository.ReminderChainRepairer
+import com.example.readflow.data.repository.ReminderRepository
 import com.example.readflow.data.repository.SettingsRepository
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -39,7 +43,22 @@ class BackupManagerTest {
     private lateinit var context: Context
     private lateinit var db: ReadFlowDatabase
     private lateinit var manager: BackupManager
+    private lateinit var scheduler: RecordingReminderScheduler
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Records re-bookings; no Android/WorkManager needed. */
+    private class RecordingReminderScheduler : GoalReminderScheduler {
+        val scheduled = mutableListOf<Triple<Int, Int, String>>()
+        val cancelled = mutableListOf<String>()
+
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+            scheduled += Triple(timeMinutesOfDay, daysMask, reminderId)
+        }
+
+        override fun cancel(reminderId: String) {
+            cancelled += reminderId
+        }
+    }
 
     @Before
     fun setUp() {
@@ -47,12 +66,17 @@ class BackupManagerTest {
         db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        scheduler = RecordingReminderScheduler()
         manager = BackupManager(
             context = context,
             database = db,
             backupDao = db.backupDao(),
             fileStore = FileStore(context),
             settingsRepository = SettingsRepository(context),
+            reminderChainRepairer = ReminderChainRepairer(
+                reminderRepository = ReminderRepository(db.reminderDao()),
+                scheduler = scheduler,
+            ),
         )
     }
 
@@ -147,17 +171,38 @@ class BackupManagerTest {
     private fun liveMediaDir(): File =
         FileStore(context).annotationsDir.also { it.mkdirs() }
 
+    private fun reminder(
+        id: String,
+        timeMinutesOfDay: Int = 480,
+        daysMask: Int = 1,
+        enabled: Boolean = true,
+    ) = ReminderEntity(
+        id = id,
+        goalId = null,
+        bookId = null,
+        timeMinutesOfDay = timeMinutesOfDay,
+        daysMask = daysMask,
+        everyNDays = null,
+        enabled = enabled,
+        preciseTime = false,
+        snoozedUntil = null,
+        skipDate = null,
+        lastFiredAt = null,
+    )
+
     private fun previewOf(
         books: List<BookEntity> = emptyList(),
         positions: List<ReadingPositionEntity> = emptyList(),
         sessions: List<SessionEntity> = emptyList(),
         annotations: List<AnnotationEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList(),
     ): BackupPreview {
         val export = DatabaseExport(
             books = books,
             positions = positions,
             sessions = sessions,
             annotations = annotations,
+            reminders = reminders,
         )
         return BackupPreview(
             createdAt = 1L,
@@ -385,5 +430,19 @@ class BackupManagerTest {
         manager.restore(incoming, RestoreMode.REPLACE)
 
         assertTrue("file outside filesDir untouched", outside.exists())
+    }
+
+    @Test
+    fun restore_rebooksEnabledReminderChains() = runTest {
+        val incoming = previewOf(
+            reminders = listOf(reminder("r1", timeMinutesOfDay = 510, daysMask = 3)),
+        )
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertEquals(
+            "enabled reminder re-booked after restore",
+            listOf(Triple(510, 3, "r1")),
+            scheduler.scheduled,
+        )
     }
 }
