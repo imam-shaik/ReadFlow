@@ -14,6 +14,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.readflow.data.local.BookDao
+import com.example.readflow.data.local.DailyStatDao
 import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReminderDao
@@ -40,6 +41,7 @@ class ReminderWorker @AssistedInject constructor(
     private val scheduler: ReminderScheduler,
     private val readingPositionDao: ReadingPositionDao,
     private val goalDao: GoalDao,
+    private val dailyStatDao: DailyStatDao,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -50,7 +52,10 @@ class ReminderWorker @AssistedInject constructor(
         val today = GoalEngine.today()
         // N8/F12.3: an explicitly skipped day never notifies; max one per day.
         val skippedToday = reminder.skipDate == today.toString()
-        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask) && !skippedToday) {
+        // RP-006/F12.3: a day whose target is already met stays quiet — the
+        // slot is still marked fired and rebooked so the chain survives.
+        val goalMetToday = dailyStatDao.getOnce(GoalEngine.dayKey(today))?.goalMet == true
+        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask) && !skippedToday && !goalMetToday) {
             showNotification(reminderId, reminder.bookId)
         }
         reminderDao.markFired(reminderId, System.currentTimeMillis())

@@ -61,18 +61,36 @@ class ReadFlowApplication : Application(), Configuration.Provider {
 
     private fun createReminderChannel() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel(REMINDER_CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            REMINDER_CHANNEL_ID,
-            getString(com.example.readflow.data.R.string.reminder_channel_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = getString(com.example.readflow.data.R.string.reminder_channel_desc)
+        if (manager.getNotificationChannel(REMINDER_CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    REMINDER_CHANNEL_ID,
+                    getString(com.example.readflow.data.R.string.reminder_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description =
+                        getString(com.example.readflow.data.R.string.reminder_channel_desc)
+                },
+            )
         }
-        manager.createNotificationChannel(channel)
+        // RP-006/F12.3: the spec-mandated "Goal updates" channel, low importance —
+        // created up front so goal notifications land in a user-visible home.
+        if (manager.getNotificationChannel(GOAL_CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    GOAL_CHANNEL_ID,
+                    getString(com.example.readflow.data.R.string.reminder_channel_goal_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description =
+                        getString(com.example.readflow.data.R.string.reminder_channel_goal_desc)
+                },
+            )
+        }
     }
 
     companion object {
         const val REMINDER_CHANNEL_ID = "reading_reminders"
+        const val GOAL_CHANNEL_ID = "goal_updates"
     }
 }

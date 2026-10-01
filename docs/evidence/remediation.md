@@ -211,3 +211,48 @@ read "Atomic Habits"]>` (exactly the old body); reverted, green.
 
 **Known gaps.** Minutes use fixed WPM 230 (documented above). `Read now` and
 content-tap share one PendingIntent, so the saved-intent assertion covers both.
+
+### RP-006 — skip-when-met + "Goal updates" channel (HIGH) — DONE 2026-10-01
+
+**Finding.** F12.3 requires the reminder to stay quiet when the day's target is
+already met (only skipDate was honoured), and mandates a low-importance
+"Goal updates" notification channel — neither existed.
+
+**Fix.**
+- `ReminderWorker.doWork()`: injects `DailyStatDao`; a reminder no longer
+  notifies when `dailyStatDao.getOnce(today).goalMet == true`. "Met" is
+  `StatsEngine.merge`'s `goalMet` flag (single source of truth: `GoalEngine.qualifies`
+  — ≥10 active min or ≥5 pages), so the quiet rule can never disagree with the
+  goal screen's own "done" state. `markFired` + reschedule still run, so a
+  quiet day never breaks the booking chain (spec: skip → schedule next).
+- `ReadFlowApplication.createReminderChannel()`: now also creates the spec's
+  `goal_updates` channel at `IMPORTANCE_LOW` (strings
+  `reminder_channel_goal_name`/`_desc`). Honest note: no producer posts to this
+  channel yet — F12.3 declares the channel; its producers arrive with the goal
+  feature phases. The channel is user-visible from first launch either way.
+
+**Test evidence** (2 new tests in `ReminderWorkerTest`, factory now passes
+`dailyStatDao`):
+- `skipsQuietly_whenGoalMetToday_stillMarksFiredAndReschedules` — seeded
+  `DailyStatEntity(goalMet=true)` → zero notifications, `lastFiredAt` set,
+  unique work re-enqueued.
+- `skipsQuietly_whenSkipDateIsToday_stillMarksFiredAndReschedules` — skipDate
+  = today → same three assertions (locks the previously untested skipDate rule).
+- The RP-005 `fires_…` test (no stat row, no skipDate) still passes → the gate
+  only suppresses when it must.
+
+**Mutation check:** `&& !goalMetToday` removed from the gate → exactly
+`skipsQuietly_whenGoalMetToday… FAILED` (1/3), skipDate + fires still green;
+restored → 3/3 green.
+
+**Commands + results**
+- `.\gradlew.bat :core:data:testDebugUnitTest --tests "*ReminderWorkerTest*"` →
+  `tests="3" failures="0"`; mutation run → `3 tests completed, 1 failed` (expected).
+- `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug :app:assembleDebug :app:lintDebug`
+  → `BUILD SUCCESSFUL` (module `tests="86" failures="0"`, both lints clean,
+  APK built — covers the `ReadFlowApplication` channel change).
+
+**Known gaps.** No producer for `goal_updates` yet (spec-declared channel,
+noted above); asserting channel creation end-to-end would need an app-module
+Robolectric test of `ReadFlowApplication.onCreate` — the constants + strings
+are compile-checked here.

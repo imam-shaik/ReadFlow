@@ -152,6 +152,7 @@ class ReminderWorkerTest {
                 ReminderScheduler(appContext),
                 db.readingPositionDao(),
                 db.goalDao(),
+                db.dailyStatDao(),
             )
         }
         return TestListenableWorkerBuilder.from(context, ReminderWorker::class.java)
@@ -199,6 +200,48 @@ class ReminderWorkerTest {
         )
 
         // Marked fired + next occurrence enqueued (chain keeps running).
+        assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue(scheduled.isNotEmpty())
+    }
+
+    /** RP-006/F12.3: a met day stays quiet but the chain keeps running. */
+    @Test
+    fun skipsQuietly_whenGoalMetToday_stillMarksFiredAndReschedules() = runTest {
+        seedBookGoalReminder()
+        db.dailyStatDao().upsert(
+            com.example.readflow.data.local.DailyStatEntity(
+                localDate = GoalEngine.dayKey(GoalEngine.today()),
+                activeMs = 11 * 60_000L,
+                pages = 0,
+                words = 0,
+                sessions = 1,
+                goalMet = true,
+            ),
+        )
+
+        val result = buildWorker("r1").doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue(scheduled.isNotEmpty())
+    }
+
+    /** RP-006/F12.3: skipDate == today stays quiet, chain still runs. */
+    @Test
+    fun skipsQuietly_whenSkipDateIsToday_stillMarksFiredAndReschedules() = runTest {
+        seedBookGoalReminder(skipDate = GoalEngine.today().toString())
+
+        val result = buildWorker("r1").doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
         assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
         val scheduled = androidx.work.WorkManager.getInstance(context)
             .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
