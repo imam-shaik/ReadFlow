@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|
 | RP-001 | BLOCKER | `SessionRecorder.kt` clock mix (`nanoTime` → ledger built from `currentTimeMillis`) | One clock domain everywhere; add `SessionRecorderTest` asserting `activeMs>0` | new unit test + full data tests | DONE |
 | RP-002 | HIGH | `BookImporter.kt` sniff/insert failure orphans; no sweeper | try/finally delete target; startup orphan sweeper (`*.tmp`, unreferenced `books/*`) | kill-mid-import test (F1.2 AC) | DONE |
-| RP-003 | HIGH | `BookImporter.kt` size cap + free-space gated on `size != null` | Enforce `maxBytes` incrementally in `FileStore.copyWithHash`; unconditional free-space check | cap + no-SIZE-provider tests | TODO |
+| RP-003 | HIGH | `BookImporter.kt` size cap + free-space gated on `size != null` | Enforce `maxBytes` incrementally in `FileStore.copyWithHash`; unconditional free-space check | cap + no-SIZE-provider tests | DONE |
 | RP-004 | HIGH | `core/data/build.gradle.kts` + `MigrationTest.kt` non-compiling, v1→v2 only | Add `androidTestImplementation` + runner; tests 1→4, 2→3, 3→4; CI `assembleAndroidTest` | `:core:data:assembleAndroidTest` | TODO |
 | RP-005 | HIGH | `ReminderWorker` title/body/visibility/Read-now ≠ F12.4 | "Reading time", `pages A → B (≈min)`, `VISIBILITY_PRIVATE`, Read-now deep link | notification test | TODO |
 | RP-006 | HIGH | `ReminderWorker` no skip-if-target-met; no "Goal updates" channel | Skip when met; add low-priority channel | worker skip/fires tests | TODO |

@@ -62,7 +62,20 @@ class BookImporter @Inject constructor(
             val (hash, storedBytes) = try {
                 val input = context.contentResolver.openInputStream(uri)
                     ?: throw AppError.Io("Couldn't read this file.")
-                input.use { fileStore.copyWithHash(it, target) }
+                input.use {
+                    fileStore.copyWithHash(
+                        it,
+                        target,
+                        maxBytes = maxBytes,
+                        minFreeBytes = MIN_FREE_SPACE_MARGIN_BYTES,
+                    )
+                }
+            } catch (e: FileStore.SizeLimitExceededException) {
+                target.delete()
+                throw AppError.TooLarge()
+            } catch (e: FileStore.InsufficientSpaceException) {
+                target.delete()
+                throw AppError.NoSpace()
             } catch (e: AppError) {
                 target.delete()
                 throw e
@@ -71,7 +84,9 @@ class BookImporter @Inject constructor(
                 throw AppError.Io(cause = e)
             }
 
-            if (size != null && storedBytes > maxBytes) {
+            // RP-003: unconditional — the cap holds even for providers that
+            // never report SIZE (the incremental check already aborted above).
+            if (storedBytes > maxBytes) {
                 target.delete()
                 throw AppError.TooLarge()
             }

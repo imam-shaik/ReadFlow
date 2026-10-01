@@ -78,3 +78,49 @@ stale unreferenced deleted; referenced and soft-deleted kept.
 **Known gaps.** Thumbnails/converted/annotations orphans (non-tmp) are out of
 this phase's scope per plan; true process-kill is simulated by the exploding
 DAO insert rather than an actual kill.
+
+### RP-003 — incremental size cap + free-space guard (HIGH) — DONE 2026-10-01
+
+**Findings.** Both the `TooLarge` pre-check and the post-copy cap were gated
+on `size != null` — a provider that doesn't report `OpenableColumns.SIZE`
+streamed the full payload and only then checked (post-check also gated, so a
+no-SIZE oversize file imported successfully). Free-space likewise only
+pre-checked when size was known.
+
+**Fix.**
+- `FileStore.copyWithHash` gained `maxBytes` / `minFreeBytes` params: the cap
+  aborts **mid-stream** (`SizeLimitExceededException` — oversize payloads are
+  never materialised), and free space is checked before the first byte and
+  every `FREE_SPACE_CHECK_INTERVAL_BYTES` (16 MB, named const) while streaming
+  (`InsufficientSpaceException`). Both are `IOException` subclasses → the
+  temp-file cleanup path applies.
+- `BookImporter` passes the cap + `MIN_FREE_SPACE_MARGIN_BYTES` on every copy,
+  maps the two exceptions to `AppError.TooLarge`/`NoSpace`, and the post-copy
+  check is now unconditional (belt + braces for no-SIZE providers).
+- `SettingsRepository.setImportMaxBytes` — the `import_max_bytes` key existed
+  but had no writer (test seam + matches every other setting's API).
+
+**Test-first evidence.** `BookImporterTest` +4 tests (8 total), new
+`FileStoreTest` (2 tests): `import_enforcesCap_whenProviderReportsNoSize`
+(was red pre-fix: oversize import succeeded), `import_stopsStreaming_atTheCap`
+(infinite source dies past the cap → must surface as `TooLarge`, not `Io`),
+`import_failsFast_whenProviderReportsOversizeSize` (counting stream reads
+**0** bytes), `import_restoresDefaultCapBehaviour_forSmallFiles`.
+New `FileStoreTest`: limit aborts leaving no target and no temp; within-limit
+copy returns correct SHA-256 + length and exercises the start-of-copy
+free-space check (`minFreeBytes=1`).
+
+**Mutation check.** Neutralising the incremental condition (`&& false`) made
+exactly the two incrementality guards fail —
+`FileStoreTest.copyWithHash_abortsMidStream…` and
+`BookImporterTest.import_stopsStreaming_atTheCap` — while the unconditional
+post-check kept `import_enforcesCap_whenProviderReportsNoSize` green, proving
+both layers work. Restored.
+
+**Commands + results**
+- `--tests "*BookImporterTest*" --tests "*FileStoreTest*"` → 8+2, 0 failures.
+- Mutation run → `10 tests completed, 2 failed` (expected), restored.
+- `:core:data:testDebugUnitTest` (full module) → `BUILD SUCCESSFUL`.
+
+**Known gaps.** The free-space path can't be simulated (real `usableSpace`);
+guarded by review + the `minFreeBytes=1` exercise of the check itself.

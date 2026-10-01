@@ -4,6 +4,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,11 +30,31 @@ class FileStore @Inject constructor(
 
     fun bookFile(id: String, extension: String): File = booksDir.resolve("$id.$extension")
 
-    /** Stream [source] into an app-private file while computing SHA-256. Atomic. */
-    fun copyWithHash(source: java.io.InputStream, target: File): Pair<String, Long> {
+    /** Thrown by [copyWithHash] when the stream crosses the caller's byte cap (RP-003). */
+    class SizeLimitExceededException : IOException("stream exceeded size limit")
+
+    /** Thrown by [copyWithHash] when free space drops below the caller's floor (RP-003). */
+    class InsufficientSpaceException : IOException("insufficient free space")
+
+    /**
+     * Stream [source] into an app-private file while computing SHA-256. Atomic.
+     *
+     * [maxBytes] aborts the copy the moment it would be crossed — an oversize
+     * stream is never materialised on disk. [minFreeBytes] is checked before the
+     * first byte and then every [FREE_SPACE_CHECK_INTERVAL_BYTES], so streams
+     * whose size the provider won't report still can't fill the disk.
+     */
+    fun copyWithHash(
+        source: java.io.InputStream,
+        target: File,
+        maxBytes: Long? = null,
+        minFreeBytes: Long = 0L,
+    ): Pair<String, Long> {
         val tmp = File(target.parentFile, target.name + ".tmp")
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
+        // Prime the interval so every copy checks free space at least once.
+        var sinceSpaceCheck = FREE_SPACE_CHECK_INTERVAL_BYTES
         try {
             source.use { input ->
                 FileOutputStream(tmp).use { out ->
@@ -41,9 +62,16 @@ class FileStore @Inject constructor(
                     while (true) {
                         val read = input.read(buffer)
                         if (read == -1) break
+                        val next = total + read
+                        if (maxBytes != null && next > maxBytes) throw SizeLimitExceededException()
+                        if (minFreeBytes > 0 && sinceSpaceCheck >= FREE_SPACE_CHECK_INTERVAL_BYTES) {
+                            sinceSpaceCheck = 0
+                            if (freeSpaceBytes() < minFreeBytes) throw InsufficientSpaceException()
+                        }
                         digest.update(buffer, 0, read)
                         out.write(buffer, 0, read)
-                        total += read
+                        total = next
+                        sinceSpaceCheck += read
                     }
                     out.fd.sync()
                 }
@@ -97,5 +125,8 @@ class FileStore @Inject constructor(
         const val THUMBNAIL_SUBDIR = "thumbnails"
         const val ANNOTATION_SUBDIR = "annotations"
         const val CONVERTED_SUBDIR = "converted"
+
+        /** Free-space re-check cadence during a copy (RP-003; 16 MB of stream). */
+        const val FREE_SPACE_CHECK_INTERVAL_BYTES = 16L * 1024 * 1024
     }
 }

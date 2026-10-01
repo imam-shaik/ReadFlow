@@ -165,6 +165,8 @@ class SettingsRepository @Inject constructor(
     /** Issue #2: library layout choice survives process death. */
     suspend fun setGridView(grid: Boolean) = context.settingsStore.edit { it[Keys.GRID_VIEW] = grid }
 
+    suspend fun setImportMaxBytes(bytes: Long) = context.settingsStore.edit { it[Keys.IMPORT_MAX_BYTES] = bytes }
+
     /** Issue #3: remember the last-used highlight colour across sessions. */
     suspend fun setLastHighlightColor(color: Int) =
         context.settingsStore.edit { it[Keys.LAST_HIGHLIGHT_COLOR] = color }
