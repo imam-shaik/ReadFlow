@@ -1,6 +1,7 @@
 package com.example.readflow.data.backup
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.data.files.FileStore
@@ -10,11 +11,14 @@ import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.local.SessionEntity
 import com.example.readflow.data.repository.SettingsRepository
+import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -101,7 +105,7 @@ class BackupManagerTest {
         avgWpm = null,
     )
 
-    private fun annotation(id: String, bookId: String) = AnnotationEntity(
+    private fun annotation(id: String, bookId: String, mediaPath: String? = null) = AnnotationEntity(
         id = id,
         bookId = bookId,
         type = "NOTE",
@@ -110,12 +114,30 @@ class BackupManagerTest {
         quote = null,
         noteText = "note",
         color = null,
-        mediaPath = null,
+        mediaPath = mediaPath,
         label = null,
         createdAt = 1L,
         updatedAt = 1L,
         deletedAt = null,
     )
+
+    /** Builds a real `.readflowbackup` archive in cache and returns its file Uri. */
+    private fun archiveUri(vararg media: Pair<String, ByteArray>): Uri {
+        val bytes = ByteArrayOutputStream()
+        BackupCodec.encode(
+            bytes,
+            BackupManifest(createdAt = 1L, mediaFiles = media.size),
+            json.encodeToString(DatabaseExport()),
+            "{}",
+            media.map { (name, content) -> BackupCodec.BytesMedia(name, content) },
+        )
+        val archive = File(context.cacheDir, "test.readflowbackup")
+        archive.writeBytes(bytes.toByteArray())
+        return Uri.fromFile(archive)
+    }
+
+    private fun liveMediaDir(): File =
+        FileStore(context).annotationsDir.also { it.mkdirs() }
 
     private fun previewOf(
         books: List<BookEntity> = emptyList(),
@@ -222,5 +244,64 @@ class BackupManagerTest {
         assertEquals(mapOf("remote-1" to "local-1"), reconcileBookIds(incoming, local))
         assertEquals(emptyMap<String, String>(), reconcileBookIds(emptyList(), local))
         assertEquals(emptyMap<String, String>(), reconcileBookIds(incoming, emptyList()))
+    }
+
+    @Test
+    fun inspect_stagesMedia_withoutTouchingLiveFiles() = runTest {
+        val liveFile = File(liveMediaDir(), "m.png").apply { writeText("LIVE") }
+
+        val preview = manager.inspect(archiveUri("m.png" to "BACKUP".toByteArray()))
+
+        assertEquals("live file untouched by preview", "LIVE", liveFile.readText())
+        val staged = File(context.cacheDir, BackupManager.RESTORE_MEDIA_DIR).resolve("m.png")
+        assertEquals("preview media extracted to staging", "BACKUP", staged.readText())
+        assertEquals("preview counts extracted media", 1, preview.mediaFiles)
+    }
+
+    @Test
+    fun restore_movesStagedMediaIntoLiveDir_overwritingSameName() = runTest {
+        val liveFile = File(liveMediaDir(), "m.png").apply { writeText("LIVE") }
+
+        val preview = manager.inspect(archiveUri("m.png" to "BACKUP".toByteArray()))
+        manager.restore(preview, RestoreMode.MERGE)
+
+        assertEquals("restore wins", "BACKUP", liveFile.readText())
+        assertFalse(
+            "staging media cleaned after restore",
+            File(context.cacheDir, BackupManager.RESTORE_MEDIA_DIR).exists(),
+        )
+    }
+
+    @Test
+    fun discardStaging_afterInspect_leavesLiveFiles_untouched() = runTest {
+        val liveFile = File(liveMediaDir(), "m.png").apply { writeText("LIVE") }
+
+        val preview = manager.inspect(archiveUri("m.png" to "BACKUP".toByteArray()))
+        manager.discardStaging()
+
+        assertEquals("live file untouched on cancel", "LIVE", liveFile.readText())
+        assertFalse(
+            "data staging dropped",
+            File(context.cacheDir, BackupManager.RESTORE_DATABASE_FILE).exists(),
+        )
+        assertFalse(
+            "media staging dropped",
+            File(context.cacheDir, BackupManager.RESTORE_MEDIA_DIR).exists(),
+        )
+        assertEquals("preview was produced before cancel", 1, preview.mediaFiles)
+    }
+
+    @Test
+    fun snapshot_listsOnlyReferencedMedia() = runTest {
+        val dir = liveMediaDir()
+        val used = File(dir, "used.png").apply { writeText("x") }
+        File(dir, "stale.png").writeText("x")
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("a1", "b1", mediaPath = used.absolutePath)),
+        )
+
+        val snap = manager.snapshot()
+
+        assertEquals(listOf("used.png"), snap.mediaNames)
     }
 }

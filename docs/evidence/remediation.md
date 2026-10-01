@@ -429,3 +429,78 @@ rows → empty map) → exactly `merge_sha256Collision… FAILED` (1/4); restore
 name) aren't reconciled — pre-existing, out of RP-009's scope (sha256 books
 only). Goals/reminders keep their own ids on purpose (goal↔reminder links are
 id-based, not document-based).
+
+### RP-010 — backup preview: media staging + referenced-only export (HIGH) — DONE 2026-10-01
+
+**Findings (red-verified, two failure modes).**
+1. `inspect()` extracted archive media straight into the **live** annotations
+   dir — a preview that was then cancelled still overwrote the user's live
+   annotation images with the backup's copies. Red evidence on this JVM/Windows
+   harness: extract's atomic finalise (`File.renameTo`) refuses to replace an
+   existing target here, so preview-over-live raised
+   `BackupDamagedException: couldn't finalise m.png` → surfaced as
+   `AppError.Corrupt` (probed directly: same exception from `BackupCodec.extract`
+   over a dir already containing `m.png`; live content stayed `"LIVE"`). On
+   Android's POSIX rename the same code path would have silently **replaced**
+   the live file during *preview* — before the user ever confirmed.
+2. `snapshot().mediaNames` listed **every** file in the annotations dir
+   (sweep-all) — stale/orphaned files were exported as backup content. Red:
+   `expected:<[used.png]> but was:<[stale.png, used.png]>`.
+3. Dismiss left staging behind until the next inspect ("staged data stays…").
+
+**Fix.**
+- `BackupManager.inspect()` extracts media into `cacheDir/restore-media/`
+  (new `RESTORE_MEDIA_DIR`); the live dir is written only by a confirmed
+  `restore()`.
+- `restore()` publishes staged media via `applyStagedMedia()` — copy with
+  `overwrite = true` (restored copy wins, matching the restored rows'
+  basenames) — then `clearStaging()`, which now also `deleteRecursively()`s
+  the media staging dir.
+- New public `suspend fun discardStaging()`; `BackupGateway` gained it,
+  `BackupManagerGateway` delegates, `SettingsViewModel.dismissPreview()` now
+  launches it (dialog cancel = staging dropped, live untouched).
+- `snapshot().mediaNames = referencedMediaNames(annotations)` — new pure
+  helper: basenames (`File.name`, separator-safe) of non-blank `mediaPath`s,
+  `distinct()`; missing files were already skipped at export (cosmetic).
+  Removed now-dead `listMediaNames()` + its `STAGING_SUFFIX`.
+
+**Test evidence.**
+- `BackupManagerTest` (8 tests; new: `inspect_stagesMedia_withoutTouchingLiveFiles`,
+  `restore_movesStagedMediaIntoLiveDir_overwritingSameName`,
+  `discardStaging_afterInspect_leavesLiveFiles_untouched`,
+  `snapshot_listsOnlyReferencedMedia`). Red: 3/8 failed with the messages
+  above (`couldn't finalise`-Corrupt for the two live-dir tests, sweep-all
+  mismatch for the export test).
+- `SettingsViewModelTest.dismissPreview_returnsToIdle_discardsStaging_withoutRestoring`
+  asserts `discardedStaging == 1` (renamed from the old dismiss test).
+- Mutations (each → exact failures, then restored):
+  extract target back to live dir → 3 staging tests fail;
+  `applyStagedMedia()` call removed → `restore_movesStaged…` fails;
+  sweep-all `mediaNames` → `snapshot_listsOnlyReferencedMedia` fails;
+  dismiss without `discardStaging()` → VM test fails
+  (`expected:<1> but was:<0>`).
+- Probe (`ScratchProbeTest`, deleted after use) proved archive + `Uri.fromFile`
+  stream layer healthy (verify OK via contentResolver, fresh stream per open)
+  before isolating the rename failure.
+
+**Commands + results**
+- `--tests "*BackupManagerTest*"`: `tests="7" failures="3"` (red) → `7/0` →
+  `8/0` after the cancel test.
+- `:feature:settings:testDebugUnitTest`: `23/0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, total
+  `tests=125 failures=0`.
+
+**Cross-cutting (same gate run).** `SettingsViewModelTest.
+repairReminderChains_reportsRepairedCount` failed once under full-gate
+parallel load (`expected:<0> but was:<-1>` — its 5s *real-time* deadline for
+first-use Room work blew while 6 tasks ran on the memory-capped host); passes
+standalone. Hardened: deadline 5s → 30s with comment (still fails on a
+genuinely stuck chain, just later) — separate commit, as with `3e1caf1`.
+
+**Known gaps.** Staged files also survive process death until the next
+inspect/discard — they live in app-private `cacheDir` (OS-clearable, no
+user-visible impact). `withRemappedMedia()` still splits on `'/'` only —
+correct on Android (always `/` in stored paths); `referencedMediaNames` uses
+`File.name` to be separator-safe on this test host.

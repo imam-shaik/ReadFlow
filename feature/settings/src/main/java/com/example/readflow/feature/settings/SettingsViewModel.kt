@@ -42,6 +42,9 @@ interface BackupGateway {
     suspend fun exportTo(uri: Uri)
     suspend fun inspect(uri: Uri): BackupPreview
     suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult
+
+    /** RP-010: drops staged preview data when the user dismisses the dialog. */
+    suspend fun discardStaging()
 }
 
 @HiltViewModel
@@ -149,9 +152,10 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Dismisses the preview dialog (staged data stays until the next inspect clears it). */
+    /** Dismisses the preview dialog and discards the staged archive (RP-010). */
     fun dismissPreview() {
         _backupState.value = BackupUiState.Idle
+        viewModelScope.launch { backup.discardStaging() }
     }
 
     /** Acknowledges a finished/failed backup, returning the UI to idle. */
@@ -269,6 +273,9 @@ class BackupManagerGateway @Inject constructor(
     override suspend fun inspect(uri: Uri): BackupPreview = manager.inspect(uri)
     override suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult =
         manager.restore(preview, mode)
+    override suspend fun discardStaging() {
+        manager.discardStaging()
+    }
 }
 
 /** Production binding: the real manager behind the gateway seam. */

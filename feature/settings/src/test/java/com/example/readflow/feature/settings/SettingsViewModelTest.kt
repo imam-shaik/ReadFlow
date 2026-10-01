@@ -72,6 +72,7 @@ class SettingsViewModelTest {
         )
         var restoreResult = RestoreResult(booksRestored = 3)
         var error: AppError? = null
+        var discardedStaging = 0
 
         override fun suggestedFileName(): String = suggestedName
 
@@ -90,6 +91,10 @@ class SettingsViewModelTest {
             restoredMode = mode
             error?.let { throw it }
             return restoreResult
+        }
+
+        override suspend fun discardStaging() {
+            discardedStaging++
         }
     }
 
@@ -302,7 +307,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun dismissPreview_returnsToIdle_withoutRestoring() = runTest {
+    fun dismissPreview_returnsToIdle_discardsStaging_withoutRestoring() = runTest {
         viewModel.inspectBackup(fakeUri("content://backup/in"))
         viewModel.backupState.first { it is BackupUiState.ReadyToRestore }
 
@@ -310,6 +315,7 @@ class SettingsViewModelTest {
 
         assertEquals(BackupUiState.Idle, viewModel.backupState.value)
         assertNull(gateway.restoredMode)
+        assertEquals("staged preview discarded", 1, gateway.discardedStaging)
     }
 
     @Test

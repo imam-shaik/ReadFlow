@@ -61,12 +61,13 @@ class BackupManager @Inject constructor(
 
     // ---- export --------------------------------------------------------------
 
-    /** Full snapshot of every backup-relevant table, plus settings + media names. */
+    /** Full snapshot of every backup-relevant table, plus settings + referenced media. */
     suspend fun snapshot(): BackupSnapshot = withContext(ioDispatcher) {
+        val annotations = backupDao.allAnnotations()
         BackupSnapshot(
             books = backupDao.allBooks(),
             positions = backupDao.allPositions(),
-            annotations = backupDao.allAnnotations(),
+            annotations = annotations,
             sessions = backupDao.allSessions(),
             goals = backupDao.allGoals(),
             reminders = backupDao.allReminders(),
@@ -74,7 +75,7 @@ class BackupManager @Inject constructor(
             collections = backupDao.allCollections(),
             collectionBooks = backupDao.allCollectionBooks(),
             settings = settingsRepository.backupSettings(),
-            mediaNames = listMediaNames(),
+            mediaNames = referencedMediaNames(annotations),
         )
     }
 
@@ -120,9 +121,10 @@ class BackupManager @Inject constructor(
 
     /**
      * First import stage: verifies the archive without touching the database,
-     * extracts data entries into app-private staging, and returns a preview for
-     * the merge/replace dialog. Throws [AppError.Corrupt] for damaged archives
-     * and [AppError.Unsupported] for newer format versions.
+     * extracts data entries AND media into app-private staging (RP-010 — the
+     * live annotations dir is written only by a confirmed [restore]), and
+     * returns a preview for the merge/replace dialog. Throws [AppError.Corrupt]
+     * for damaged archives and [AppError.Unsupported] for newer format versions.
      */
     suspend fun inspect(uri: Uri): BackupPreview = withContext(ioDispatcher) {
         clearStaging()
@@ -140,8 +142,9 @@ class BackupManager @Inject constructor(
         try {
             val dbFile = File(context.cacheDir, RESTORE_DATABASE_FILE)
             val settingsFile = File(context.cacheDir, RESTORE_SETTINGS_FILE)
+            val mediaDir = File(context.cacheDir, RESTORE_MEDIA_DIR)
             context.contentResolver.openInputStream(uri)!!.use { input ->
-                BackupCodec.extract(input, manifest, dbFile, settingsFile, fileStore.annotationsDir)
+                BackupCodec.extract(input, manifest, dbFile, settingsFile, mediaDir)
             }
             val export = json.decodeFromString<DatabaseExport>(dbFile.readText())
             val settings = runCatching { json.decodeFromString<SettingsBackup>(settingsFile.readText()) }.getOrNull()
@@ -168,8 +171,8 @@ class BackupManager @Inject constructor(
      * Second import stage: applies a previously inspected archive. REPLACE wipes
      * and restores the database in one transaction (backup → wipe → restore AC);
      * MERGE upserts rows over the existing data without deleting anything.
-     * Settings are restored typed; media files were already extracted by
-     * [inspect] and annotation paths are remapped to this device's storage.
+     * Settings are restored typed; staged media is published into the live dir
+     * here (RP-010) and annotation paths are remapped to this device's storage.
      */
     suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult =
         withContext(ioDispatcher) {
@@ -232,9 +235,19 @@ class BackupManager @Inject constructor(
                 )
             }
             preview.settings?.let { settingsRepository.restoreSettings(it) }
+            applyStagedMedia()
             clearStaging()
             result
         }
+
+    /**
+     * RP-010: drops everything [inspect] staged (data files + extracted media)
+     * when the preview is dismissed. The live database and annotation media are
+     * never touched — the preview never writes outside staging.
+     */
+    suspend fun discardStaging() = withContext(ioDispatcher) {
+        clearStaging()
+    }
 
     /** Annotation media extracted to this device — remap stored absolute paths. */
     private fun AnnotationEntity.withRemappedMedia(): AnnotationEntity {
@@ -245,16 +258,24 @@ class BackupManager @Inject constructor(
 
     // ---- helpers -------------------------------------------------------------
 
+    /**
+     * RP-010: a confirmed restore publishes staged media into the live dir —
+     * same-name files are overwritten (the restored copy wins; the DB rows
+     * restored with them reference exactly these basenames).
+     */
+    private fun applyStagedMedia() {
+        val staged = File(context.cacheDir, RESTORE_MEDIA_DIR).listFiles() ?: return
+        fileStore.annotationsDir.mkdirs()
+        staged.forEach { file ->
+            file.copyTo(fileStore.annotationsDir.resolve(file.name), overwrite = true)
+        }
+    }
+
     private fun clearStaging() {
         File(context.cacheDir, RESTORE_DATABASE_FILE).delete()
         File(context.cacheDir, RESTORE_SETTINGS_FILE).delete()
+        File(context.cacheDir, RESTORE_MEDIA_DIR).deleteRecursively()
     }
-
-    private fun listMediaNames(): List<String> =
-        fileStore.annotationsDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(STAGING_SUFFIX) }
-            ?.map { it.name }
-            .orEmpty()
 
     private fun appVersion(): String? =
         runCatching {
@@ -265,7 +286,8 @@ class BackupManager @Inject constructor(
         const val RESTORE_DATABASE_FILE = "restore-database.json"
         const val RESTORE_SETTINGS_FILE = "restore-settings.json"
 
-        private const val STAGING_SUFFIX = ".tmp"
+        /** RP-010: preview media waits here — never in the live annotations dir. */
+        const val RESTORE_MEDIA_DIR = "restore-media"
 
         /** `.readflowbackup` suffix offered by ACTION_CREATE_DOCUMENT. */
         const val FILE_EXTENSION = "readflowbackup"
@@ -335,6 +357,17 @@ internal fun reconcileBookIds(
         }
         .toMap()
 }
+
+/**
+ * RP-010: export only media the annotations actually reference (basenames) —
+ * stale files sitting in the media dir are not backup content. Missing files
+ * are skipped later by [BackupManager.exportTo] (cosmetic, documented there).
+ */
+internal fun referencedMediaNames(annotations: List<AnnotationEntity>): List<String> =
+    annotations.mapNotNull { it.mediaPath }
+        .map { File(it).name }
+        .filter { it.isNotBlank() }
+        .distinct()
 
 /** database.json document — one array per table, stable field order. */
 @Serializable
