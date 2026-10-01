@@ -148,13 +148,6 @@ interface AnnotationDao {
     )
     fun observeForBook(bookId: String, type: String?): Flow<List<AnnotationEntity>>
 
-    @Query(
-        "SELECT * FROM annotations WHERE bookId = :bookId AND deletedAt IS NULL AND " +
-            "(IFNULL(noteText,'') LIKE '%' || :query || '%' OR IFNULL(quote,'') LIKE '%' || :query || '%') " +
-            "ORDER BY sortKey, createdAt",
-    )
-    fun searchForBook(bookId: String, query: String): Flow<List<AnnotationEntity>>
-
     @Query("SELECT type, COUNT(*) AS n FROM annotations WHERE bookId = :bookId AND deletedAt IS NULL GROUP BY type")
     fun observeCounts(bookId: String): Flow<List<TypeCount>>
 

@@ -16,27 +16,56 @@ import javax.inject.Singleton
  * Annotation repository (spec F9, D9 as amended by user contract issue #5).
  * Display numbers are computed here (not SQL window functions — API 28 lacks SQLite 3.25):
  * non-deleted annotations sorted by (sortKey, createdAt) get ONE contiguous global
- * sequence 1..N across all types.
+ * sequence 1..N across all types. Every view numbers the UNFILTERED list first and
+ * only then narrows it (RP-008), so the same annotation carries the same number in
+ * the full list, a type filter and search results.
  */
 @Singleton
 class AnnotationRepository @Inject constructor(
     private val annotationDao: AnnotationDao,
 ) {
     fun observe(bookId: String, type: AnnotationType?): Flow<List<Annotation>> =
-        annotationDao.observeForBook(bookId, type?.name).map { list -> list.withNumbers() }
+        observeAllTypes(bookId).map { all ->
+            if (type == null) all else all.filter { it.type == type }
+        }
 
     fun observeAllTypes(bookId: String): Flow<List<Annotation>> =
         annotationDao.observeForBook(bookId, null).map { list -> list.withNumbers() }
 
     fun search(bookId: String, query: String): Flow<List<Annotation>> =
-        annotationDao.searchForBook(bookId, query).map { it.withNumbers() }
+        annotationDao.observeForBook(bookId, null).map { list ->
+            list.withNumbers().filter { it.matches(query) }
+        }
 
     fun observeCounts(bookId: String): Flow<Map<AnnotationType, Int>> =
         annotationDao.observeCounts(bookId).map { rows ->
             rows.associate { Mappers.typeOf(it.type) to it.n }
         }
 
-    suspend fun get(id: String): Annotation? = annotationDao.getById(id)?.toDomain(0)
+    /**
+     * Single fetch with the same global number every view shows (never 0, RP-008).
+     * A soft-deleted target has no place in the live sequence — it reports its
+     * would-be number (live rows strictly before it), mirroring `countBeforeAll`.
+     */
+    suspend fun get(id: String): Annotation? {
+        val entity = annotationDao.getById(id) ?: return null
+        val live = annotationDao.forBook(entity.bookId)
+            .filter { it.deletedAt == null }
+            .sortedWith(compareBy({ it.sortKey }, { it.createdAt }))
+        val index = live.indexOfFirst { it.id == id }
+        val number = when {
+            index >= 0 -> index + AnnotationNumbering.NUMBER_BASE
+            else -> AnnotationNumbering.NUMBER_BASE + live.count {
+                it.sortKey < entity.sortKey ||
+                    (it.sortKey == entity.sortKey && it.createdAt < entity.createdAt)
+            }
+        }
+        return entity.toDomain(number)
+    }
+
+    private fun Annotation.matches(query: String): Boolean =
+        (noteText ?: "").contains(query, ignoreCase = true) ||
+            (quote ?: "").contains(query, ignoreCase = true)
 
     suspend fun create(
         bookId: String,

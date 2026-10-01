@@ -309,3 +309,74 @@ broadcasts can't be integration-tested without a device/emulator (same gate as
 RP-004) — the manifest registration + receiver logic are covered here. The
 `REQUIRED` guard can only fire once *both* the app declaration and work-runtime's
 contribution are gone; its logic was verified against a synthetic manifest.
+
+### Cross-cutting — receiver `goAsync()` NPE (test-discovered flake) — DONE 2026-10-01
+
+**Symptom.** `ReminderWorkerTest.skipsQuietly_whenSkipDateIsToday…` failed
+intermittently (3 failures in ~12 full-gate runs, only when parallel lint/app
+tasks shifted timing) with `kotlinx.coroutines.test.UncaughtExceptionsBeforeTest`.
+
+**Root cause (captured by looping the suite until red).** Suppressed chain:
+`NullPointerException: Cannot invoke BroadcastReceiver.PendingResult.finish()
+because "this.$pending" is null` at `ReminderRescheduleReceiver.kt:42` on
+`Dispatchers.IO`, plus Robolectric's `UnExecutedRunnablesException` (queued
+main-looper runnables). `BroadcastReceiver.goAsync()` returns **null** unless the
+framework dispatched the broadcast (it clears `pendingResult`); direct invocation
+— exactly what the RP-007 test does — hands the receiver null, and the
+`finally { pending.finish() }` NPEs on an IO thread, escaping into the next test.
+Production was never affected (framework always sets `pendingResult`).
+
+**Fix.**
+- `ReminderRescheduleReceiver`: `val pending: BroadcastReceiver.PendingResult? =
+  goAsync()` + `pending?.finish()` — null means "nothing to finish" (correct in
+  both worlds); production path byte-for-byte equivalent in behavior.
+- `ReminderRescheduleReceiverTest.settleReceiverCoroutine()`: after the last
+  assertion, sleep (IO coroutine drain) + `shadowOf(mainLooper).idle()` (no queued
+  runnables outlive the test); called by all three tests.
+- Both worker/receiver `tearDown`: `WorkManager.cancelAllWork().result.get(5 s)`
+  before `closeWorkDatabase()` so delayed unique work can't touch a closed WM DB.
+
+**Verification.** 4 consecutive full-gate runs
+(`testDebugUnitTest lintDebug app:assembleDebug app:lintDebug`) green after the
+fix (vs 3 intermittent failures before); suite total `tests="94" failures="0"`.
+
+### RP-008 — annotation numbering: every view, never 0 (HIGH) — DONE 2026-10-01
+
+**Finding.** `AnnotationRepository` numbered *whatever list the SQL returned*:
+`observe(bookId, type)` filtered by type **before** numbering (a NOTE at global
+#3 showed as #2 in the notes-only view), `search()` numbered only the matches
+(hit #3 showed as #1), and `get()` hardcoded `displayNumber = 0`. Violates issue
+#5's invariant: ONE contiguous global sequence, same number everywhere.
+
+**Red run first** (`AnnotationRepositoryTest`, 5 tests) — all 5 failed exactly as
+designed:
+- `observe_filteredViews_keepGlobalNumbers`: `expected:<[1, 3]> but was:<[1, 2]>`
+- `search_keepsGlobalNumbers…`: `expected:<[2, 3]> but was:<[1, 2]>`
+- `get_returnsGlobalNumber_neverZero`: `expected:<2> but was:<0>`
+- `get_afterSoftDelete…`: `expected:<2> but was:<0>`
+- `create_assignsNextGlobalNumber…`: filtered view showed `expected:<[2]> but was:<[1]>`
+
+**Fix** (`AnnotationRepository.kt`):
+- `observe` delegates to `observeAllTypes` (unfiltered, numbered) and narrows in
+  Kotlin; `search` numbers the unfiltered list first, then keeps rows whose
+  note/quote contain the query (`(x ?: "").contains(q, ignoreCase = true)` —
+  parity with SQL `IFNULL(...) LIKE '%'||q||'%'`, SQLite ASCII-case-insensitive;
+  single flow ⇒ no transient two-query mismatch).
+- `get()`: sorts live rows by (sortKey, createdAt), takes the index + base; a
+  soft-deleted target reports its **would-be** number (live rows strictly before
+  it + base — mirrors `countBeforeAll`). Emitted number ≥ 1 always.
+- Removed the now-unused `searchForBook` SQL + its 2 DaoTest assertions (search
+  semantics now asserted at repository level, where numbering matters).
+
+**Commands + results**
+- `--tests "*AnnotationRepositoryTest*"` → red `tests="5" failures="5"` → fix →
+  `tests="5" failures="0"`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, `tests="94"
+  failures="0"`; repeated 4× green (also validates the cross-cutting flake fix).
+
+**Known gaps.** `observeCounts`/`observe` now fetch all rows then narrow in
+Kotlin — fine for per-book annotation counts (bounded), but if a single book ever
+held thousands of annotations the DB-side type filter would be worth revisiting.
+`AnnotationDao.countBefore` (typed variant) has no callers — pre-existing dead
+surface, deferred to the RP-023 dead-code sweep.

@@ -180,8 +180,6 @@ class DaoTest {
                 deletedAt = null,
             ),
         )
-        assertEquals(1, db.annotationDao().searchForBook("b1", "fox").first().size)
-        assertEquals(1, db.annotationDao().searchForBook("b1", "remember").first().size)
         val counts = db.annotationDao().observeCounts("b1").first()
         assertEquals(2, counts.size)
     }
