@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="reminder_title">Reading reminder</string>
+    <string name="reminder_title">Reading time</string>
     <string name="reminder_body">Time for today\'s reading.</string>
     <string name="reminder_body_book">Time to read “%1$s”.</string>
+    <string name="reminder_body_goal">%1$s · pages %2$d → %3$d today (≈%4$d min)</string>
+    <string name="reminder_read_now">Read now</string>
     <string name="reminder_snooze_30">Snooze 30 min</string>
     <string name="reminder_snooze_60">Snooze 1 h</string>
     <string name="reminder_skip_today">Skip today</string>

@@ -162,3 +162,52 @@ audit already noted emulator images are disk-blocked) — the 4 instrumented
 tests are compiled and packaged but **not executed** here; CI/device run is
 the execution gate. `check`-level guard for other modules' androidTest deps is
 out of this phase (only `core:data` has androidTest sources).
+
+### RP-005 — reminder notification content vs F12.4 (HIGH) — DONE 2026-10-01
+
+**Finding.** `ReminderWorker` posted a generic "Reading reminder" / plain-body
+notification: no page-range body, no `VISIBILITY_PRIVATE`/public version (book
+title leaked on the lock screen), and no `Read now` action — every content rule
+of F12.4 was missing.
+
+**Fix.**
+- `strings.xml`: `reminder_title` value → `Reading time`; new
+  `reminder_body_goal` = `%1$s · pages %2$d → %3$d today (≈%4$d min)`; new
+  `reminder_read_now` = `Read now` (other `reminder_*` strings untouched).
+- `Daos.kt`: `GoalDao.activeForBookOnce(bookId)` — worker-side one-shot (the
+  Flow API `observeActiveForBook` is UI-only).
+- `ReminderWorker.kt`: injects `ReadingPositionDao` + `GoalDao`; new
+  `composeGoalBody()` mirrors `GoalDetailViewModel`'s `GoalEngine.calculation`
+  call exactly (words/page = totalWords/totalPages else `WORDS_PER_PAGE_FALLBACK`;
+  minutes/page = wordsPerPage / `ReadingPace.WPM_DEFAULT` 230 — fixed WPM chosen
+  so the reminder and the goal screen can never disagree about the same numbers;
+  rolling session WPM only affects recorded sessions). Body range = current page
+  → min(total, current + dailyTargetPages), minutes = `dailyMinutes`; returns
+  null on any missing input → caller falls back to `reminder_body_book` /
+  `reminder_body` (never invents). Notification is now `VISIBILITY_PRIVATE` +
+  `setPublicVersion(generic body)` (no book title on the lock screen) and adds
+  `Read now` (reuses the deep-link `pendingIntent`) as the first action.
+
+**Test evidence** (`ReminderWorkerTest.fires_postsSpecNotification_andBooksNextOccurrence`,
+Robolectric + `TestListenableWorkerBuilder` + `WorkManagerTestInitHelper`/`SynchronousExecutor`,
+in-memory Room): seeded 254-page / 63 500-word book, position page 107, goal
+started today−5 for 10 days, every day → asserts title `Reading time`, body
+exactly `Atomic Habits · pages 107 → 137 today (≈32 min)` (ceil(147/5)=30
+pages, 30 × 250/230 = 32 min), `VISIBILITY_PRIVATE`, public text = generic
+body, action list `Read now, Snooze 30 min, Snooze 1 h, Skip today`, content
+intent data = `DeepLinks.bookUri("b1")`, `lastFiredAt` set, unique work
+re-enqueued. `Shadows.shadowOf(NotificationManager).allNotifications` +
+`shadowOf(PendingIntent).savedIntent` APIs confirmed via `javap` first.
+
+**Mutation check:** `composeGoalBody(...)` forced to null → test fails with
+`expected:<[Atomic Habits · pages 107 → 137 today (≈32 min)]> but was:<[Time to
+read "Atomic Habits"]>` (exactly the old body); reverted, green.
+
+**Commands + results**
+- `.\gradlew.bat :core:data:testDebugUnitTest --tests "*ReminderWorkerTest*"` →
+  `tests="1" failures="0"`; mutation run → `FAILED` as expected; restored.
+- `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug :app:assembleDebug`
+  → `BUILD SUCCESSFUL` (full module `tests="84" failures="0"`, lint clean, APK built).
+
+**Known gaps.** Minutes use fixed WPM 230 (documented above). `Read now` and
+content-tap share one PendingIntent, so the saved-intent assertion covers both.

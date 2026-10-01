@@ -217,6 +217,10 @@ interface GoalDao {
     @Query("SELECT * FROM goals WHERE id = :id")
     suspend fun getById(id: String): GoalEntity?
 
+    /** Worker-side one-shot: the active goal driving a reminder's book (RP-005). */
+    @Query("SELECT * FROM goals WHERE bookId = :bookId AND status = 'ACTIVE' LIMIT 1")
+    suspend fun activeForBookOnce(bookId: String): GoalEntity?
+
     @Upsert
     suspend fun upsert(goal: GoalEntity)
 

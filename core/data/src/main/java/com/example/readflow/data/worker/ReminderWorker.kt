@@ -14,9 +14,13 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.readflow.data.local.BookDao
+import com.example.readflow.data.local.GoalDao
+import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.repository.ReminderScheduler
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.ReadingPace
 import com.example.readflow.model.ReminderEngine
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -34,6 +38,8 @@ class ReminderWorker @AssistedInject constructor(
     private val reminderDao: ReminderDao,
     private val bookDao: BookDao,
     private val scheduler: ReminderScheduler,
+    private val readingPositionDao: ReadingPositionDao,
+    private val goalDao: GoalDao,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -68,7 +74,9 @@ class ReminderWorker @AssistedInject constructor(
         ensureChannel(notificationManager)
 
         val bookTitle = bookId?.let { bookDao.getById(it)?.title }
-        val body = if (bookTitle != null) {
+        // F12.4 body: the goal's page range + estimated minutes; fall back to
+        // plain honest copy whenever a single input is missing (never invent).
+        val body = composeGoalBody(bookId, bookTitle) ?: if (bookTitle != null) {
             context.getString(com.example.readflow.data.R.string.reminder_body_book, bookTitle)
         } else {
             context.getString(com.example.readflow.data.R.string.reminder_body)
@@ -110,13 +118,32 @@ class ReminderWorker @AssistedInject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // F12.4: the lock screen must not expose the book title — the public
+        // version is the generic copy, the full text stays behind the cipher.
+        val publicNotification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
+            .setContentTitle(context.getString(com.example.readflow.data.R.string.reminder_title))
+            .setContentText(context.getString(com.example.readflow.data.R.string.reminder_body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .build()
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(context.getString(com.example.readflow.data.R.string.reminder_title))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
             .setContentIntent(pendingIntent)
+            .addAction(
+                0,
+                context.getString(com.example.readflow.data.R.string.reminder_read_now),
+                pendingIntent,
+            )
             .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_snooze_30), snooze30)
             .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_snooze_60), snooze60)
             .addAction(0, context.getString(com.example.readflow.data.R.string.reminder_skip_today), skip)
@@ -124,6 +151,51 @@ class ReminderWorker @AssistedInject constructor(
             .build()
 
         notificationManager.notify(reminderId.hashCode(), notification)
+    }
+
+    /**
+     * F12.4 body: `Book · pages A → B today (≈min)` where A→B is today's goal
+     * range (current page + daily target, capped at the last page) and ≈min is
+     * GoalEngine's own estimate — the same call the goal screen makes. Null when
+     * any input is missing or the target is empty; the caller falls back.
+     */
+    private suspend fun composeGoalBody(bookId: String?, bookTitle: String?): String? {
+        if (bookId == null || bookTitle == null) return null
+        val book = bookDao.getById(bookId) ?: return null
+        val totalPages = book.totalPages ?: return null
+        if (totalPages <= 0) return null
+        val goal = goalDao.activeForBookOnce(bookId) ?: return null
+        val currentPage = (readingPositionDao.get(bookId)?.currentPage ?: 0).coerceIn(0, totalPages)
+        val wordsPerPage = book.totalWords?.takeIf { it > 0 }?.toDouble()?.div(totalPages)
+            ?: SessionRecorder.WORDS_PER_PAGE_FALLBACK
+        val calculation = GoalEngine.calculation(
+            today = GoalEngine.today(),
+            startDay = GoalEngine.parseDay(goal.startDate),
+            targetDays = goal.targetDays
+                ?: goal.targetDate?.let {
+                    GoalEngine.targetDaysBetween(GoalEngine.parseDay(goal.startDate), GoalEngine.parseDay(it))
+                }
+                ?: 1,
+            targetDate = goal.targetDate?.let(GoalEngine::parseDay),
+            readingDaysMask = goal.readingDaysMask,
+            currentPage = currentPage,
+            startPage = goal.startPage,
+            totalPages = totalPages,
+            pagesReadSinceStart = GoalEngine.deltaPages(currentPage, goal.startPage),
+            minutesPerPage = wordsPerPage / ReadingPace.WPM_DEFAULT,
+        )
+        val dailyTarget = calculation.dailyTargetPages
+        val minutes = calculation.dailyMinutes
+        if (dailyTarget <= 0 || minutes == null || minutes <= 0) return null
+        val firstPage = if (currentPage <= 0) 1 else currentPage
+        val lastPage = minOf(totalPages, firstPage + dailyTarget)
+        return applicationContext.getString(
+            com.example.readflow.data.R.string.reminder_body_goal,
+            bookTitle,
+            firstPage,
+            lastPage,
+            minutes,
+        )
     }
 
     private fun snoozeIntent(context: Context, reminderId: String, delayMs: Long) =
