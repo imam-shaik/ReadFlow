@@ -604,3 +604,55 @@ reminder mid-chain. Cancelling on drop would be a follow-up (`GoalReminderSchedu
 already exposes `cancel`). Pre-existing Kotlin warning
 `@ApplicationContext … applied to the value parameter only` noted during the
 red run — Hilt standard, untouched.
+
+### RP-013 — SettingsBackup carries every setting (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `AppSettings` has **27** fields; `SettingsBackup`
+carried **11** — a restore silently reverted 16 preferences (5 feature flags,
+last highlight colour, onboarding flag, import size cap, grid view, all 7
+typography values). Red evidence:
+- drift test: `expected:<[27 names]> but was:<[11 names]>`;
+- round-trip: `flagPdfNewEngine=true … but was:<…false… lastHighlightColor=-5317
+  … importMaxBytes=1073741824 … typeFontFamily=null …>` (everything non-default
+  reverted to defaults).
+
+**Fix** (`SettingsBackup.kt`).
+- All 16 missing fields added with **defaults taken from
+  `SettingsRepository.AppSettings()`** (one source of truth — a default change
+  can't drift), so archives written by older app versions still decode; without
+  defaults, `inspect()`'s settings decode would fail and the whole settings
+  restore would be dropped.
+- `of()` maps all 27; `restoreSettings()` writes all 27 through the existing
+  typed setters (each key keeps its own correct type — the original reason this
+  class exists).
+- Forward compatibility already held: `BackupManager`'s codec uses
+  `ignoreUnknownKeys = true`, so a newer archive in an older app decodes too.
+
+**Test evidence** (new `SettingsBackupTest`, 3 tests, Robolectric + real
+DataStore):
+- `settingsBackup_mirrorsEveryAppSettingsField_noDrift` — reflection set
+  equality of instance fields between `AppSettings` and `SettingsBackup`
+  (static/`Companion` filtered). Fails the moment a new setting isn't mirrored.
+- `roundTrip_everyNonDefaultField_survivesEncodeDecodeAndDataStore` — all 27
+  fields set to non-defaults (one nullable kept null on purpose) → `of()` →
+  JSON → decode → `restoreSettings` → `settings.first()` equality.
+- `legacyArchiveJson_missingNewFields_decodesToAppDefaults` — a v1-shaped
+  11-field JSON decodes and new fields equal AppSettings defaults (guard for
+  the defaults; green before and after, red if a default is wrong).
+- Mutations (each → exactly 1 failure, then restored): `gridView` dropped from
+  `of()` → round-trip fails (mapping drift, name test stays green — the two
+  tests are complementary); `setGridView` dropped from `restoreSettings` →
+  round-trip fails (write-path coverage).
+
+**Commands + results**
+- `--tests "*SettingsBackupTest*"`: red `tests="3" failures="2"` → `3/0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, total
+  `tests=132 failures=0`.
+
+**Known gaps.** The drift test compares field *names*, not defaults — a wrong
+default is caught by the legacy-decode test instead (both guards together
+cover add/remove/misdefault). `onboardingDone` restoring as `true` on a new
+device skips onboarding — intended ("serialize all fields"; the user already
+made that choice on the backed-up device).

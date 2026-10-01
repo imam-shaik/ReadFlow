@@ -7,7 +7,9 @@ import kotlinx.serialization.Serializable
  * F13: type-safe settings backup. SettingsRepository owns the DataStore keys and
  * their types, so export/import go through this typed snapshot instead of raw
  * preference surgery — restoring a boolean under a string key would corrupt the
- * store (ClassCastException on read). New settings must be added here too.
+ * store (ClassCastException on read). Carries EVERY [SettingsRepository.AppSettings]
+ * field (RP-013 — drift test fails when one is missing); new fields default to
+ * the AppSettings default so archives from older app versions still decode.
  */
 @Serializable
 data class SettingsBackup(
@@ -22,6 +24,22 @@ data class SettingsBackup(
     val leftHanded: Boolean,
     val speedDefaultWpm: Int,
     val speedPunctuationPauses: String,
+    val flagPdfNewEngine: Boolean = SettingsRepository.AppSettings().flagPdfNewEngine,
+    val flagEpubNewLayout: Boolean = SettingsRepository.AppSettings().flagEpubNewLayout,
+    val flagOcr: Boolean = SettingsRepository.AppSettings().flagOcr,
+    val flagSpeedAdaptive: Boolean = SettingsRepository.AppSettings().flagSpeedAdaptive,
+    val flagTwoPageMode: Boolean = SettingsRepository.AppSettings().flagTwoPageMode,
+    val lastHighlightColor: Int = SettingsRepository.AppSettings().lastHighlightColor,
+    val onboardingDone: Boolean = SettingsRepository.AppSettings().onboardingDone,
+    val importMaxBytes: Long = SettingsRepository.AppSettings().importMaxBytes,
+    val gridView: Boolean = SettingsRepository.AppSettings().gridView,
+    val typeFontFamily: String? = SettingsRepository.AppSettings().typeFontFamily,
+    val typeFontSizePercent: Int? = SettingsRepository.AppSettings().typeFontSizePercent,
+    val typeLineHeight: Double? = SettingsRepository.AppSettings().typeLineHeight,
+    val typeParagraphSpacing: Double? = SettingsRepository.AppSettings().typeParagraphSpacing,
+    val typePageMargins: Double? = SettingsRepository.AppSettings().typePageMargins,
+    val typeJustify: Boolean? = SettingsRepository.AppSettings().typeJustify,
+    val typeHyphenation: Boolean? = SettingsRepository.AppSettings().typeHyphenation,
 ) {
     companion object {
         fun of(s: SettingsRepository.AppSettings) = SettingsBackup(
@@ -36,6 +54,22 @@ data class SettingsBackup(
             leftHanded = s.leftHanded,
             speedDefaultWpm = s.speedDefaultWpm,
             speedPunctuationPauses = s.speedPunctuationPauses,
+            flagPdfNewEngine = s.flagPdfNewEngine,
+            flagEpubNewLayout = s.flagEpubNewLayout,
+            flagOcr = s.flagOcr,
+            flagSpeedAdaptive = s.flagSpeedAdaptive,
+            flagTwoPageMode = s.flagTwoPageMode,
+            lastHighlightColor = s.lastHighlightColor,
+            onboardingDone = s.onboardingDone,
+            importMaxBytes = s.importMaxBytes,
+            gridView = s.gridView,
+            typeFontFamily = s.typeFontFamily,
+            typeFontSizePercent = s.typeFontSizePercent,
+            typeLineHeight = s.typeLineHeight,
+            typeParagraphSpacing = s.typeParagraphSpacing,
+            typePageMargins = s.typePageMargins,
+            typeJustify = s.typeJustify,
+            typeHyphenation = s.typeHyphenation,
         )
     }
 }
@@ -55,4 +89,20 @@ suspend fun SettingsRepository.restoreSettings(backup: SettingsBackup) {
     setLeftHanded(backup.leftHanded)
     setDefaultWpm(backup.speedDefaultWpm)
     setSpeedPunctuationPauses(backup.speedPunctuationPauses)
+    setFlagPdfNewEngine(backup.flagPdfNewEngine)
+    setFlagEpubNewLayout(backup.flagEpubNewLayout)
+    setFlagOcr(backup.flagOcr)
+    setFlagSpeedAdaptive(backup.flagSpeedAdaptive)
+    setFlagTwoPageMode(backup.flagTwoPageMode)
+    setLastHighlightColor(backup.lastHighlightColor)
+    setOnboardingDone(backup.onboardingDone)
+    setImportMaxBytes(backup.importMaxBytes)
+    setGridView(backup.gridView)
+    setTypeFontFamily(backup.typeFontFamily)
+    setTypeFontSizePercent(backup.typeFontSizePercent)
+    setTypeLineHeight(backup.typeLineHeight)
+    setTypeParagraphSpacing(backup.typeParagraphSpacing)
+    setTypePageMargins(backup.typePageMargins)
+    setTypeJustify(backup.typeJustify)
+    setTypeHyphenation(backup.typeHyphenation)
 }
