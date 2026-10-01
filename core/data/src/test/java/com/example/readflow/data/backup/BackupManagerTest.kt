@@ -1,0 +1,226 @@
+package com.example.readflow.data.backup
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.local.AnnotationEntity
+import com.example.readflow.data.local.BookEntity
+import com.example.readflow.data.local.ReadingPositionEntity
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.local.SessionEntity
+import com.example.readflow.data.repository.SettingsRepository
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * RP-009 (F13): MERGE must reconcile sha256 collisions — the same document is
+ * the same book, so the incoming row adopts the LOCAL id (never dropped,
+ * never orphaning its dependents) and the result counts actual changes.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BackupManagerTest {
+
+    private lateinit var context: Context
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var manager: BackupManager
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        manager = BackupManager(
+            context = context,
+            database = db,
+            backupDao = db.backupDao(),
+            fileStore = FileStore(context),
+            settingsRepository = SettingsRepository(context),
+        )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    private fun book(id: String, sha: String, title: String) = BookEntity(
+        id = id,
+        title = title,
+        author = null,
+        format = "PDF",
+        sha256 = sha,
+        sizeBytes = 1L,
+        storedPath = "/books/$id.pdf",
+        readablePath = null,
+        coverPath = null,
+        totalPages = 10,
+        totalWords = null,
+        status = "READING",
+        favorite = false,
+        importedAt = 1L,
+        lastOpenedAt = null,
+        languageTag = null,
+        indexState = "READY",
+        indexProgress = null,
+        indexProgressTotal = null,
+    )
+
+    private fun position(bookId: String, page: Int) = ReadingPositionEntity(
+        bookId = bookId,
+        locationJson = "{}",
+        currentPage = page,
+        fraction = 0.5f,
+        furthestPage = page,
+        updatedAt = 1L,
+    )
+
+    private fun session(id: String, bookId: String) = SessionEntity(
+        id = id,
+        bookId = bookId,
+        startedAt = 1L,
+        activeMs = 1_000L,
+        pagesAdvanced = 1,
+        uniquePagesRead = 1,
+        wordsRead = 10,
+        mode = "TEST",
+        localDate = "2026-10-01",
+        zoneId = "UTC",
+        avgWpm = null,
+    )
+
+    private fun annotation(id: String, bookId: String) = AnnotationEntity(
+        id = id,
+        bookId = bookId,
+        type = "NOTE",
+        anchorJson = "{}",
+        sortKey = 1.0,
+        quote = null,
+        noteText = "note",
+        color = null,
+        mediaPath = null,
+        label = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+        deletedAt = null,
+    )
+
+    private fun previewOf(
+        books: List<BookEntity> = emptyList(),
+        positions: List<ReadingPositionEntity> = emptyList(),
+        sessions: List<SessionEntity> = emptyList(),
+        annotations: List<AnnotationEntity> = emptyList(),
+    ): BackupPreview {
+        val export = DatabaseExport(
+            books = books,
+            positions = positions,
+            sessions = sessions,
+            annotations = annotations,
+        )
+        return BackupPreview(
+            createdAt = 1L,
+            appVersion = "test",
+            books = books.size,
+            annotations = annotations.size,
+            mediaFiles = 0,
+            databaseJson = json.encodeToString(export),
+            settings = null,
+        )
+    }
+
+    @Test
+    fun merge_sha256Collision_adoptsLocalId_andRemapsReferences() = runTest {
+        // The same document already lives here under a different id (RP-009).
+        db.bookDao().insert(book(id = "local-1", sha = "S1", title = "Local title"))
+        db.readingPositionDao().upsert(position("local-1", page = 7))
+
+        val incoming = previewOf(
+            books = listOf(book(id = "remote-1", sha = "S1", title = "Remote title")),
+            positions = listOf(position("remote-1", page = 3)),
+            sessions = listOf(session("s1", "remote-1")),
+            annotations = listOf(annotation("a1", "remote-1")),
+        )
+        val result = manager.restore(incoming, RestoreMode.MERGE)
+
+        val books = db.backupDao().allBooks()
+        assertEquals("exactly one row per document", 1, books.size)
+        assertEquals("local id survives", "local-1", books[0].id)
+        assertEquals("incoming content applied", "Remote title", books[0].title)
+
+        // Dependent rows must follow the adopted id — no orphans.
+        assertNull("stale remote position", db.readingPositionDao().get("remote-1"))
+        assertEquals(
+            "position remapped",
+            "local-1",
+            db.backupDao().allPositions().single().bookId,
+        )
+        assertEquals(
+            "session remapped",
+            "local-1",
+            db.backupDao().allSessions().single().bookId,
+        )
+        assertEquals(
+            "annotation remapped",
+            "local-1",
+            db.backupDao().allAnnotations().single().bookId,
+        )
+
+        assertEquals("one actual change", 1, result.booksRestored)
+    }
+
+    @Test
+    fun merge_countsOnlyActualChanges() = runTest {
+        db.bookDao().insert(book(id = "b1", sha = "S1", title = "Same"))
+        val incoming = previewOf(books = listOf(book(id = "b1", sha = "S1", title = "Same")))
+
+        val first = manager.restore(incoming, RestoreMode.MERGE)
+        assertEquals("nothing changed", 0, first.booksRestored)
+
+        val second = manager.restore(incoming, RestoreMode.MERGE)
+        assertEquals("still nothing changed", 0, second.booksRestored)
+
+        val updated = previewOf(books = listOf(book(id = "b1", sha = "S1", title = "New title")))
+        val third = manager.restore(updated, RestoreMode.MERGE)
+        assertEquals("one row actually changed", 1, third.booksRestored)
+    }
+
+    @Test
+    fun replace_keepsIncomingIds_andCountsAll() = runTest {
+        db.bookDao().insert(book(id = "local-1", sha = "S1", title = "Local"))
+
+        val incoming = previewOf(books = listOf(book(id = "remote-1", sha = "S1", title = "Remote")))
+        val result = manager.restore(incoming, RestoreMode.REPLACE)
+
+        val books = db.backupDao().allBooks()
+        assertEquals(1, books.size)
+        assertEquals("remote-1", books[0].id)
+        assertEquals("Remote", books[0].title)
+        assertEquals(1, result.booksRestored)
+    }
+
+    @Test
+    fun reconcileBookIds_mapsCollisions_only() {
+        val local = listOf(book("local-1", "S1", "a"), book("local-2", "S2", "b"))
+        val incoming = listOf(
+            book("remote-1", "S1", "c"), // collision → remap
+            book("remote-2", "S3", "d"), // new document → untouched
+            book("local-2", "S2", "e"), // same id already → untouched
+        )
+
+        assertEquals(mapOf("remote-1" to "local-1"), reconcileBookIds(incoming, local))
+        assertEquals(emptyMap<String, String>(), reconcileBookIds(emptyList(), local))
+        assertEquals(emptyMap<String, String>(), reconcileBookIds(incoming, emptyList()))
+    }
+}

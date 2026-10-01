@@ -32,7 +32,7 @@
 | RP-006 | HIGH | `ReminderWorker` no skip-if-target-met; no "Goal updates" channel | Skip when met; add low-priority channel | worker skip/fires tests | DONE |
 | RP-007 | HIGH | `RECEIVE_BOOT_COMPLETED` never declared; TIME/TIMEZONE delivery unverified | Declare permission (ADR-002 addendum); verify broadcast delivery | receiver test + manifest grep | DONE |
 | RP-008 | HIGH | `AnnotationRepository` numbers filtered subsets; `get()` returns 0 | Number unfiltered list then filter; never emit 0 | repo tests (filter/search/one) | DONE |
-| RP-009 | HIGH | `BackupManager` MERGE silently drops sha256-collision books | Reconcile by `sha256` (reuse local id); count actual changes | `BackupManagerTest` collision | TODO |
+| RP-009 | HIGH | `BackupManager` MERGE silently drops sha256-collision books | Reconcile by `sha256` (reuse local id); count actual changes | `BackupManagerTest` collision | DONE |
 | RP-010 | HIGH | `BackupManager` preview extracts media into live dir; sweep-all export | Stage in temp dir; clean on dismiss; export only referenced media | overwrite/cancel tests | TODO |
 | RP-011 | MED | REPLACE restore purges rows but not files | Delete purged rows' files/covers/converted/media | restore-replace file test | TODO |
 | RP-012 | MED | Restore never re-arms reminders | Call `ReminderChainRepairer.rescheduleAll()` after restore | restore test | TODO |

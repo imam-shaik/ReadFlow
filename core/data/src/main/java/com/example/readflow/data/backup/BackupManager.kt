@@ -175,7 +175,32 @@ class BackupManager @Inject constructor(
         withContext(ioDispatcher) {
             val export = json.decodeFromString<DatabaseExport>(preview.databaseJson)
             val annotations = export.annotations.map { it.withRemappedMedia() }
-            database.withTransaction {
+            val result = database.withTransaction {
+                // RP-009 (F13 MERGE): reconcile sha256 collisions first — the same
+                // document adopts the LOCAL id, so the unique index never fires and
+                // every dependent table remaps with it. REPLACE purges first,
+                // so no collisions can exist there.
+                val idMap = if (mode == RestoreMode.MERGE) {
+                    reconcileBookIds(export.books, backupDao.allBooks())
+                } else {
+                    emptyMap()
+                }
+                fun remapBookId(id: String) = idMap[id] ?: id
+                val books = export.books.map { it.copy(id = remapBookId(it.id)) }
+                val positions = export.positions.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val remappedAnnotations = annotations.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val sessions = export.sessions.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val goals = export.goals.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val reminders = export.reminders.map {
+                    it.copy(bookId = it.bookId?.let { bookId -> remapBookId(bookId) })
+                }
+                val collectionBooks = export.collectionBooks.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val existingById = if (mode == RestoreMode.MERGE) {
+                    backupDao.allBooks().associateBy { it.id }
+                } else {
+                    emptyMap()
+                }
+
                 if (mode == RestoreMode.REPLACE) {
                     backupDao.purgeCollectionBooks()
                     backupDao.purgeCollections()
@@ -187,19 +212,28 @@ class BackupManager @Inject constructor(
                     backupDao.purgeDailyStats()
                     backupDao.purgeBooks()
                 }
-                backupDao.restoreBooks(export.books)
-                backupDao.restorePositions(export.positions)
-                backupDao.restoreAnnotations(annotations)
-                backupDao.restoreSessions(export.sessions)
-                backupDao.restoreGoals(export.goals)
-                backupDao.restoreReminders(export.reminders)
+                backupDao.restoreBooks(books)
+                backupDao.restorePositions(positions)
+                backupDao.restoreAnnotations(remappedAnnotations)
+                backupDao.restoreSessions(sessions)
+                backupDao.restoreGoals(goals)
+                backupDao.restoreReminders(reminders)
                 backupDao.restoreDailyStats(export.dailyStats)
                 backupDao.restoreCollections(export.collections)
-                backupDao.restoreCollectionBooks(export.collectionBooks)
+                backupDao.restoreCollectionBooks(collectionBooks)
+
+                // RP-009: report what actually changed — MERGE counts rows that
+                // differ from the live data, REPLACE counts everything it wrote.
+                RestoreResult(
+                    booksRestored = when (mode) {
+                        RestoreMode.REPLACE -> books.size
+                        RestoreMode.MERGE -> books.count { existingById[it.id] != it }
+                    },
+                )
             }
             preview.settings?.let { settingsRepository.restoreSettings(it) }
             clearStaging()
-            RestoreResult(booksRestored = export.books.size)
+            result
         }
 
     /** Annotation media extracted to this device — remap stored absolute paths. */
@@ -281,6 +315,26 @@ data class BackupPreview(
 enum class RestoreMode { MERGE, REPLACE }
 
 data class RestoreResult(val booksRestored: Int)
+
+/**
+ * RP-009 (F13 MERGE): maps incoming book ids onto existing local ids when the
+ * sha256 matches — one document, one row. Same-id matches need no mapping.
+ * Malformed exports carrying two rows with one sha both map to the local id and
+ * the later upsert wins (an export like that cannot come from a healthy
+ * database, where sha256 is unique).
+ */
+internal fun reconcileBookIds(
+    incoming: List<BookEntity>,
+    local: List<BookEntity>,
+): Map<String, String> {
+    val localIdBySha = local.associateBy({ it.sha256 }, { it.id })
+    return incoming
+        .mapNotNull { book ->
+            val localId = localIdBySha[book.sha256] ?: return@mapNotNull null
+            if (localId == book.id) null else book.id to localId
+        }
+        .toMap()
+}
 
 /** database.json document — one array per table, stable field order. */
 @Serializable

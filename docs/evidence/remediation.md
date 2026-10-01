@@ -380,3 +380,52 @@ Kotlin — fine for per-book annotation counts (bounded), but if a single book e
 held thousands of annotations the DB-side type filter would be worth revisiting.
 `AnnotationDao.countBefore` (typed variant) has no callers — pre-existing dead
 surface, deferred to the RP-023 dead-code sweep.
+
+### RP-009 — backup MERGE: sha256 reconciliation + honest counts (HIGH) — DONE 2026-10-01
+
+**Finding (red-verified).** Books carry a **unique sha256 index**. MERGE upserted
+the incoming row keyed by id: when the same document already existed locally
+under a different id, the insert hit the sha256 index and the fallback
+update-by-id matched 0 rows — the incoming book was **silently dropped** while
+its dependent rows (position/session/annotation keyed by the remote id) restored
+anyway, orphaned. Red run proved it verbatim:
+`expected:<[Remote] title> but was:<[Local] title>`. `RestoreResult.booksRestored`
+also blindly reported `export.books.size`.
+
+**Fix** (`BackupManager.kt`).
+- New pure `reconcileBookIds(incoming, local)`: incoming id → local id whenever
+  `sha256` matches (same document = same book); same-id and new documents
+  untouched. Malformed two-rows-one-sha exports map both to the local id (later
+  upsert wins) — documented; healthy databases can't produce them (unique index).
+- `restore()` (MERGE only; REPLACE purges first so no collisions exist): builds
+  the map **inside the transaction before any write**, then remaps `books.id` and
+  every dependent `bookId` (positions, annotations, sessions, goals, reminders —
+  nullable handled, collectionBooks).
+- Count = actual changes: MERGE counts remapped incoming rows that differ from
+  the live rows (`existingById[it.id] != it`); REPLACE counts what it wrote
+  (DB was wiped — the incoming set *is* the change).
+
+**Test evidence** (`BackupManagerTest`, new, 4 tests, Robolectric + in-memory Room,
+hand-built `BackupPreview` — no media/IO involved):
+- `merge_sha256Collision_adoptsLocalId_andRemapsReferences` — RED first
+  (title + orphan asserts), now green: one row, local id, incoming content,
+  position/session/annotation all remapped, `booksRestored == 1`.
+- `merge_countsOnlyActualChanges` — RED first (`expected:<0> but was:<1>`):
+  identical merge twice → 0, then a real edit → 1.
+- `replace_keepsIncomingIds_andCountsAll` — guard: REPLACE path unchanged.
+- `reconcileBookIds_mapsCollisions_only` — pure-mapping edge cases.
+
+**Mutation check:** `reconcileBookIds(export.books, emptyList())` (no local
+rows → empty map) → exactly `merge_sha256Collision… FAILED` (1/4); restored, 4/4.
+
+**Commands + results**
+- `--tests "*BackupManagerTest*"` → red `tests="3" failures="2"` (pre-fix) →
+  fix → `tests="4" failures="0"`; mutation → `4 tests completed, 1 failed`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, `tests="98"
+  failures="0"`.
+
+**Known gaps.** Backup *media* filename collisions (two different files, same
+name) aren't reconciled — pre-existing, out of RP-009's scope (sha256 books
+only). Goals/reminders keep their own ids on purpose (goal↔reminder links are
+id-based, not document-based).
