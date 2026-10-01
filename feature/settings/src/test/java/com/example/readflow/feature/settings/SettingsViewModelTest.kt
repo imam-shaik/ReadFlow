@@ -410,8 +410,12 @@ class SettingsViewModelTest {
 
         // The repair launch finishes on Room's executors (real time); the VM's
         // Main dispatcher is virtual here, so wait on a real dispatcher.
+        // 30s, not 5s: under the full gate's parallel workers on this
+        // memory-capped host, first-use Room work can exceed 5s (observed
+        // expected:<0> but was:<-1>). A genuinely broken chain still fails —
+        // just after the deadline.
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            val deadline = System.currentTimeMillis() + 5_000L
+            val deadline = System.currentTimeMillis() + 30_000L
             while (reported == -1 && System.currentTimeMillis() < deadline) {
                 kotlinx.coroutines.delay(25)
             }
