@@ -11,6 +11,12 @@ import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+/** Column projection for [BookDao.allStoredPaths] (RP-002 storage sweep). */
+data class StoredPathRow(
+    val storedPath: String,
+    val readablePath: String?,
+)
+
 @Dao
 interface BookDao {
     /**
@@ -32,6 +38,13 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE sha256 = :sha256")
     suspend fun getByHash(sha256: String): BookEntity?
+
+    /**
+     * RP-002 storage sweep: every stored path any row (live or soft-deleted)
+     * still owns — a file no row references is a crash leftover.
+     */
+    @Query("SELECT storedPath, readablePath FROM books")
+    suspend fun allStoredPaths(): List<StoredPathRow>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(book: BookEntity)

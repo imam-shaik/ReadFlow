@@ -36,3 +36,45 @@ for every session that only advanced via flushes (F10/D10 violated).
 
 **Known gaps.** Idle-window cap (90 s) isn't asserted end-to-end (would need a
 90 s sleep); the pure ledger cap is already covered by `ActiveTimeLedgerTest`.
+
+### RP-002 — import orphans + startup sweeper (HIGH) — DONE 2026-10-01
+
+**Findings.** (a) `BookImporter.import()` left the app-private copy on disk
+when the sniff rejected the content (Unsupported throw after the copy) and
+when `bookDao.insert` crashed — two orphan paths (kill-mid-import analog,
+F1.2 AC). (b) Nothing ever cleaned crash leftovers: `*.tmp` temps from
+`FileStore` atomic writes, or stored copies no row references.
+
+**Fix.**
+- `BookImporter.kt`: the import body tracks a `residue` file (updated on the
+  rename in `alignExtension`); on any `Result` failure the residue is deleted,
+  and cleared the moment the DB row owns the file. Duplicate/restore paths
+  (already deleting the fresh copy) are success outcomes — untouched.
+- New `StorageSweeper` (core/data, `@Singleton`): cold-start sweep deletes
+  stale `*.tmp` in all four store dirs + unreferenced `books/*` (by
+  `allStoredPaths()` — live **and** soft-deleted rows own their files, so the
+  Undo window is safe). Both gated by `SWEEP_MIN_AGE_MS` (1 h, named const) so
+  an in-flight import is never disturbed. Wired in `ReadFlowApplication.onCreate`
+  via `sweepOnStartup()` (IO dispatcher).
+- `BookDao.allStoredPaths()` + `StoredPathRow` projection (minimal new API —
+  `allBooks()` lives on the backup DAO and is the wrong dependency).
+
+**Test-first evidence.** `BookImporterTest` (4 tests) written first → red run
+failed exactly the two orphan tests (`import_unsupportedContent…`,
+`import_rowInsertFailure…`; happy-path + duplicate already green), then the
+fix turned them green. `StorageSweeperTest` (4 tests): stale temps deleted in
+every store dir; fresh temp + fresh unreferenced book kept (in-flight import);
+stale unreferenced deleted; referenced and soft-deleted kept.
+
+**Commands + results**
+- Pre-fix: `:core:data:testDebugUnitTest --tests "*BookImporterTest*"` →
+  `4 tests completed, 2 failed` (both orphan paths).
+- Post-fix: `--tests "*BookImporterTest*" --tests "*StorageSweeperTest*"` →
+  `tests="4" failures="0"` ×2.
+- `:core:data:testDebugUnitTest` (full module) → `BUILD SUCCESSFUL`
+  (10 suites, 77 tests, 0 failures).
+- `:app:assembleDebug` → `BUILD SUCCESSFUL` (Hilt wiring of the sweeper).
+
+**Known gaps.** Thumbnails/converted/annotations orphans (non-tmp) are out of
+this phase's scope per plan; true process-kill is simulated by the exploding
+DAO insert rather than an actual kill.

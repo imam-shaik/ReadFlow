@@ -28,6 +28,9 @@ class ReadFlowApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var indexScheduler: com.example.readflow.data.worker.IndexScheduler
 
+    @Inject
+    lateinit var storageSweeper: com.example.readflow.data.files.StorageSweeper
+
     override fun onCreate() {
         super.onCreate()
         createReminderChannel()
@@ -35,6 +38,8 @@ class ReadFlowApplication : Application(), Configuration.Provider {
         scheduleBookPurge()
         // WS-6.3: anything left PENDING (import interrupted, first run) indexes now.
         indexScheduler.requestIndexing()
+        // RP-002: crash leftovers (*.tmp, unreferenced stored copies) — cold start.
+        storageSweeper.sweepOnStartup()
     }
 
     /**

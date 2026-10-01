@@ -39,7 +39,11 @@ class BookImporter @Inject constructor(
     }
 
     suspend fun import(uri: Uri): Result<ImportOutcome> = withContext(Dispatchers.IO) {
-        runCatching {
+        // RP-002: any failure after the app-private copy exists must delete it —
+        // sniff miss, row-insert crash, anything. Cleared the moment the DB row
+        // owns the file (or the file was deliberately removed as a duplicate).
+        var residue: File? = null
+        val outcome = runCatching {
             val name = queryDisplayName(uri) ?: "document"
             val size = querySize(uri)
             val maxBytes = settingsRepository.settings.first().importMaxBytes
@@ -53,6 +57,7 @@ class BookImporter @Inject constructor(
             // by content sniffing after the atomic copy (F1.1 — mislabelled files).
             val hintExt = FileSniffer.extensionOf(name) ?: UNKNOWN_EXTENSION
             val target = fileStore.bookFile(id, hintExt)
+            residue = target
 
             val (hash, storedBytes) = try {
                 val input = context.contentResolver.openInputStream(uri)
@@ -86,6 +91,7 @@ class BookImporter @Inject constructor(
             }
 
             val storedPath = alignExtension(target, id, format.extension)
+            residue = File(storedPath)
 
             bookDao.getByHash(hash)?.let { existing ->
                 File(storedPath).delete()
@@ -121,8 +127,11 @@ class BookImporter @Inject constructor(
                 indexProgressTotal = null,
             )
             bookDao.insert(entity)
+            residue = null
             ImportOutcome.Imported(id)
         }
+        if (outcome.isFailure) residue?.let { file -> runCatching { file.delete() } }
+        outcome
     }
 
     /**
