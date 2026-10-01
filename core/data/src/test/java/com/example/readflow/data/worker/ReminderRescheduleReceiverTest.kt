@@ -60,6 +60,10 @@ class ReminderRescheduleReceiverTest {
 
     @After
     fun tearDown() {
+        // Cancel delayed unique work before the WM database closes — otherwise
+        // WorkManager's scheduler may touch the closed DB on a background thread
+        // and leak an UncaughtExceptionsBeforeTest into the next test.
+        WorkManager.getInstance(context).cancelAllWork().result.get(5, TimeUnit.SECONDS)
         db.close()
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
@@ -101,6 +105,18 @@ class ReminderRescheduleReceiverTest {
             .get(5, TimeUnit.SECONDS)
             .size
 
+    /**
+     * The receiver finishes its `goAsync()` coroutine on a real IO thread after
+     * the last assertion — teardown closes DB/WorkManager underneath it, which
+     * can leak an uncaught exception into the next test. Settle: let the IO
+     * coroutine drain, then idle the main looper so no queued runnables outlive
+     * the test (Robolectric raises UnExecutedRunnablesException otherwise).
+     */
+    private fun settleReceiverCoroutine() {
+        Thread.sleep(300)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun bootCompleted_rearmsEnabledReminder_andSkipsDisabled() = kotlinx.coroutines.runBlocking {
         seedReminder("r1", enabled = true)
@@ -111,6 +127,7 @@ class ReminderRescheduleReceiverTest {
         assertTrue("enabled reminder must be re-enqueued", awaitScheduled("r1"))
         Thread.sleep(300)
         assertTrue("disabled reminder must stay unenqueued", scheduledIds("r2") == 0)
+        settleReceiverCoroutine()
     }
 
     @Test
@@ -121,6 +138,7 @@ class ReminderRescheduleReceiverTest {
 
         Thread.sleep(300)
         assertTrue("no work may be enqueued for foreign actions", scheduledIds("r1") == 0)
+        settleReceiverCoroutine()
     }
 
     @Test
@@ -130,5 +148,6 @@ class ReminderRescheduleReceiverTest {
         receiver.onReceive(context, Intent(Intent.ACTION_TIMEZONE_CHANGED))
 
         assertTrue("timezone change must recompute the next slot", awaitScheduled("r1"))
+        settleReceiverCoroutine()
     }
 }

@@ -28,7 +28,9 @@ class ReminderRescheduleReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in RESCHEDULE_ACTIONS) return
-        val pending = goAsync()
+        // goAsync() is null unless the framework dispatched this broadcast
+        // (direct invocation, e.g. tests); null means nothing to finish.
+        val pending: BroadcastReceiver.PendingResult? = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 reminderDao.enabledOnce().forEach { reminder ->
@@ -39,7 +41,7 @@ class ReminderRescheduleReceiver : BroadcastReceiver() {
                     )
                 }
             } finally {
-                pending.finish()
+                pending?.finish()
             }
         }
     }

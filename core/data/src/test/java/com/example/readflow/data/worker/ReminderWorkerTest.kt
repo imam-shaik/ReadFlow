@@ -66,6 +66,10 @@ class ReminderWorkerTest {
 
     @After
     fun tearDown() {
+        // Cancel delayed unique work before the WM database closes — otherwise
+        // WorkManager's scheduler may touch the closed DB on a background thread
+        // and leak an UncaughtExceptionsBeforeTest into the next test.
+        androidx.work.WorkManager.getInstance(context).cancelAllWork().result.get(5, java.util.concurrent.TimeUnit.SECONDS)
         db.close()
         WorkManagerTestInitHelper.closeWorkDatabase()
     }
