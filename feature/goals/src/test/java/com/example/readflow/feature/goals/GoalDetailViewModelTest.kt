@@ -194,4 +194,25 @@ class GoalDetailViewModelTest {
         val extended = viewModel.uiState.first { it.goal?.targetDays == 17 }
         assertEquals(17, extended.goal!!.targetDays)
     }
+
+    /**
+     * RP-189 regression: editing days through the ViewModel used to clear the
+     * stored finish-by date (the repository treated any days write as superseding
+     * the date). The date must survive, and the dialog must show the edited days.
+     */
+    @Test
+    fun edit_daysEdited_preservesTargetDate() = runTest {
+        seedGoal()
+        val finishBy = GoalEngine.dayKey(GoalEngine.today().plusDays(7))
+        goalRepository.edit(goalId, targetDate = finishBy)
+
+        viewModel.edit(targetDays = 15, readingDaysMask = null, minutesPerDay = null)
+
+        val edited = goalRepository.observeAll()
+            .first { goals -> goals.any { it.id == goalId && it.targetDays == 15 } }
+            .first { it.id == goalId }
+        assertEquals(finishBy, edited.targetDate)
+        val state = viewModel.uiState.first { it.targetDays == 15 }
+        assertEquals(finishBy, state.goal!!.targetDate)
+    }
 }

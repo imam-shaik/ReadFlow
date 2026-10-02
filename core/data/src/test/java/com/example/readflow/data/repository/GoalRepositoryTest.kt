@@ -219,15 +219,31 @@ class GoalRepositoryTest {
     }
 
     @Test
-    fun edit_replacesDateTarget_withDaysTarget() = runTest {
+    fun edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied() = runTest {
         val goal = createGoal()
         repository.edit(goal.id, targetDate = monday.plusDays(20).toString())
         assertEquals(monday.plusDays(20).toString(), repository.get(goal.id)!!.targetDate)
 
-        val edited = repository.edit(goal.id, targetDays = 14)!!
+        // RP-189: when the caller explicitly supplies a targetDate, it takes
+        // precedence and replaces whatever was stored (days target is derived).
+        val edited = repository.edit(goal.id, targetDate = monday.plusDays(30).toString())!!
 
+        assertEquals(monday.plusDays(30).toString(), edited.targetDate)
+        assertEquals(null, edited.targetDays)
+    }
+
+
+
+    @Test
+    fun edit_preservesDateTarget_whenMaskAndDaysBothEdited() = runTest {
+        val goal = createGoal(targetDays = 10)
+        repository.edit(goal.id, targetDate = monday.plusDays(20).toString())
+        repository.edit(goal.id, targetDays = 14, readingDaysMask = 0b0001_1111)
+
+        val edited = repository.get(goal.id)!!
         assertEquals(14, edited.targetDays)
-        assertNull(edited.targetDate)
+        assertEquals(0b0001_1111, edited.readingDaysMask)
+        assertEquals(monday.plusDays(20).toString(), edited.targetDate)
     }
 
     /** RP-020: delegates everything but the failing write. */

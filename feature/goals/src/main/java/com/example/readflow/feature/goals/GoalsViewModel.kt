@@ -63,6 +63,14 @@ class GoalsViewModel @Inject constructor(
                         .filter { GoalEngine.qualifies(it.activeMs, it.pages, goal.minutesPerDay) }
                         .map { GoalEngine.parseDay(it.localDate) }
                         .toSet()
+                    // RP-189: a date-authoritative goal stores no targetDays —
+                    // derive it from the date so pace never sees 0 days.
+                    val goalDays = goal.targetDays ?: goal.targetDate?.let { iso ->
+                        GoalEngine.targetDaysBetween(
+                            GoalEngine.parseDay(goal.startDate),
+                            GoalEngine.parseDay(iso),
+                        )
+                    } ?: 0
                     GoalListItem(
                         goal = goal,
                         bookTitle = titleById[goal.bookId] ?: "",
@@ -70,7 +78,7 @@ class GoalsViewModel @Inject constructor(
                             createdAt = GoalEngine.parseDay(goal.startDate),
                             today = today,
                             daysRead = qualifyingDays,
-                            goalDays = goal.targetDays ?: 0,
+                            goalDays = goalDays,
                             pausedDays = goal.pausedDays,
                             pausedOn = goal.pausedAt?.let { pausedAt ->
                                 java.time.Instant.ofEpochMilli(pausedAt)

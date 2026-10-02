@@ -31,6 +31,12 @@ data class GoalDetailUiState(
     val totalPages: Int = 0,
     val currentPage: Int = 0,
     val calculation: GoalCalculation? = null,
+    /**
+     * RP-189: effective days target the edit dialog opens with — stored
+     * [Goal.targetDays] when present, otherwise derived from the date target,
+     * so a date-authoritative goal never shows a fabricated "1".
+     */
+    val targetDays: Int = 0,
     val minutesPerPage: Double = 0.0,
     /** Settled summary captured the moment the goal is marked done (B.4). */
     val completedSummary: CompletedGoalSummary? = null,
@@ -85,9 +91,9 @@ class GoalDetailViewModel @Inject constructor(
         } else {
             0.0
         }
-        val effectiveDays = goal.targetDays ?: goal.targetDate?.let { iso ->
+        val effectiveDays = (goal.targetDays ?: goal.targetDate?.let { iso ->
             GoalEngine.targetDaysBetween(GoalEngine.parseDay(goal.startDate), GoalEngine.parseDay(iso))
-        } ?: 1
+        } ?: 1).coerceAtLeast(1)
         // RP-036: a day whose share is already banked leaves the remaining-days
         // budget — the same `goalMet` verdict the stats row and the reminder use.
         val todayKey = GoalEngine.dayKey(GoalEngine.today())
@@ -111,6 +117,7 @@ class GoalDetailViewModel @Inject constructor(
             totalPages = totalPages,
             currentPage = currentPage,
             calculation = calculation,
+            targetDays = effectiveDays,
             minutesPerPage = minutesPerPage,
             completedSummary = completedSummary,
             missing = false,
@@ -148,6 +155,13 @@ class GoalDetailViewModel @Inject constructor(
         summary.value = null
     }
 
+    /**
+     * RP-189: only the fields the dialog reports as *edited* are non-null, and
+     * [targetDate] is never touched here — the repository preserves every
+     * `null` parameter, so an edit of days/mask/minutes can no longer wipe a
+     * stored finish-by date (the original bug: `targetDays` was always passed
+     * and the repository cleared `targetDate` whenever days were supplied).
+     */
     fun edit(targetDays: Int?, readingDaysMask: Int?, minutesPerDay: Int?) =
         viewModelScope.launch { goalRepository.edit(goalId, targetDays, null, readingDaysMask, minutesPerDay) }
 

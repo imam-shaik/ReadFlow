@@ -126,7 +126,9 @@ fun GoalDetailScreen(
                 )
                 if (showEdit) {
                     EditGoalDialog(
-                        currentDays = goal.targetDays ?: 1,
+                        // RP-189: the VM's effective days — never a fabricated 1
+                        // for a date-authoritative goal.
+                        currentDays = state.targetDays,
                         currentMask = goal.readingDaysMask,
                         currentMinutes = goal.minutesPerDay,
                         onSave = { days, mask, minutes ->
@@ -291,7 +293,12 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-/** F12.2 edit: targets and reading days; mask edits re-arm reminders (F12.3). */
+/**
+ * F12.2 edit: targets and reading days; mask edits re-arm reminders (F12.3).
+ * RP-189: `onSave` receives `null` for every field the user did NOT change —
+ * the repository treats `null` as "keep the stored value", which is what
+ * preserves a finish-by date across a days/mask/minutes edit.
+ */
 @Composable
 private fun EditGoalDialog(
     currentDays: Int,
@@ -332,7 +339,15 @@ private fun EditGoalDialog(
         confirmButton = {
             TextButton(
                 enabled = changed,
-                onClick = { onSave(days, mask.takeIf { it != currentMask }, minutes) },
+                onClick = {
+                    onSave(
+                        // RP-189: pass a field only when it was edited; an
+                        // unchanged value must not count as an explicit write.
+                        days.takeIf { it != currentDays },
+                        mask.takeIf { it != currentMask },
+                        minutes.takeIf { it != currentMinutes },
+                    )
+                },
             ) {
                 Text(stringResource(GoalsR.string.goal_edit_save))
             }

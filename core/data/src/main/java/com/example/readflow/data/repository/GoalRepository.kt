@@ -172,11 +172,21 @@ class GoalRepository @Inject constructor(
      * F12.2: extend a goal that outlived its horizon without resetting history —
      * [extraDays] shift the finish line by growing [targetDays] (and [targetDate]
      * by the same amount when the goal is dated).
+     *
+     * RP-189: a goal whose [targetDate] was edited stores no [targetDays] (the
+     * date is the single source of truth), so the current span is derived from
+     * that date before the extension is applied — both targets then move
+     * together and stay consistent.
      */
     suspend fun extend(id: String, extraDays: Int): Goal? {
         require(extraDays > 0) { "extraDays must be positive, was $extraDays" }
         val goal = goalDao.getById(id) ?: return null
-        val currentDays = goal.targetDays ?: 1
+        val currentDays = goal.targetDays ?: goal.targetDate?.let { date ->
+            GoalEngine.targetDaysBetween(
+                GoalEngine.parseDay(goal.startDate),
+                GoalEngine.parseDay(date),
+            )
+        } ?: 1
         val updated = goal.copy(
             targetDays = currentDays + extraDays,
             targetDate = goal.targetDate?.let { date ->
@@ -191,6 +201,13 @@ class GoalRepository @Inject constructor(
      * F12.2: edit targets/days/mask. Mask changes reschedule reminders so
      * notifications follow the goal days (F12.3). [startDate]/[startPage] are
      * immutable — they anchor every already-measured delta.
+     *
+     * RP-189 edit contract: a parameter that is `null` means "unchanged" and
+     * the stored value is preserved — so a mask-only or minutes-only edit can
+     * never wipe a date target, and a days edit no longer clears it either.
+     * The one exception is an explicit [targetDate]: a finish-by date is the
+     * single source of truth, so the derived [targetDays] is dropped and
+     * recomputed from the date by readers (`GoalEngine.targetDaysBetween`).
      */
     suspend fun edit(
         id: String,
@@ -201,12 +218,12 @@ class GoalRepository @Inject constructor(
     ): Goal? {
         val goal = goalDao.getById(id) ?: return null
         val updated = goal.copy(
-            targetDays = targetDays ?: goal.targetDays,
-            targetDate = when {
-                targetDate !== null -> targetDate
-                targetDays !== null -> null // days target supersedes a stale date
-                else -> goal.targetDate
-            },
+            // RP-189: explicit date → date wins, derived days is dropped;
+            // otherwise only touch [targetDays] when it was supplied.
+            targetDays = if (targetDate !== null) null else (targetDays ?: goal.targetDays),
+            // RP-189: only touch [targetDate] if it was supplied; otherwise keep
+            // the existing value (a days-only edit no longer clears a stored date).
+            targetDate = targetDate ?: goal.targetDate,
             readingDaysMask = readingDaysMask ?: goal.readingDaysMask,
             minutesPerDay = minutesPerDay ?: goal.minutesPerDay,
         )
