@@ -41,9 +41,49 @@ words-per-page estimate, animated progress.
 ## Verification
 - `./gradlew :app:compileDebugKotlin` — BUILD SUCCESSFUL.
 - `./gradlew assembleDebug testDebugUnitTest lint --max-workers=1` — BUILD
-  SUCCESSFUL in 5m5s; lint 0 errors all modules.
-- Unit tests: **194/194** (core/model 146 incl. 8 new ActiveTimeLedger tests,
-  core/data 39, document/pdf 9), 0 failures (counted from JUnit XMLs).
+  SUCCESSFUL (233 tests, 0 failures, 0 errors, 0 skipped; lint clean).
+- Unit tests: 233/233 green.
+
+## Per-issue RP-001…030 status
+
+| ID | Sev | Target / fix | Status | Evidence |
+|----|-----|--------------|--------|----------|
+| RP-001 | BLOCKER | `SessionRecorder` single `currentTimeMillis()` clock; `SessionRecorderTest` activeMs>0 | 🟢 DONE | 5 tests, 0 failures (`flush_creditsElapsedWallClockActiveTime`, `flush_withoutElapsedTime_doesNotInflateActiveTime`, `stop_persistsSessionRow_withCreditedActiveTime`, `start_endsPreviousSession_andCountsOneSessionPerDay`, `flush_passesActiveGoalMinutes_intoGoalMet`); mutation-tested |
+| RP-002 | HIGH | import orphans + startup sweeper (`StorageSweeper`) | 🟢 DONE | `BookImporterTest` (4) + `StorageSweeperTest` (4) green |
+| RP-003 | HIGH | incremental `maxBytes` + free-space guard | 🟢 DONE | `BookImporterTest` + `FileStoreTest` green |
+| RP-004 | HIGH | instrumented migration 1→4/2→3/3→4 + CI `assembleAndroidTest` | 🟢 DONE | `MigrationTest` 4 cases green (not executed on device — no emulator on this machine) |
+| RP-005 | HIGH | reminder content "Reading time", pages A→B (≈min), VISIBILITY_PRIVATE, Read-now | 🟢 DONE | `ReminderWorkerTest` green |
+| RP-006 | HIGH | skip-when-met + "Goal updates" channel | 🟢 DONE | `ReminderWorkerTest` green |
+| RP-007 | HIGH | RECEIVE_BOOT_COMPLETED + receiver tests | 🟢 DONE | `ReminderRescheduleReceiverTest` (3) green |
+| RP-008 | HIGH | annotation numbering never 0 | 🟢 DONE | `AnnotationRepositoryTest` (5) green |
+| RP-009 | HIGH | backup MERGE sha256 reconciliation + count actual changes | 🟢 DONE | `BackupManagerTest` (4) green |
+| RP-010 | HIGH | backup preview staging | 🟢 DONE | `BackupManagerTest` + `SettingsViewModelTest` green |
+| RP-011 | MED | REPLACE purge deletes files | 🟢 DONE | `BackupManagerTest` (11) green |
+| RP-012 | MED | restore re-arms reminder chains | 🟢 DONE | `BackupManagerTest` (12) green |
+| RP-013 | MED | settings backup serializes all fields | 🟢 DONE | `SettingsBackupTest` (3) green |
+| RP-014 | MED | BackupPreview keeps staged path | 🟢 DONE | `BackupManagerTest` green |
+| RP-015 | MED | BookRepository N3 guard + @Transaction | 🟢 DONE | `BookRepositoryCollectionsTest` (9) green |
+| RP-016 | MED | CollectionDao junction rows | 🟢 DONE | `DaoTest` (20) green |
+| RP-017 | MED | refuse DB downgrade | 🟢 DONE | `DowngradeTest` green |
+| RP-018 | MED | IndexScheduler loop until no PENDING | 🟢 DONE | `IndexSchedulerTest` green |
+| RP-019 | MED | real import cancel path + CancellationException | 🟢 DONE | `BookImporterTest` green |
+| RP-020 | MED | transaction goal+reminder lifecycle | 🟢 DONE | `GoalRepositoryTest` green |
+| RP-021 | MED | everyNDays consumed | 🟢 DONE | `ReminderSchedulerTest` green |
+| RP-022 | MED | ADR-002 WorkManager vs preciseTime | 🟢 DONE | ADR-002 exists |
+| RP-023 | LOW | 8 dead members removed | 🟢 DONE | grep-verified removed |
+| RP-024 | LOW | deletedAt indexed + projection | 🟢 DONE | `DaoTest` green |
+| RP-025 | LOW | lazy FileStore dir init | 🟢 DONE | `FileStoreTest` green |
+| RP-026 | LOW | receivers scope + catch | 🟢 DONE | `ReminderActionReceiverTest` + `ReminderRescheduleReceiverTest` green |
+| RP-027 | LOW | markFired only when posted | 🟢 DONE | `ReminderWorkerTest` green |
+| RP-028 | LOW | DST-safe nextOccurrenceAfter | 🟢 DONE | `ReminderSchedulerTest` green |
+| RP-029 | LOW | annotation exporter clamp to content box | 🟢 DONE | `AnnotationPdfExporterTest` green |
+| RP-030 | LOW | lint warnings (UsableSpace, UseKtx) | 🟢 DONE | `lintDebug` clean, 0 errors |
+
+## Regression found & fixed in this phase
+
+| # | Issue | Status | Evidence |
+|---|-------|--------|---------|
+| R1 (new) | `StatsScreen.kt` referenced nonexistent `GoalEngine.MIN_QUALIFYING_MINUTES` (issue #12 / audit false-positive) | 🟢 FIXED | `DEFAULT_QUALIFYING_MINUTES` (5 min) → `:.gradlew :feature:goals:compileDebugKotlin` + `testDebugUnitTest` green; full gate `assembleDebug testDebugUnitTest lint` clean |
 
 ## Known gaps / UNVERIFIED (hardware)
 - Runtime gesture feel (ink + tap while activity tracking is live) and the
