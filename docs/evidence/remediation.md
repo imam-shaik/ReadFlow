@@ -1904,6 +1904,60 @@ is the next row. Awaiting it: `minutesUntilNextEveryNDays` still inlines the
 `everyNDays < EVERY_N_DAYS_MIN` guard separately from the helper, a small
 duplication left alone to keep this commit API-widening only.
 
+### RP-049 — today-met + `lastFiredAt`-today guards (`shouldFire`) — DONE 2026-10-02
+
+**Finding.** `ReminderWorker.doWork` held the whole decision as an inline
+boolean expression, and the **once-per-day guard did not exist at all**: a
+redelivered, rescheduled or reboot-replayed run for a slot that had already
+posted would notify the user a second time on the same day. The expression
+was also untestable — it needed WorkManager, a Room DB and a notification
+manager just to reach.
+
+**Fix.**
+- **`ReminderEngine.shouldFire(reminder, today, goalTargetMet, allowRefire)`**
+  is the single pure decision: enabled → scheduled today (mask or
+  every-N-days) → not skipped today → target not met → slot not already
+  consumed today. "Consumed today" is derived from `lastFiredAt` in
+  `ZoneId.systemDefault()`, the same zone `GoalEngine.today()` reads, so the
+  two can never disagree about which calendar day it is.
+- **Snooze had to be designed in, not bolted on.** `ReminderActionReceiver`
+  re-enqueues the *same* worker class, so a naive guard would have silently
+  killed F12.4's Snooze 30 min / 1 h: the original post stamps
+  `lastFiredAt = today`, and the snoozed run would then go quiet. The
+  receiver now passes a new `KEY_ALLOW_REFIRE` input, which lifts guard 5
+  **only** — a snooze still cannot break a skip, a met goal day or the
+  weekly pattern (asserted).
+- **One canonical row mapping.** `ReminderEntity.toDomain()` was a private
+  duplicate in `ReminderRepository`; it moved next to the other mappers in
+  `Entities.kt` as a shared top-level function, so the worker and the
+  repository map the same eleven fields from one definition.
+
+**Test evidence / mutation (genuine red run).** Test-first in core:model —
+`Unresolved reference 'shouldFire'` × 6 against the old engine. Five engine
+tests cover: fire when unblocked, quiet when the target is met, the
+once-per-day block **and its two cross-day boundaries** (yesterday's fire
+does not silence today; today's fire does not silence tomorrow), snooze
+bypassing exactly one guard, and disabled / skipped / unscheduled /
+un-aligned days. Two worker tests then prove the wiring end-to-end.
+**Mutation:** guard 5 rewritten to `false && …` → `ReminderWorkerTest`:
+8 tests, 1 failed — `secondRunToday_afterARealPost_staysSilent_andStillRebooks`
+reported `max one notification per day expected:<0> but was:<1>` (the snooze
+test passes under that mutation by construction; it is the *pair* that
+proves the distinction). Guard restored, suite green again.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` `:core:model:lintDebug` `:core:data:lintDebug`
+`:app:assembleDebug` → BUILD SUCCESSFUL (core:model **240/0**, core:data
+green). Commit `5780226`.
+
+**Known gaps.** `lastFiredAt` is re-stamped whenever the worker marks a slot
+consumed, including on a suppressed duplicate — harmless today (the next
+scheduled day is unaffected) but it means the field reads "last consumed",
+not "last notified"; `nextOccurrenceAfter` already reads it that way. The
+`snoozedUntil` column is still unused on this platform (ADR-005 exact-alarm
+story), so a snooze survives only as the one-shot WorkManager job — if the
+process dies mid-snooze the notice is lost rather than replayed.
+
 ---
 
 ## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
