@@ -1867,6 +1867,43 @@ Annotation Center does not hold; the field stays honestly null rather than
 fabricated. The PDF format's numbers are asserted by construction, not by a
 byte-level PDF test (platform limitation, documented in the exporter test).
 
+### RP-048 — `everyNDays` evaluation helper — DONE 2026-10-02
+
+**Finding.** The occurrence rule arrived with RP-021 but stayed `private`,
+reachable only through `shouldNotifyToday(…, everyNDays)` and
+`minutesUntilNextEveryNDays(…)` — so the *contract* (epoch-day modulo, the
+1970-01-01 anchor, the `EVERY_N_DAYS_MIN` guard) had no test of its own, and
+`everyNDays = 0`'s division-by-zero safety was proven only indirectly via the
+scheduler's fallback branch. RP-048's row asks for exactly this: the pure
+helper plus engine tests.
+
+**Fix.** `isEveryNDaysOccurrence(today, everyNDays)` is now public with a KDoc
+that states the rule and why the guard doubles as the divide-by-zero
+protection. Behaviour is byte-for-byte unchanged — an API widening, not a
+logic change — so the two existing RP-021 suites that reach it through the
+public schedulers still cover the call sites.
+
+**Test evidence / mutation (genuine red run).** Tests written first, run
+against the private implementation:
+`Cannot access 'fun isEveryNDaysOccurrence(today: LocalDate, everyNDays: Int):
+Boolean': it is private in 'com.example.readflow.model.ReminderEngine'`
+(×10). Three tests added to `ReminderEngineTest`: aligned-day matching
+(including `plusDays(14)` / `minusDays(7)` so month and year boundaries are
+exercised), period-1 matching every day, and invalid periods (`0`, `-7`)
+never matching — the `0` case is the `ArithmeticException` guard.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:model:lintDebug` `:app:assembleDebug` → BUILD SUCCESSFUL,
+core:model **234 tests, 0 failures** (this run also picked up the concurrent
+StatsEngine work landing in the same module; only `ReminderEngine.kt` and
+`ReminderEngineTest.kt` were staged). Commit `eae6436`.
+
+**Known gaps.** The helper is a pure predicate with no notion of the firing
+slot — pairing it with a time-of-day check is RP-049's `shouldFire`, which
+is the next row. Awaiting it: `minutesUntilNextEveryNDays` still inlines the
+`everyNDays < EVERY_N_DAYS_MIN` guard separately from the helper, a small
+duplication left alone to keep this commit API-widening only.
+
 ---
 
 ## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)

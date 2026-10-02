@@ -76,7 +76,7 @@
 | RP-045 | MED ⚖ | D9 global vs per-type numbering, no ADR | ADR-004 + spec erratum | ADR; numbering tests green | DONE `bf11f50` |
 | RP-046 | MED | HTML export missing; JSON lacks `pageLabel`/`displayNumber` | HTML exporter; round-trip fields | 4-format round-trip | DONE `f63f24f` |
 | RP-047 | MED | `AppError` hardcoded English (Dep RP-132/089) | Message keys + args | compile + sweep | TODO |
-| RP-048 | MED | `everyNDays` evaluation helper | Pure helper | engine tests | TODO |
+| RP-048 | MED | `everyNDays` evaluation helper | Pure helper | engine tests | DONE `eae6436` |
 | RP-049 | MED | today-met + `lastFiredAt`-today guards | `shouldFire(reminder, today)` | max-one-per-day tests | TODO |
 | RP-050 | MED ⚖ | `PauseLevel` setting never applied | Apply in playback or delete dead API | playback tests | TODO |
 | RP-051 | MED | Presets wrong (4×WPM, no grouping) | `(wpm, wordsPerChunk)` pairs; 150…1500 + 4 readability | preset tests | TODO |
