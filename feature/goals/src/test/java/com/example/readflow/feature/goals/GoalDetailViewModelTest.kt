@@ -59,6 +59,7 @@ class GoalDetailViewModelTest {
             goalDao = db.goalDao(),
             reminderDao = db.reminderDao(),
             scheduler = FakeScheduler(),
+            database = db,
         )
     }
 

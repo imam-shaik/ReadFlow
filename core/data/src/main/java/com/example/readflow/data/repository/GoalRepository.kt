@@ -1,7 +1,9 @@
 package com.example.readflow.data.repository
 
+import androidx.room.withTransaction
 import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.GoalEntity
+import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.model.Goal
@@ -47,6 +49,7 @@ class GoalRepository @Inject constructor(
     private val goalDao: GoalDao,
     private val reminderDao: ReminderDao,
     private val scheduler: GoalReminderScheduler,
+    private val database: ReadFlowDatabase,
 ) {
     fun observeAll(): Flow<List<Goal>> = goalDao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -84,14 +87,17 @@ class GoalRepository @Inject constructor(
     /**
      * F12.2: a done goal is closed forever — status flips first, then the goal's
      * reminders are unscheduled and disabled so nothing fires for it again.
+     * RP-020: both writes commit together; scheduler side effects run only
+     * after the commit (a failed reminder write rolls the close back entirely).
      */
     suspend fun markDone(id: String, now: Long = System.currentTimeMillis()) {
         val goal = goalDao.getById(id) ?: return
-        goalDao.upsert(goal.copy(status = GoalStatus.DONE.name, pausedAt = null))
-        remindersFor(id).forEach { reminder ->
-            scheduler.cancel(reminder.id)
-            reminderDao.upsert(reminder.copy(enabled = false))
+        val reminders = remindersFor(id)
+        database.withTransaction {
+            goalDao.upsert(goal.copy(status = GoalStatus.DONE.name, pausedAt = null))
+            reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = false)) }
         }
+        reminders.forEach { scheduler.cancel(it.id) }
     }
 
     /**
@@ -102,11 +108,12 @@ class GoalRepository @Inject constructor(
     suspend fun pause(id: String, now: Long = System.currentTimeMillis()): Boolean {
         val goal = goalDao.getById(id) ?: return false
         if (goal.status != GoalStatus.ACTIVE.name || goal.pausedAt != null) return false
-        goalDao.upsert(goal.copy(status = GoalStatus.PAUSED.name, pausedAt = now))
-        remindersFor(id).forEach { reminder ->
-            scheduler.cancel(reminder.id)
-            reminderDao.upsert(reminder.copy(enabled = false))
+        val reminders = remindersFor(id)
+        database.withTransaction {
+            goalDao.upsert(goal.copy(status = GoalStatus.PAUSED.name, pausedAt = now))
+            reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = false)) }
         }
+        reminders.forEach { scheduler.cancel(it.id) }
         return true
     }
 
@@ -134,11 +141,12 @@ class GoalRepository @Inject constructor(
             pausedAt = null,
             pausedDays = goal.pausedDays + span,
         )
-        goalDao.upsert(updated)
-        remindersFor(id).forEach { reminder ->
-            reminderDao.upsert(reminder.copy(enabled = true))
-            scheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminder.id)
+        val reminders = remindersFor(id)
+        database.withTransaction {
+            goalDao.upsert(updated)
+            reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = true)) }
         }
+        reminders.forEach { scheduler.schedule(it.timeMinutesOfDay, it.daysMask, it.id) }
         return updated.toDomain()
     }
 
@@ -148,11 +156,12 @@ class GoalRepository @Inject constructor(
      */
     suspend fun cancel(id: String) {
         val goal = goalDao.getById(id) ?: return
-        goalDao.upsert(goal.copy(status = GoalStatus.CANCELLED.name, pausedAt = null))
-        remindersFor(id).forEach { reminder ->
-            scheduler.cancel(reminder.id)
-            reminderDao.upsert(reminder.copy(enabled = false))
+        val reminders = remindersFor(id)
+        database.withTransaction {
+            goalDao.upsert(goal.copy(status = GoalStatus.CANCELLED.name, pausedAt = null))
+            reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = false)) }
         }
+        reminders.forEach { scheduler.cancel(it.id) }
     }
 
     /**
@@ -197,12 +206,15 @@ class GoalRepository @Inject constructor(
             readingDaysMask = readingDaysMask ?: goal.readingDaysMask,
             minutesPerDay = minutesPerDay ?: goal.minutesPerDay,
         )
-        goalDao.upsert(updated)
-        if (readingDaysMask != null && readingDaysMask != goal.readingDaysMask) {
-            remindersFor(id).forEach { reminder ->
-                reminderDao.upsert(reminder.copy(daysMask = readingDaysMask))
-                scheduler.schedule(reminder.timeMinutesOfDay, readingDaysMask, reminder.id)
+        val reminders = remindersFor(id)
+        database.withTransaction {
+            goalDao.upsert(updated)
+            if (readingDaysMask != null && readingDaysMask != goal.readingDaysMask) {
+                reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(daysMask = readingDaysMask)) }
             }
+        }
+        if (readingDaysMask != null && readingDaysMask != goal.readingDaysMask) {
+            reminders.forEach { scheduler.schedule(it.timeMinutesOfDay, readingDaysMask, it.id) }
         }
         return updated.toDomain()
     }

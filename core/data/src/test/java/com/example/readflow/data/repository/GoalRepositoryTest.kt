@@ -58,6 +58,7 @@ class GoalRepositoryTest {
             goalDao = db.goalDao(),
             reminderDao = db.reminderDao(),
             scheduler = scheduler,
+            database = db,
         )
     }
 
@@ -227,5 +228,66 @@ class GoalRepositoryTest {
 
         assertEquals(14, edited.targetDays)
         assertNull(edited.targetDate)
+    }
+
+    /** RP-020: delegates everything but the failing write. */
+    private class ThrowingReminderDao(
+        private val real: com.example.readflow.data.local.ReminderDao,
+    ) : com.example.readflow.data.local.ReminderDao by real {
+        override suspend fun upsert(reminder: com.example.readflow.data.local.ReminderEntity): Unit =
+            throw IllegalStateException("reminder write failed")
+    }
+
+    @Test
+    fun markDone_reminderWriteFailure_rollsBackGoalStatus() = runTest {
+        val goal = createGoal()
+        createReminder(goal.id)
+        val throwingRepo = GoalRepository(
+            goalDao = db.goalDao(),
+            reminderDao = ThrowingReminderDao(db.reminderDao()),
+            scheduler = scheduler,
+            database = db,
+        )
+
+        val failure = runCatching { throwingRepo.markDone(goal.id, now = 2_000L) }.exceptionOrNull()
+
+        assertNotNull("the reminder failure must propagate to the caller", failure)
+        assertEquals(
+            "goal write must roll back with the reminder write (RP-020)",
+            GoalStatus.ACTIVE,
+            repository.get(goal.id)!!.status,
+        )
+        assertTrue(
+            "reminder stays enabled — its write failed and nothing may half-apply",
+            db.reminderDao().getById("r-${goal.id}")!!.enabled,
+        )
+        assertTrue(
+            "no scheduler side effect may fire for a rolled-back close",
+            scheduler.cancelled.isEmpty(),
+        )
+    }
+
+    @Test
+    fun pause_reminderWriteFailure_rollsBackGoalStatus() = runTest {
+        val goal = createGoal()
+        createReminder(goal.id)
+        val throwingRepo = GoalRepository(
+            goalDao = db.goalDao(),
+            reminderDao = ThrowingReminderDao(db.reminderDao()),
+            scheduler = scheduler,
+            database = db,
+        )
+
+        val failure = runCatching { throwingRepo.pause(goal.id, now = 2_000L) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertEquals(
+            "paused status must roll back with the failed reminder write (RP-020)",
+            GoalStatus.ACTIVE,
+            repository.get(goal.id)!!.status,
+        )
+        assertNull(repository.get(goal.id)!!.pausedAt)
+        assertTrue(db.reminderDao().getById("r-${goal.id}")!!.enabled)
+        assertTrue(scheduler.cancelled.isEmpty())
     }
 }

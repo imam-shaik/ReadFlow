@@ -951,3 +951,48 @@ depth — not mutation-detectable on this WorkManager/kotlinx pair (the probe
 explains why); a UI "Cancel import" button calling `cancelImport()` is not
 in this plan row (no row owns it — would be new UI scope). RP-211 covers the
 *indexer's* separate CE swallow.
+
+### RP-020 — GoalRepository goal+reminder multi-write without transaction (MED) — DONE 2026-10-01
+
+**Finding.** `markDone`, `pause`, `resume`, `cancel`, and `edit` each wrote
+the goal row and then its reminder rows as separate autocommit statements —
+a failure between the writes left a half-applied lifecycle transition (e.g.
+goal `DONE` with its reminders still `enabled`, which keeps firing for a
+finished goal; goal `PAUSED` with `pausedAt` set but reminders live).
+
+**Fix** (`GoalRepository`, smallest correct change, public API of the ops
+unchanged):
+- Injected `ReadFlowDatabase` (RP-015 precedent) and wrapped all five
+  multi-write ops in `database.withTransaction { … }`.
+- Restructured so DAO writes commit first and `GoalReminderScheduler`
+  side effects (WorkManager cancel/schedule, non-transactional) run only
+  **after** the commit — a rolled-back transition schedules/cancels nothing
+  (RP-015's files-after-commit philosophy applied to WorkManager).
+- `create`/`extend` are single writes — untouched.
+
+**Test evidence** (`GoalRepositoryTest`, failure injection via
+`ThrowingReminderDao` — `ReminderDao` delegation with `upsert` throwing):
+- Red before fix: `markDone_…_rollsBackGoalStatus` →
+  `expected:<ACTIVE> but was:<DONE>`; `pause_…_rollsBackGoalStatus` →
+  `expected:<ACTIVE> but was:<PAUSED>` (both goal writes leaked).
+- After fix both green; each also asserts the reminder row stayed
+  `enabled` and the fake scheduler recorded **no** side effect.
+- Mutation: all five `database.withTransaction {` → `run {` → exactly those
+  2 tests red (same messages); restored → `failures=0`.
+- Compile sites updated: `GoalRepositoryTest.setUp`,
+  `GoalDetailViewModelTest.setUp` (now pass `database = db`); Hilt
+  provides `ReadFlowDatabase` already.
+
+**Commands + results**
+- `--tests "*GoalRepositoryTest*"` + `:feature:goals:testDebugUnitTest` →
+  `BUILD SUCCESSFUL` (12/0 and 4/0).
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=147 failures=0`.
+
+**Known gaps.** WorkManager effects inside/after the tx window are
+deliberately not transactional (they can't be); ordering post-commit means
+a crash between commit and `scheduler.cancel` leaves a disabled row whose
+work fires once — `ReminderWorker` no-ops on disabled rows and
+`ReminderChainRepairer` rebooks from rows, so state converges.
