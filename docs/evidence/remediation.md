@@ -1307,3 +1307,48 @@ notification still got `lastFiredAt` stamped — the column later feeds
 blocked path) behaves identically — no dedicated test (same code branch as
 the denied-permission case). Notification `notify()` exceptions still
 propagate (worker result failure → WM retry policy governs).
+
+### RP-029 — tall images clipped in PDF export (LOW) — DONE 2026-10-02
+
+**Finding.** The media path in `AnnotationPdfExporter.export` computed
+`imageHeight` by width-fit only. For a capture taller than the content box,
+`ensureRoom(imageHeight)` began a fresh page but the rect still overflowed
+the bottom padding — drawn past the printable area (clipped), and the rect
+always spanned the full content width even when the aspect said otherwise.
+
+**Fix**
+- New pure helper `imageFitSize(srcWidth, srcHeight, maxWidth, maxHeight)`
+  (`internal`, top-level like `wrapText`): contain-fit —
+  `scale = min(maxW/srcW, maxH/srcH)`, aspect kept, never larger than the
+  box.
+- The media branch now fits into the content box
+  (`PAGE_WIDTH − 2×SIDE_PADDING` × `PAGE_HEIGHT − TOP − BOTTOM`) and draws
+  `RectF(SIDE, cursorY, SIDE + drawW, cursorY + drawH)` — bottom always
+  within the bottom padding after `ensureRoom(drawHeight)`.
+- An edit-tool slip briefly removed a newline after `wrapText`'s signature
+  (caught immediately by reading the file back; repaired in the same pass).
+
+**Test evidence** — new `AnnotationPdfExporterTest` (3 tests):
+- `imageFitSize_widthFitsWhenImageIsWide` (normal width-fit path),
+  `imageFitSize_clampsTallImage_toContentBox` (40×10000-style capture →
+  height = content box, width shrinks proportionally),
+  `imageFitSize_squareFitsTighterAxis` (min-axis wins both box
+  orientations).
+- Compile-red first: `Unresolved reference 'imageFitSize'`.
+- Mutation: drop the height cap (`scale = maxWidth / srcWidth`) →
+  `tall images must be clamped … expected:<722.0> but was:<48300.0>` +
+  square test red; restored → `failures=0`.
+
+**Commands + results**
+- `--tests "*AnnotationPdfExporterTest*"` → `BUILD SUCCESSFUL` (3/0).
+- Full gate → `BUILD SUCCESSFUL`, `tests=325 failures=0` (core:model 166,
+  core:data 132, settings 23, goals 4).
+
+**Known gaps.** The full `export()` path drives
+`android.graphics.pdf.PdfDocument`, which is unusable under Robolectric —
+a probe (`PdfDocument().startPage(…)`) throws `IllegalStateException:
+document is closed!` on a FRESH instance (native document not really
+created in the JVM env); probe test deleted after verifying. The PDF write
+is therefore only covered by manual/instrumented runs; the clamp math that
+decides the drawn rect is unit-pinned. The call-site wiring (constants
+passed to `imageFitSize`) is compile-checked but not behavioural-tested.

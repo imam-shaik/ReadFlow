@@ -116,21 +116,30 @@ class AnnotationPdfExporter @Inject constructor() {
                     annotation.mediaPath?.let { path ->
                         val bitmap = decodeBounded(path)
                         if (bitmap != null) {
-                            val imageHeight =
-                                bitmap.height * (PAGE_WIDTH - PAGE_SIDE_PADDING * 2) / bitmap.width
-                            ensureRoom(imageHeight)
+                            // RP-029: contain-fit the content box — a capture
+                            // taller than the page is scaled down (aspect kept)
+                            // instead of being drawn past the bottom padding
+                            // where `ensureRoom` cannot help (it already began
+                            // a fresh page, and the rect still overflowed).
+                            val (drawWidth, drawHeight) = imageFitSize(
+                                srcWidth = bitmap.width,
+                                srcHeight = bitmap.height,
+                                maxWidth = PAGE_WIDTH - PAGE_SIDE_PADDING * 2,
+                                maxHeight = PAGE_HEIGHT - PAGE_TOP_PADDING - PAGE_BOTTOM_PADDING,
+                            )
+                            ensureRoom(drawHeight)
                             canvas!!.drawBitmap(
                                 bitmap,
                                 null,
                                 android.graphics.RectF(
                                     PAGE_SIDE_PADDING,
                                     cursorY,
-                                    PAGE_WIDTH - PAGE_SIDE_PADDING,
-                                    cursorY + imageHeight,
+                                    PAGE_SIDE_PADDING + drawWidth,
+                                    cursorY + drawHeight,
                                 ),
                                 null,
                             )
-                            cursorY += imageHeight + SECTION_GAP
+                            cursorY += drawHeight + SECTION_GAP
                             bitmap.recycle()
                         }
                     }
@@ -225,6 +234,22 @@ class AnnotationPdfExporter @Inject constructor() {
         const val HEADER_COLOR_DEFAULT = Color.BLACK
         const val EMPTY_DOCUMENT_TEXT = "No annotations in this book yet."
     }
+}
+
+/**
+ * RP-029: contain-fit — scales (srcWidth, srcHeight) into the
+ * (maxWidth, maxHeight) box keeping the aspect ratio. Never returns a size
+ * larger than the box, so a drawn rect cannot overflow the content area.
+ */
+internal fun imageFitSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    maxWidth: Float,
+    maxHeight: Float,
+): Pair<Float, Float> {
+    require(srcWidth > 0 && srcHeight > 0) { "source must be non-empty" }
+    val scale = minOf(maxWidth / srcWidth, maxHeight / srcHeight)
+    return (srcWidth * scale) to (srcHeight * scale)
 }
 
 /** Greedy word wrap; a single word longer than the line is hard-split (URLs, hashes). */
