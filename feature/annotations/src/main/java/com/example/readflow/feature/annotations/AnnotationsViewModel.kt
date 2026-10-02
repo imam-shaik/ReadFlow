@@ -11,7 +11,6 @@ import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationExport
-import com.example.readflow.model.AnnotationNumbering
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.ResultState
@@ -147,6 +146,10 @@ class AnnotationsViewModel @Inject constructor(
         export(ExportFormat.JSON, destination)
     }
 
+    fun exportHtml(destination: Uri) {
+        export(ExportFormat.HTML, destination)
+    }
+
     private fun export(format: ExportFormat, destination: Uri) {
         if (exportInFlight.value) return
         viewModelScope.launch {
@@ -165,15 +168,17 @@ class AnnotationsViewModel @Inject constructor(
                                 target = target,
                             )
                         }
-                        ExportFormat.MARKDOWN, ExportFormat.JSON -> {
-                            val numbered = items
-                                .zip(AnnotationNumbering.numbers(items, { it.sortKey }, { it.createdAt }))
-                                .map { (item, number) -> item.copy(displayNumber = number) }
+                        ExportFormat.MARKDOWN, ExportFormat.JSON, ExportFormat.HTML -> {
+                            // RP-046: the exporter numbers the sequence itself, so no
+                            // format can ever write displayNumber 0.
+                            val title = book?.title ?: bookId
                             val payload = when (format) {
                                 ExportFormat.MARKDOWN ->
-                                    AnnotationExport.toMarkdown(numbered, book?.title ?: bookId)
+                                    AnnotationExport.toMarkdown(items, title)
+                                ExportFormat.HTML ->
+                                    AnnotationExport.toHtml(items, title)
                                 else ->
-                                    AnnotationExport.toJson(numbered, book?.title ?: bookId)
+                                    AnnotationExport.toJson(items, title)
                             }
                             val target = fileStore.annotationsDir.resolve(exportFileName(format))
                             fileStore.writeAtomic(target, payload.toByteArray(Charsets.UTF_8))
@@ -216,5 +221,6 @@ class AnnotationsViewModel @Inject constructor(
         PDF("pdf"),
         MARKDOWN("md"),
         JSON("json"),
+        HTML("html"),
     }
 }

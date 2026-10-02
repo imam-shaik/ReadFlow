@@ -5,13 +5,19 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
- * F9.7 annotation export: Markdown (human) and JSON (machine round-trip) with
- * stable annotation ids and per-type display numbers (D9). Pure Kotlin, no
- * Android imports — unit-testable (rule 7).
+ * F9.7 annotation export: Markdown (human), HTML (human, printable) and JSON
+ * (machine round-trip), each carrying stable annotation ids, the book-wide
+ * display number (D9 as amended by ADR-004) and a page label where the anchor
+ * knows its page. Pure Kotlin, no Android imports â€” unit-testable (rule 7).
+ *
+ * Numbers are computed **here**, not read from [Annotation.displayNumber], so
+ * an exporter can never emit `0` for a forgotten-to-number input: every format
+ * runs the same `AnnotationNumbering` sequence the repository, the list UI and
+ * the PDF summary already use.
  */
 object AnnotationExport {
 
-    /** Serializable export row — stable field names are the round-trip contract. */
+    /** Serializable export row â€” stable field names are the round-trip contract. */
     @Serializable
     data class Row(
         val id: String,
@@ -25,11 +31,31 @@ object AnnotationExport {
         val createdAt: Long,
     )
 
-    fun rowsOf(items: List<Annotation>, pageLabelOf: (Annotation) -> String? = { null }): List<Row> =
-        items.map { item ->
+    /**
+     * Human page label for an export row: a PDF anchor's page index + 1 (the
+     * same 1-based label `PdfEngine.search` reports), `null` for reflow
+     * anchors â€” their `sortKey` is a 0..1 progression, which is not a page.
+     * Never throws on foreign/legacy anchor JSON.
+     */
+    fun pageLabelFor(annotation: Annotation): String? =
+        runCatching {
+            val page = ANCHOR_JSON.decodeFromString<PdfAnchor>(annotation.anchorJson).page
+            (page + PAGE_NUMBER_BASE).toString()
+        }.getOrNull()
+
+    fun rowsOf(
+        items: List<Annotation>,
+        pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
+    ): List<Row> {
+        val numbers = AnnotationNumbering.numbers(
+            items = items,
+            sortKeyOf = { it.sortKey },
+            createdAtOf = { it.createdAt },
+        )
+        return items.mapIndexed { index, item ->
             Row(
                 id = item.id,
-                displayNumber = item.displayNumber,
+                displayNumber = numbers[index],
                 type = item.type.name,
                 sortKey = item.sortKey,
                 quote = item.quote,
@@ -39,40 +65,111 @@ object AnnotationExport {
                 createdAt = item.createdAt,
             )
         }
-
-    fun toJson(items: List<Annotation>, bookTitle: String): String {
-        val payload = Json.encodeToString(
-            ExportPayload(
-                book = bookTitle,
-                annotations = rowsOf(items),
-            ),
-        )
-        return payload
     }
 
-    fun toMarkdown(items: List<Annotation>, bookTitle: String): String = buildString {
-        append("# ").append(bookTitle).append(" — annotations\n\n")
-        append("_Exported from ReadFlow · ")
+    fun toJson(
+        items: List<Annotation>,
+        bookTitle: String,
+        pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
+    ): String = Json.encodeToString(
+        ExportPayload(
+            book = bookTitle,
+            annotations = rowsOf(items, pageLabelOf),
+        ),
+    )
+
+    fun toMarkdown(
+        items: List<Annotation>,
+        bookTitle: String,
+        pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
+    ): String = buildString {
+        append("# ").append(bookTitle).append(" â€” annotations\n\n")
+        append("_Exported from ReadFlow Â· ")
         append(items.size)
-        append(" items · ids are stable_\n\n")
-        items.forEach { item ->
-            append("## ").append(item.displayNumber).append(". ")
-            append(item.type.name.lowercase().replaceFirstChar(Char::uppercase))
-            item.label?.let { label -> append(" · ").append(label) }
+        append(" items Â· ids are stable_\n\n")
+        rowsOf(items, pageLabelOf).forEach { row ->
+            append("## ").append(row.displayNumber).append(". ")
+            append(row.type.lowercase().replaceFirstChar(Char::uppercase))
+            row.label?.let { label -> append(" Â· ").append(label) }
+            row.pageLabel?.let { page -> append(" Â· p. ").append(page) }
             append('\n')
-            item.quote?.takeIf { it.isNotBlank() }?.let { quote ->
+            row.quote?.takeIf { it.isNotBlank() }?.let { quote ->
                 append("> ").append(quote.replace("\n", "\n> ")).append('\n')
             }
-            item.noteText?.takeIf { it.isNotBlank() }?.let { note ->
+            row.note?.takeIf { it.isNotBlank() }?.let { note ->
                 append('\n').append(note).append('\n')
             }
-            append("\n_").append(item.id).append("_\n\n")
+            append("\n_").append(row.id).append("_\n\n")
         }
+    }
+
+    /**
+     * RP-046 (F9.7): standalone HTML summary. Every piece of user text goes
+     * through [escapeHtml] â€” a quote or note containing `<script>` must leave
+     * the app as data, not as markup someone's browser runs (spec Â§7.3).
+     */
+    fun toHtml(
+        items: List<Annotation>,
+        bookTitle: String,
+        pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
+    ): String = buildString {
+        append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+        append("<title>").append(escapeHtml(bookTitle)).append(" â€” annotations</title>\n")
+        append("<style>\n")
+        append("body{font-family:system-ui,sans-serif;margin:2rem;color:#111}\n")
+        append("h1{font-size:1.5rem}h2{font-size:1.05rem;margin-bottom:.2rem}\n")
+        append(".meta,.id{color:#666;font-size:.85rem}\n")
+        append("blockquote{margin:.3rem 0 .3rem 1rem;padding-left:.6rem;border-left:3px solid #ccc}\n")
+        append(".annotation{margin:1.2rem 0}\n")
+        append("</style>\n</head>\n<body>\n")
+        append("<h1>").append(escapeHtml(bookTitle)).append(" â€” annotations</h1>\n")
+        append("<p class=\"meta\">Exported from ReadFlow Â· ")
+        append(items.size)
+        append(" items Â· ids are stable</p>\n")
+        rowsOf(items, pageLabelOf).forEach { row ->
+            append("<section class=\"annotation\" data-id=\"")
+            append(escapeHtml(row.id))
+            append("\">\n<h2>")
+            append(row.displayNumber).append(". ")
+            append(escapeHtml(row.type.lowercase().replaceFirstChar(Char::uppercase)))
+            row.label?.let { append(" Â· ").append(escapeHtml(it)) }
+            row.pageLabel?.let { append(" Â· p. ").append(escapeHtml(it)) }
+            append("</h2>\n")
+            row.quote?.takeIf { it.isNotBlank() }?.let {
+                append("<blockquote>").append(escapeHtml(it)).append("</blockquote>\n")
+            }
+            row.note?.takeIf { it.isNotBlank() }?.let {
+                append("<p class=\"note\">").append(escapeHtml(it)).append("</p>\n")
+            }
+            append("<p class=\"id\">").append(escapeHtml(row.id)).append("</p>\n")
+            append("</section>\n")
+        }
+        append("</body>\n</html>\n")
     }
 
     /** Round-trip: parse JSON back to rows (order and ids preserved). */
     fun fromJson(json: String): List<Row> =
         Json.decodeFromString<ExportPayload>(json).annotations
+
+    /** Text-node/attribute escaping for the HTML exporter (spec Â§7.3). */
+    fun escapeHtml(value: String): String = buildString(value.length) {
+        value.forEach { c ->
+            when (c) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(c)
+            }
+        }
+    }
+
+    /** First page number is 1 (rule 13: no magic numbers). */
+    private const val PAGE_NUMBER_BASE = 1
+
+    /** Anchor JSON is written with `ignoreUnknownKeys` by the data layer (Entities.Mappers). */
+    private val ANCHOR_JSON = Json { ignoreUnknownKeys = true }
 
     @Serializable
     private data class ExportPayload(

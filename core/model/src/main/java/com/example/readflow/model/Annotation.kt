@@ -61,7 +61,7 @@ data class Annotation(
     val createdAt: Long,
     val updatedAt: Long,
     val deletedAt: Long? = null,
-    /** Per-type contiguous display number 1..N within the book (D9). Not persisted. */
+    /** Book-wide display number 1..N in reading order, across all types (D9 as amended by ADR-004). Not persisted. */
     val displayNumber: Int = 0,
     val detached: Boolean = false,
 )

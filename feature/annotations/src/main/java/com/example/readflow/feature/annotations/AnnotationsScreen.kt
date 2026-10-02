@@ -79,6 +79,9 @@ fun AnnotationsScreen(
     val jsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(JSON_MIME),
     ) { uri -> uri?.let(viewModel::exportJson) }
+    val htmlLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(HTML_MIME),
+    ) { uri -> uri?.let(viewModel::exportHtml) }
 
     LaunchedEffect(state.exportReady) {
         if (state.exportReady != null) {
@@ -126,6 +129,7 @@ fun AnnotationsScreen(
                         onPdf = { pdfLauncher.launch(PDF_SUGGESTED_NAME) },
                         onMarkdown = { markdownLauncher.launch(MARKDOWN_SUGGESTED_NAME) },
                         onJson = { jsonLauncher.launch(JSON_SUGGESTED_NAME) },
+                        onHtml = { htmlLauncher.launch(HTML_SUGGESTED_NAME) },
                     )
                 },
             )
@@ -224,6 +228,7 @@ private fun ExportMenu(
     onPdf: () -> Unit,
     onMarkdown: () -> Unit,
     onJson: () -> Unit,
+    onHtml: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -255,6 +260,13 @@ private fun ExportMenu(
                     onJson()
                 },
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(AnnotationsR.string.annotations_export_html)) },
+                onClick = {
+                    expanded = false
+                    onHtml()
+                },
+            )
         }
     }
 }
@@ -266,9 +278,11 @@ private const val CAPTURE_PREVIEW_MAX_DP = 240
 private const val PDF_MIME = "application/pdf"
 private const val MARKDOWN_MIME = "text/markdown"
 private const val JSON_MIME = "application/json"
+private const val HTML_MIME = "text/html"
 private const val PDF_SUGGESTED_NAME = "ReadFlow-annotations.pdf"
 private const val MARKDOWN_SUGGESTED_NAME = "ReadFlow-annotations.md"
 private const val JSON_SUGGESTED_NAME = "ReadFlow-annotations.json"
+private const val HTML_SUGGESTED_NAME = "ReadFlow-annotations.html"
 
 @Composable
 private fun AnnotationRow(
