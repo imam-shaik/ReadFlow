@@ -896,3 +896,58 @@ children of failed chains; `KEEP` is the original defect.
 are cheap, correct passes over PENDING, never a dropped one. The indexer
 marks failures `FAILED` (never leaving them `PENDING`), so follow-up passes
 always terminate.
+
+### RP-019 — ImportWorker: real cancel path + explicit CE policy (MED) — DONE 2026-10-01
+
+**Finding.** Two defects in one row:
+1. **No cancel path** — no production code could stop a running import
+   (`cancelUniqueWork` existed only for reminders); the worker's loop also
+   never checked cancellation between URIs, relying on incidental suspension
+   points.
+2. **`CancellationException` swallowed by shape** — `fold(onFailure)` would
+   have recorded a CE as a "failed file" and continued the batch had one ever
+   arrived as data.
+
+**Investigation (why the black-box red isn't reproducible on this stack).**
+A dedicated probe (`CancellationSemanticsProbe`, kept as a
+kotlinx-version tripwire) shows `withContext` rethrows CE even when
+`runCatching` swallowed it inside the block — so `import()` never *returns*
+`failure(CE)` under normal job cancellation on kotlinx 1.x + WorkManager
+2.12, and the batch already stops (the original cancel test passed
+pre-fix). The defects are therefore about the *explicit contract* (and
+version-dependent behavior), not a currently-reproducible keep-importing
+loop.
+
+**Fix**
+- `IndexScheduler.cancelImport()` — the real cancel path
+  (`cancelUniqueWork(IMPORT_UNIQUE_NAME)`), mirroring
+  `ReminderScheduler`'s per-reminder cancel.
+- `ImportWorker`: `currentCoroutineContext().ensureActive()` at the top of
+  each URI iteration and again before `requestIndexing()` (a cancelled batch
+  neither imports the next file nor fires indexing), and
+  `if (e is CancellationException) throw e` in `fold(onFailure)` so a CE can
+  never be logged as a failed file.
+
+**Test evidence** (`ImportWorkerTest`, Robolectric + gated
+`registerInputStream` stream so uri1 blocks mid-copy until released):
+- `cancel_midBatch_stopsImportingRemainingUris` drives the PRODUCTION path —
+  `scheduler.enqueueImport` → wait RUNNING → `scheduler.cancelImport()` →
+  release → asserts terminal `CANCELLED` AND `imported < 3`.
+- Mutation: `cancelImport` made a no-op →
+  `expected:<CANCELLED> but was:<SUCCEEDED>`; restored → green.
+- `CancellationSemanticsProbe` documents/guards the withContext-rethrow
+  assumption the CE policy leans on.
+
+**Commands + results**
+- `--tests "*ImportWorkerTest*|*CancellationSemanticsProbe*|*IndexSchedulerTest*"`,
+  → `BUILD SUCCESSFUL` (1+1+2 tests, 0 failures).
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=145 failures=0`.
+
+**Known gaps.** The `ensureActive`/CE-rethrow additions are defense in
+depth — not mutation-detectable on this WorkManager/kotlinx pair (the probe
+explains why); a UI "Cancel import" button calling `cancelImport()` is not
+in this plan row (no row owns it — would be new UI scope). RP-211 covers the
+*indexer's* separate CE swallow.

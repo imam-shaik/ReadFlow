@@ -10,6 +10,9 @@ import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.model.AppError
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * F1.2 import pipeline as WorkManager work: copy+hash+sniff+dedupe per URI runs
@@ -37,6 +40,9 @@ class ImportWorker @AssistedInject constructor(
         val total = uris.size
 
         uris.forEachIndexed { index, raw ->
+            // RP-019: real cancel path — a stopped batch stops between files,
+            // not merely at whatever suspension happens to come next.
+            currentCoroutineContext().ensureActive()
             setProgress(
                 Data.Builder()
                     .putInt(KEY_POSITION, index + 1)
@@ -52,10 +58,16 @@ class ImportWorker @AssistedInject constructor(
                     }
                 },
                 onFailure = { e ->
+                    // RP-019: a cancellation must abort the batch, never be
+                    // swallowed into the "failed files" list.
+                    if (e is CancellationException) throw e
                     failures.add((e as? AppError)?.userMessage ?: GENERIC_FAILURE)
                 },
             )
         }
+
+        // A cancelled batch must not fire the indexing pass either.
+        currentCoroutineContext().ensureActive()
 
         // Freshly imported books are PENDING — the indexing pass fills page/word
         // counts; covers arrive with indexing in :app (engine access lives there).

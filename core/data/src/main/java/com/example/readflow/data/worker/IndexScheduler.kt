@@ -75,6 +75,16 @@ class IndexScheduler @Inject constructor(
             .getWorkInfosForUniqueWorkFlow(IMPORT_UNIQUE_NAME)
             .map { infos -> ImportWorkInfo.from(infos) }
 
+    /**
+     * RP-019: the real cancel path for an import batch — no production code
+     * could stop a running import before this. Cancels the unique chain;
+     * [ImportWorker] observes cancellation between files (and never records
+     * it as a "failed file").
+     */
+    fun cancelImport() {
+        WorkManager.getInstance(context).cancelUniqueWork(IMPORT_UNIQUE_NAME)
+    }
+
     /** UI-facing snapshot of the unique import work chain. */
     data class ImportWorkInfo(
         val running: Boolean,
