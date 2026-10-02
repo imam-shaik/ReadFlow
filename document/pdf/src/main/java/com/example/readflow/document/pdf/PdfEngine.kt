@@ -10,6 +10,7 @@ import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresExtension
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.HighlightStyle
 import com.example.readflow.document.InkRenderer
 import com.example.readflow.document.PdfTextHit
 import com.example.readflow.document.SearchHit
@@ -350,6 +351,51 @@ internal fun wordRangeAt(text: String, index: Int): IntRange? {
     return start until end
 }
 
+/**
+ * RP-074: bounded, access-ordered per-page text cache behind a dedicated lock.
+ *
+ * `searchPage` only ever touched this map while holding the session's
+ * `rendererMutex`, but `pageText` reads and writes it from IO coroutines with
+ * no lock at all — and an access-ordered `LinkedHashMap` rewrites its linked
+ * list on *every* `get`, not just on `put`. Racing readers could therefore
+ * corrupt the structure (a cycle hangs the reader; a torn write returns the
+ * wrong page's text).
+ *
+ * Locking rules: every section is short and non-suspending, and this lock is
+ * never held while waiting on `rendererMutex` (`pageText` releases it before it
+ * calls `extractPageText`), so the two locks can never form a cycle.
+ */
+internal class PageTextCache {
+
+    private val lock = Any()
+
+    private val map = object : LinkedHashMap<Int, String>(
+        TEXT_CACHE_INITIAL_CAPACITY, TEXT_CACHE_LOAD_FACTOR, true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>): Boolean =
+            size > TEXT_CACHE_MAX_ENTRIES
+    }
+
+    fun get(pageIndex: Int): String? = synchronized(lock) { map[pageIndex] }
+
+    fun put(pageIndex: Int, text: String) {
+        synchronized(lock) { map[pageIndex] = text }
+    }
+
+    fun getOrPut(pageIndex: Int, compute: () -> String): String =
+        synchronized(lock) { map.getOrPut(pageIndex, compute) }
+
+    /** Entry count; never exceeds [TEXT_CACHE_MAX_ENTRIES]. */
+    fun size(): Int = synchronized(lock) { map.size }
+
+    internal companion object {
+        /** Bounded page-text cache: a 2 000-page PDF must not cache every page's text (§7.4). */
+        const val TEXT_CACHE_MAX_ENTRIES = 64
+        const val TEXT_CACHE_INITIAL_CAPACITY = 16
+        const val TEXT_CACHE_LOAD_FACTOR = 0.75f
+    }
+}
+
 internal class PdfSession(
     override val bookId: String,
     /** `PdfRenderer` (API 35+) or `PdfRendererPreV` (API 31–34, extension 13). */
@@ -370,13 +416,8 @@ internal class PdfSession(
 
     private var current: ReadingLocation.Pdf = ReadingLocation.Pdf(page = 0)
 
-    /** Cached per-page text (WS-7.4 speed reading / search); filled lazily, guarded by mutex. */
-    private val pageTextCache = object : LinkedHashMap<Int, String>(
-        TEXT_CACHE_INITIAL_CAPACITY, TEXT_CACHE_LOAD_FACTOR, true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>): Boolean =
-            size > TEXT_CACHE_MAX_ENTRIES
-    }
+    /** Cached per-page text (WS-7.4 speed reading / search); see [PageTextCache] (RP-074). */
+    private val pageTextCache = PageTextCache()
 
     /** Set once a probe finds the document has no text layer at all (edgecase §111). */
     @Volatile
@@ -455,11 +496,16 @@ internal class PdfSession(
     }
 
     /** Returns the page text or null when the platform/text layer cannot provide it. */
-    private suspend fun pageText(pageIndex: Int): String? =
-        pageTextCache[pageIndex] ?: extractPageText(pageIndex)?.also { cached ->
-            pageTextCache[pageIndex] = cached
-            if (pageIndex == 0 && cached.isEmpty()) textLayerAbsent = true
-        }
+    private suspend fun pageText(pageIndex: Int): String? {
+        pageTextCache.get(pageIndex)?.let { return it }
+        // RP-074: the cache lock is deliberately *not* held across this suspend
+        // call — extractPageText needs the renderer mutex, and holding both
+        // would let the two locks form a cycle.
+        val extracted = extractPageText(pageIndex) ?: return null
+        pageTextCache.put(pageIndex, extracted)
+        if (pageIndex == 0 && extracted.isEmpty()) textLayerAbsent = true
+        return extracted
+    }
 
     private suspend fun searchPage(pageIndex: Int, query: String): List<SearchHit> {
         if (!PdfCapabilities.supportsText()) return emptyList()
@@ -682,7 +728,17 @@ internal class PdfSession(
         else -> throw IllegalStateException("PDF session has no usable renderer")
     }
 
-    override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean = false
+    /**
+     * RP-109: PDF annotations are painted by the reader's own Compose overlay
+     * (the platform `PdfRenderer` surface is app-owned), so the engine renders
+     * nothing here for any [HighlightStyle] and returns false.
+     */
+    override suspend fun applyHighlight(
+        id: String,
+        location: ReadingLocation,
+        color: Int,
+        style: HighlightStyle,
+    ): Boolean = false
 
     override suspend fun removeHighlight(id: String) = Unit
 
@@ -820,11 +876,6 @@ internal class PdfSession(
 
         /** Hard cap on returned hits so a common word cannot stall the UI (§7.3). */
         const val SEARCH_MAX_HITS = 200
-
-        /** Bounded page-text cache: a 2 000-page PDF must not cache every page's text (§7.4). */
-        const val TEXT_CACHE_MAX_ENTRIES = 64
-        const val TEXT_CACHE_INITIAL_CAPACITY = 16
-        const val TEXT_CACHE_LOAD_FACTOR = 0.75f
 
         /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
         val TOKEN_SEPARATOR = Regex("\\s+")
