@@ -132,6 +132,58 @@ object GoalEngine {
     fun defaultDaysMask(): Int = 0b0111_1111 // every day
 
     /**
+     * RP-033 (F10 "streak: current/longest"): the longest run of consecutive
+     * **selected** qualifying days anywhere in [daysRead]. Same rules as
+     * [currentStreak] minus the "today may be unfinished" grace: an unselected
+     * day neither extends nor breaks a run, a selected day that was not read
+     * ends it, and a mask that selects nothing yields 0.
+     *
+     * The walk iterates the (sorted) read days, never the calendar range
+     * between them, so the cost is O(n) in history size and independent of how
+     * old the first entry is; the only calendar probe — "did a selected day
+     * fall inside this gap?" — is capped at one week, because any non-empty
+     * 7-bit mask selects at least one day in any 7 consecutive days.
+     */
+    fun longestStreak(daysRead: Set<LocalDate>, daysMask: Int = defaultDaysMask()): Int {
+        if (daysRead.isEmpty() || daysMask == 0) return 0
+        var best = 0
+        var run = 0
+        var previous: LocalDate? = null
+        for (day in daysRead.sorted()) {
+            if (!dayMatches(daysMask, day)) continue
+            val prev = previous
+            if (prev != null && selectedDayBetween(prev, day, daysMask)) {
+                run = 0
+            }
+            run++
+            if (run > best) best = run
+            previous = day
+        }
+        return best
+    }
+
+    /**
+     * True when some day in `(from, to)` is selected by [daysMask]. Scans at
+     * most [WEEK_SPAN_DAYS] days: seven consecutive dates cover every weekday
+     * at least once, so a longer gap is guaranteed to contain a selected day
+     * (the caller guarantees `daysMask != 0`).
+     */
+    private fun selectedDayBetween(from: LocalDate, to: LocalDate, daysMask: Int): Boolean {
+        val daysBetween = ChronoUnit.DAYS.between(from, to) - 1
+        if (daysBetween < 0) return false
+        if (daysBetween >= WEEK_SPAN_DAYS) return true
+        var cursor = from.plusDays(1)
+        while (cursor.isBefore(to)) {
+            if (dayMatches(daysMask, cursor)) return true
+            cursor = cursor.plusDays(1)
+        }
+        return false
+    }
+
+    /** Seven consecutive dates span every weekday at least once (rule 13). */
+    const val WEEK_SPAN_DAYS = 7
+
+    /**
      * RP-032 (F10): reading-day mask for the *global* streak. A day is a reading
      * day when **any** live goal (ACTIVE or PAUSED) selects it — two goals with
      * complementary masks must not erase each other. With no live goal every day

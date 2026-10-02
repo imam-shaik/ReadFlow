@@ -134,6 +134,96 @@ class GoalEngineTest {
         assertEquals(1, GoalEngine.currentStreak(monday.plusDays(1), daysRead))
     }
 
+    // ---- RP-033: longest streak ---------------------------------------------
+
+    @Test
+    fun longestStreak_emptyHistory_isZero() {
+        assertEquals(0, GoalEngine.longestStreak(emptySet()))
+        assertEquals(0, GoalEngine.longestStreak(emptySet(), GoalEngine.MASK_WEEKDAYS_MON_FRI))
+        // Nothing can ever be selected → no qualifying run exists.
+        assertEquals(0, GoalEngine.longestStreak(setOf(monday), daysMask = 0))
+    }
+
+    @Test
+    fun longestStreak_picksTheLongestRun_notTheLastOne() {
+        val shortRun = (0L..2L).map { monday.plusDays(it) } // Mon..Wed = 3
+        val longRun = (7L..11L).map { monday.plusDays(it) } // next Mon..Fri = 5
+        val daysRead = (shortRun + longRun).toSet()
+
+        assertEquals(5, GoalEngine.longestStreak(daysRead))
+        assertEquals(3, GoalEngine.longestStreak(shortRun.toSet()))
+        assertEquals(1, GoalEngine.longestStreak(setOf(monday)))
+    }
+
+    /** RP-032 semantics carry over: an unselected stretch never breaks a run. */
+    @Test
+    fun longestStreak_unselectedDaysBridgeAcrossRuns() {
+        val friday = monday.plusDays(4)
+        val nextMonday = monday.plusDays(7)
+        val daysRead = setOf(friday, nextMonday)
+        // Two selected days bridged by an unselected weekend = one run of 2.
+        assertEquals(2, GoalEngine.longestStreak(daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI))
+        // Under the every-day mask the weekend is selected and missed → two runs of 1.
+        assertEquals(1, GoalEngine.longestStreak(daysRead))
+    }
+
+    /** A selected day that was missed ends the run (month boundary included). */
+    @Test
+    fun longestStreak_selectedMissedDaySplitsRuns_acrossMonthBoundary() {
+        val febLast = LocalDate.of(2027, 2, 26) // Friday
+        val run = listOf(febLast, febLast.plusDays(1), febLast.plusDays(2)) // Fri..Sun
+        val after = listOf(LocalDate.of(2027, 3, 2), LocalDate.of(2027, 3, 3)) // Tue, Wed
+        val daysRead = (run + after).toSet()
+
+        // Every-day mask: Mon 1 Mar 2027 is selected and missed → runs of 3 and 2.
+        assertEquals(3, GoalEngine.longestStreak(daysRead))
+        // Weekday mask: Sat/Sun are skipped, but Mon 1 Mar is selected+missed → 2.
+        assertEquals(2, GoalEngine.longestStreak(daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI))
+        // Add the Monday → one continuous 5-day weekday run (Fri, Mon..Wed = 4? no:
+        // Fri 26, Sat/Sun unselected, Mon 1, Tue 2, Wed 3 → 4 selected days).
+        assertEquals(
+            4,
+            GoalEngine.longestStreak(daysRead + LocalDate.of(2027, 3, 1), GoalEngine.MASK_WEEKDAYS_MON_FRI),
+        )
+    }
+
+    /** LocalDate arithmetic is zone-independent: a DST day is still one day. */
+    @Test
+    fun longestStreak_dstTransitionDayCountsAsOneDay() {
+        // Sunday 29 Mar 2026 (EU spring-forward) and its neighbours.
+        val dstSunday = LocalDate.of(2026, 3, 29)
+        val days = listOf(dstSunday.minusDays(2), dstSunday.minusDays(1), dstSunday, dstSunday.plusDays(1))
+        assertEquals(4, GoalEngine.longestStreak(days.toSet()))
+        // And the day the clocks fall back (Sun 25 Oct 2026) behaves identically.
+        val fallBack = LocalDate.of(2026, 10, 25)
+        assertEquals(3, GoalEngine.longestStreak(setOf(fallBack.minusDays(2), fallBack.minusDays(1), fallBack)))
+    }
+
+    /**
+     * RP-033 gap probe: only *selected* days inside a gap break a run, and the
+     * probe is bounded at one week (7 consecutive dates span every weekday).
+     */
+    @Test
+    fun longestStreak_gapProbe_onlyCountsSelectedDaysAndIsBounded() {
+        val mondayOnly = 0b0000_0001
+        // Gap Tue..Sun contains no Monday → the two Mondays are one run of 2.
+        assertEquals(
+            2,
+            GoalEngine.longestStreak(
+                setOf(monday, monday.plusDays(7)),
+                daysMask = mondayOnly,
+            ),
+        )
+        // A longer gap necessarily contains a Monday → the run splits.
+        assertEquals(
+            1,
+            GoalEngine.longestStreak(
+                setOf(monday, monday.plusDays(14)),
+                daysMask = mondayOnly,
+            ),
+        )
+    }
+
     /** RP-032: the global streak mask unions every live goal's selection. */
     @Test
     fun streakMaskOf_unionsLiveGoals_andDefaultsToEveryDay() {
