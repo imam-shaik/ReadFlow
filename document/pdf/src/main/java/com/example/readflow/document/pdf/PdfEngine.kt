@@ -78,19 +78,32 @@ class PdfEngineFactory : DocumentEngineFactory {
                 when (e) {
                     is AppError -> throw e
                     is CancellationException -> throw e
+                    // RP-067: the platform reports "needs a password" and "wrong
+                    // password" as SecurityException (both renderer constructors
+                    // document it). It used to fall through to AppError.Io and tell
+                    // the user the file was unreadable instead of asking for the
+                    // password — so password retry was unreachable.
+                    is SecurityException -> throw passwordErrorFor(password, PdfCapabilities.passwordCapable())
                     else -> throw AppError.Io(cause = e)
                 }
             }
         }
 
+
     /**
      * Opens the renderer this device supports, in priority order:
      * 1. Platform `PdfRenderer` with text APIs (API 35+) — the maintained surface.
      * 2. Extension-13 backport `PdfRendererPreV` (API 31–34 + ext 13) — supplies
-     *    the text APIs issue #3 needs on those devices. Password loading does
-     *    not exist there, so a password request fails typed.
+     *    the text APIs issue #3 needs on those devices **and** the `LoadParams`
+     *    password constructor (RP-067), so a protected file opens there exactly
+     *    as it does on API 35+.
      * 3. Plain `PdfRenderer` (API 28–30, or 31–34 without the extension) —
-     *    renders fine everywhere from API 28; only text features degrade.
+     *    renders fine everywhere from API 28; only text and password loading
+     *    degrade, and the latter fails typed at the factory boundary.
+     *
+     * Ownership: this method never closes [pfd] (RP-101). Either the renderer it
+     * returns takes the descriptor, or the throw propagates to the factory's
+     * catch, which closes it — exactly one owner on every path.
      */
     private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): Any =
         when {
@@ -98,17 +111,16 @@ class PdfEngineFactory : DocumentEngineFactory {
                 if (password != null) {
                     // Platform branch implies API 35+, where password loading exists.
                     PdfCapabilities.openRenderer(pfd, password)
-                        ?: throw PdfCapabilities.passwordUnsupportedError()
                 } else {
                     PdfRenderer(pfd)
                 }
             }
             PdfCapabilities.textOnPreVRenderer() -> {
                 if (password != null) {
-                    pfd.close()
-                    throw PdfCapabilities.passwordUnsupportedError()
+                    openPreVRenderer(pfd, password)
+                } else {
+                    openPreVRenderer(pfd)
                 }
-                openPreVRenderer(pfd)
             }
             // API 28–30 (and 31–34 without the extension): PdfRenderer renders
             // fine everywhere from API 28 — only the TEXT APIs need more. Before
@@ -124,6 +136,22 @@ class PdfEngineFactory : DocumentEngineFactory {
     )
     private fun openPreVRenderer(pfd: ParcelFileDescriptor): PdfRendererPreV =
         PdfRendererPreV(pfd)
+
+    /**
+     * RP-067: the backport's password constructor — official docs mark it
+     * "Added in API level 35 Also in S Extensions 13", so devices already
+     * gated by [PdfCapabilities.textOnPreVRenderer] honour it.
+     */
+    @RequiresExtension(
+        extension = Build.VERSION_CODES.S,
+        version = PdfCapabilities.TEXT_EXTENSION_VERSION,
+    )
+    private fun openPreVRenderer(pfd: ParcelFileDescriptor, password: String): PdfRendererPreV {
+        val params = android.graphics.pdf.LoadParams.Builder()
+            .setPassword(password)
+            .build()
+        return PdfRendererPreV(pfd, params)
+    }
 
     /**
      * Issue #9 (TOC always "empty"): two outline sources, tried in order, each
@@ -252,6 +280,21 @@ internal fun pageCountOf(renderer: Any): Int = when {
     renderer is PdfRenderer -> renderer.pageCount
     PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
     else -> 0
+}
+
+/**
+ * RP-067: `SecurityException` from a renderer constructor → typed password error.
+ * - no password supplied → [AppError.PasswordRequired] (ask the user);
+ * - password supplied where a renderer has `LoadParams` → [AppError.WrongPassword];
+ * - password supplied where no renderer accepts one (API 28–30, or 31–34 without
+ *   S extension 13) → [AppError.Unsupported], because retrying can never succeed.
+ *
+ * Pure: the device capability is an input so the mapping is unit-testable.
+ */
+internal fun passwordErrorFor(password: String?, passwordCapable: Boolean): AppError = when {
+    password == null -> AppError.PasswordRequired()
+    passwordCapable -> AppError.WrongPassword()
+    else -> PdfCapabilities.passwordUnsupportedError()
 }
 
 internal class PdfSession(

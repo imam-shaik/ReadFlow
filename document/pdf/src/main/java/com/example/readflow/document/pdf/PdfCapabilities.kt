@@ -24,7 +24,9 @@ import com.example.readflow.model.AppError
  *   `SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13`, exactly
  *   the pattern the official PDF-viewer docs use; lint's `@RequiresExtension`
  *   honours that call, and every preV call site is additionally annotated.
- * - Password loading (`PdfRenderer(pfd, LoadParams)`) exists from API 35.
+ * - Password loading (`PdfRenderer(pfd, LoadParams)`) exists from API 35, and
+ *   the SAME constructor ships on `PdfRendererPreV` at S extension 13 — so
+ *   API 31–34 devices with the extension open passwords too (RP-067).
  */
 internal object PdfCapabilities {
 
@@ -39,6 +41,10 @@ internal object PdfCapabilities {
 
     /** Extension API level constant (`Build.VERSION_CODES.S`) the extension hangs on. */
     const val EXTENSION_API_LEVEL = Build.VERSION_CODES.S // 31
+
+    /** User-facing text when no renderer on this device accepts a password (RP-067). */
+    const val PASSWORD_UNSUPPORTED_MESSAGE =
+        "This Android version can't open password-protected PDFs."
 
     @ChecksSdkIntAtLeast(api = PASSWORD_MIN_SDK)
     fun supportsPassword(): Boolean = Build.VERSION.SDK_INT >= PASSWORD_MIN_SDK
@@ -60,12 +66,21 @@ internal object PdfCapabilities {
             SdkExtensions.getExtensionVersion(EXTENSION_API_LEVEL) >= TEXT_EXTENSION_VERSION
 
     /**
+     * True when this device can honour a password at all. API 35+ supplies it on
+     * the platform renderer; API 31–34 supply it on the extension-13 backport
+     * (`PdfRendererPreV(pfd, LoadParams)` is "Added in API level 35 Also in
+     * S Extensions 13"). Below that there is no `LoadParams` on any renderer and
+     * a protected file genuinely cannot be opened (RP-067).
+     */
+    fun passwordCapable(): Boolean = supportsPassword() || textOnPreVRenderer()
+
+    /**
      * Opens [pfd] as a [PdfRenderer], supplying [password] when the platform
-     * supports password loading. Returns `null` when [password] was requested
-     * on a platform that cannot honour it — callers must then fail typed.
+     * supports password loading. Throws [SecurityException] when the file needs
+     * a password or [password] is wrong — callers map that to a typed error.
      */
     @RequiresApi(PASSWORD_MIN_SDK)
-    fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer? =
+    fun openRenderer(pfd: ParcelFileDescriptor, password: String?): PdfRenderer =
         if (password != null) {
             val params = android.graphics.pdf.LoadParams.Builder()
                 .setPassword(password)
@@ -75,12 +90,13 @@ internal object PdfCapabilities {
             PdfRenderer(pfd)
         }
 
-    fun passwordUnsupportedError(): AppError =
-        if (supportsPassword()) {
-            AppError.WrongPassword()
-        } else {
-            AppError.Unsupported("Password-protected PDFs need Android 15 or newer on this device.")
-        }
+    /**
+     * RP-067: honest typed failure for the only genuinely incapable case — a
+     * device with neither API 35 nor the extension-13 backport. The previous
+     * message claimed "Android 15 or newer", which was false: every API 31+
+     * device with S extension 13 opens passwords through [PdfRendererPreV].
+     */
+    fun passwordUnsupportedError(): AppError = AppError.Unsupported(PASSWORD_UNSUPPORTED_MESSAGE)
 
     /**
      * Adapter over one open page of either renderer for the text APIs. Method
