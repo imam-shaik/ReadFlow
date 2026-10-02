@@ -146,6 +146,106 @@ object SpeedTiming {
         return i
     }
 
+    // ---------------------------------------------------------------------
+    // RP-040: F11 timeline controls — countdown, sentence/paragraph step and
+    // the context-reveal window. Pure so RP-111/112/113 only wire them up.
+    // ---------------------------------------------------------------------
+
+    /** 3-2-1 countdown ticks before playback starts (F11 controls). */
+    const val COUNTDOWN_TICKS = 3
+
+    /** One countdown tick (rule 13: named, never a literal in call sites). */
+    const val COUNTDOWN_TICK_MS = 1_000L
+
+    /** Total countdown time — the UI budget for the 3-2-1 overlay. */
+    const val COUNTDOWN_TOTAL_MS = COUNTDOWN_TICKS * COUNTDOWN_TICK_MS
+
+    /**
+     * Number still to count at [elapsedMs] into the countdown: 3 → 2 → 1 → 0,
+     * where 0 means "go". [tickMs] ≤ 0 cannot divide, and time before the
+     * countdown starts is clamped back to the first tick.
+     */
+    fun countdownTick(elapsedMs: Long, tickMs: Long = COUNTDOWN_TICK_MS): Int {
+        if (tickMs <= 0) return 0
+        val step = (elapsedMs.coerceAtLeast(0L) / tickMs).coerceAtMost(COUNTDOWN_TICKS.toLong())
+        return (COUNTDOWN_TICKS - step).toInt()
+    }
+
+    /** True when [i] is the first token of a sentence (start of window counts). */
+    private fun startsSentence(tokens: List<Token>, i: Int): Boolean =
+        i == 0 || tokens[i - 1].endsSentence || tokens[i - 1].endsParagraph
+
+    /** Exclusive end of the sentence holding [fromTokenIndex] (`tokens.size` when unterminated). */
+    private fun sentenceEndExclusive(tokens: List<Token>, fromTokenIndex: Int): Int {
+        var i = fromTokenIndex.coerceIn(0, tokens.size)
+        while (i < tokens.size && !tokens[i].endsSentence && !tokens[i].endsParagraph) i++
+        return if (i < tokens.size) i + 1 else tokens.size
+    }
+
+    /**
+     * ⏮ First token of the sentence before the one holding [fromTokenIndex];
+     * 0 at the start of the window (stepping back never leaves the text).
+     */
+    fun previousSentenceStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
+        val current = sentenceStartIndex(tokens, fromTokenIndex)
+        if (current <= 0) return 0
+        return sentenceStartIndex(tokens, current - 1)
+    }
+
+    /**
+     * ⏭ First token of the next sentence after the one holding [fromTokenIndex];
+     * [tokens.size] when there is none (callers clamp before displaying).
+     */
+    fun nextSentenceStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
+        if (tokens.isEmpty()) return 0
+        var i = sentenceStartIndex(tokens, fromTokenIndex) + 1
+        while (i < tokens.size && !startsSentence(tokens, i)) i++
+        return i.coerceAtMost(tokens.size)
+    }
+
+    /** First token of the paragraph holding [fromTokenIndex] (blank-line bounded). */
+    fun paragraphStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
+        if (tokens.isEmpty()) return 0
+        var i = fromTokenIndex.coerceIn(0, tokens.lastIndex)
+        while (i > 0 && !tokens[i - 1].endsParagraph) i--
+        return i
+    }
+
+    /** First token of the next paragraph; [tokens.size] when there is none. */
+    fun nextParagraphStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
+        if (tokens.isEmpty()) return 0
+        var i = paragraphStartIndex(tokens, fromTokenIndex)
+        while (i < tokens.size && !tokens[i].endsParagraph) i++
+        return if (i >= tokens.size) tokens.size else i + 1
+    }
+
+    /**
+     * Context reveal (F11): the sentence holding [fromTokenIndex] expanded by
+     * [sentencesEachSide] sentences on both sides — enough to re-enter the text
+     * after a pause without dumping the whole window. Never leaves the window.
+     */
+    fun contextWindow(
+        tokens: List<Token>,
+        fromTokenIndex: Int,
+        sentencesEachSide: Int = CONTEXT_SENTENCES_EACH_SIDE,
+    ): List<Token> {
+        if (tokens.isEmpty()) return emptyList()
+        val expand = sentencesEachSide.coerceAtLeast(0)
+        var start = sentenceStartIndex(tokens, fromTokenIndex)
+        repeat(expand) {
+            if (start > 0) start = previousSentenceStartIndex(tokens, start)
+        }
+        var end = sentenceEndExclusive(tokens, fromTokenIndex)
+        repeat(expand) {
+            if (end < tokens.size) end = sentenceEndExclusive(tokens, end)
+        }
+        if (start >= end) return emptyList()
+        return tokens.subList(start, end)
+    }
+
+    /** Sentences shown on each side of the current one in a context reveal. */
+    const val CONTEXT_SENTENCES_EACH_SIDE = 1
+
     const val MIN_GROUPING = 1
     const val MAX_GROUPING = 5
     const val PARAGRAPH_NEWLINES = 2
