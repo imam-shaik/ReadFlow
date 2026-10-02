@@ -1261,3 +1261,49 @@ RP-007 — direct invocation in tests yields `goAsync() == null`).
 catch) — out of this row's receiver scope; covered if a later plan row
 targets repository-owned scopes. The catch handler logs only (fire-and-
 forget work); no retry policy for failed background jobs.
+
+### RP-027 — markFired on a blocked post (LOW) — DONE 2026-10-02
+
+**Finding.** `ReminderWorker.doWork` called `reminderDao.markFired(...)`
+unconditionally after `showNotification(...)`, and `showNotification`
+returned `Unit` while silently returning early when `POST_NOTIFICATIONS`
+was denied or notifications were disabled. A user who never saw the
+notification still got `lastFiredAt` stamped — the column later feeds
+`ReminderHealth.missedLastFire` and (RP-028) will anchor
+`ReminderEngine.nextOccurrenceAfter`.
+
+**Fix**
+- `showNotification` now returns `Boolean` — `true` only after
+  `notificationManager.notify(...)`, `false` on the blocked paths.
+- Worker computes `shouldNotify` (mask/everyNDays × !skipped × !goalMet)
+  once; `markFired` runs only when `posted || !shouldNotify`:
+  - posted → consumed by a real notification;
+  - `!shouldNotify` → deliberately quiet day (goal met, skipDate, mask day
+    off — RP-006 F12.3 contract, whose tests assert `lastFiredAt != null`);
+  - `shouldNotify && !posted` → attempted but blocked → **not** marked
+    (permission-denied case).
+- `scheduler.schedule(...)` still always rebooks — a blocked post must not
+  kill future reminders, and granting the permission later resumes the
+  existing chain.
+
+**Test evidence** — `ReminderWorkerTest.permissionDenied_blockedPost_isNotMarkedFired_butChainRebooks`
+(deny `POST_NOTIFICATIONS` via `shadowOf(application).denyPermissions`):
+- Red before fix: `a blocked post must not claim the slot fired (RP-027)
+  expected null, but was:<…>`.
+- After fix: `lastFiredAt == null`, notification list empty, next unique
+  work enqueued; all 5 pre-existing RP-006/RP-021 tests (posted, goal-met,
+  skipDate, aligned, unaligned) stay green — setUp grants the permission so
+  their posts genuinely succeed.
+- Mutations: **M1** unconditional `markFired` → red (same message);
+  **M2** blocked branch `return false` → `return true` → red. Restored →
+  `failures=0`.
+
+**Commands + results**
+- `--tests "*ReminderWorkerTest*"` → `BUILD SUCCESSFUL` (6/0).
+- Full gate → `BUILD SUCCESSFUL`, `tests=322 failures=0` (core:model 166,
+  core:data 129, settings 23, goals 4).
+
+**Known gaps.** `notificationsEnabled == false` (settings toggle off, same
+blocked path) behaves identically — no dedicated test (same code branch as
+the denied-permission case). Notification `notify()` exceptions still
+propagate (worker result failure → WM retry policy governs).

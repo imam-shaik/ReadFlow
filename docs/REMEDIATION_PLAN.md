@@ -50,7 +50,7 @@
 | RP-024 | LOW | No `deletedAt` indices; `observeAll` loads `locationJson` everywhere | Add indices; project columns | plan-query check | DONE |
 | RP-025 | LOW | `FileStore` `init { mkdirs() }` runs on main at injection | Lazy/IO init | init test | DONE |
 | RP-026 | LOW | Receivers: bare scope, no catch | `SupervisorJob` + catch | throw-injection test | DONE |
-| RP-027 | LOW | `markFired` set even when nothing posted | Only when posted | permission-denied test | TODO |
+| RP-027 | LOW | `markFired` set even when nothing posted | Only when posted | permission-denied test | DONE |
 | RP-028 | LOW Dep 037 | `ReminderScheduler` uses DST-unsafe `minutesUntilNext` | Switch to `nextOccurrenceAfter` | DST test | TODO |
 | RP-029 | LOW | `AnnotationPdfExporter.ensureRoom` may clip tall images | Clamp to content box | exporter test | TODO |
 | RP-030 | LOW | 4 lint warnings (`UsableSpace`, `UseKtx` ×3) | Fix | `lintDebug` clean | TODO |

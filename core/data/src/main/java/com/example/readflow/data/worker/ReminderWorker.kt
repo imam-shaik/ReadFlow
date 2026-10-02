@@ -55,17 +55,26 @@ class ReminderWorker @AssistedInject constructor(
         // RP-006/F12.3: a day whose target is already met stays quiet — the
         // slot is still marked fired and rebooked so the chain survives.
         val goalMetToday = dailyStatDao.getOnce(GoalEngine.dayKey(today))?.goalMet == true
-        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask, reminder.everyNDays) &&
+        val shouldNotify = ReminderEngine.shouldNotifyToday(today, reminder.daysMask, reminder.everyNDays) &&
             !skippedToday && !goalMetToday
-        ) {
-            showNotification(reminderId, reminder.bookId)
+        val posted = if (shouldNotify) showNotification(reminderId, reminder.bookId) else false
+        // RP-027: `lastFiredAt` means "slot consumed" — a real post, or a
+        // deliberately quiet day (goal met / skipped / not a scheduled day,
+        // RP-006). An attempted post that the platform blocks (permission
+        // denied, notifications off) never counts as fired.
+        if (posted || !shouldNotify) {
+            reminderDao.markFired(reminderId, System.currentTimeMillis())
         }
-        reminderDao.markFired(reminderId, System.currentTimeMillis())
+        // The chain always rebooks — a blocked post must not kill future reminders.
         scheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminderId, reminder.everyNDays)
         Result.success()
     }
 
-    private suspend fun showNotification(reminderId: String, bookId: String?) {
+    /**
+     * Returns true only when a notification was actually handed to the system
+     * (RP-027); false when posting is blocked or [bookId] handling failed.
+     */
+    private suspend fun showNotification(reminderId: String, bookId: String?): Boolean {
         val context = applicationContext
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -76,7 +85,7 @@ class ReminderWorker @AssistedInject constructor(
         } else {
             true
         }
-        if (!canPost || !notificationManager.areNotificationsEnabled()) return
+        if (!canPost || !notificationManager.areNotificationsEnabled()) return false
 
         ensureChannel(notificationManager)
 
@@ -158,6 +167,7 @@ class ReminderWorker @AssistedInject constructor(
             .build()
 
         notificationManager.notify(reminderId.hashCode(), notification)
+        return true
     }
 
     /**

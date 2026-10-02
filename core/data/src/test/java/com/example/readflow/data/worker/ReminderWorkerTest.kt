@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -295,5 +296,30 @@ class ReminderWorkerTest {
             .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
             .get()
         assertTrue(scheduled.isNotEmpty())
+    }
+
+    /**
+     * RP-027: when posting is blocked (POST_NOTIFICATIONS denied), the slot
+     * must NOT be marked fired — `lastFiredAt` may only claim a real post or
+     * a deliberately quiet day. The chain still rebooks so granting the
+     * permission later keeps reminders alive.
+     */
+    @Test
+    fun permissionDenied_blockedPost_isNotMarkedFired_butChainRebooks() = runTest {
+        shadowOf(context as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        seedBookGoalReminder()
+
+        val result = buildWorker("r1").doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        assertNull(
+            "a blocked post must not claim the slot fired (RP-027)",
+            db.reminderDao().getById("r1")!!.lastFiredAt,
+        )
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue("the chain must survive a blocked post", scheduled.isNotEmpty())
     }
 }
