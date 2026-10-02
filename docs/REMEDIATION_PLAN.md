@@ -74,7 +74,7 @@
 | RP-043 | MED | 366-day guards truncate *results* | Bound iterations, not results | >366-day test | DONE `cd4c67f` |
 | RP-044 | MED | `RenderBudget.MIN_SCALE` breaches `MAX_PAGE_PIXELS` | Clamp pixels after floor; fix test | poster 20 000² test | DONE `6bb1911` |
 | RP-045 | MED ⚖ | D9 global vs per-type numbering, no ADR | ADR-004 + spec erratum | ADR; numbering tests green | DONE `bf11f50` |
-| RP-046 | MED | HTML export missing; JSON lacks `pageLabel`/`displayNumber` | HTML exporter; round-trip fields | 4-format round-trip | TODO |
+| RP-046 | MED | HTML export missing; JSON lacks `pageLabel`/`displayNumber` | HTML exporter; round-trip fields | 4-format round-trip | DONE `f63f24f` |
 | RP-047 | MED | `AppError` hardcoded English (Dep RP-132/089) | Message keys + args | compile + sweep | TODO |
 | RP-048 | MED | `everyNDays` evaluation helper | Pure helper | engine tests | TODO |
 | RP-049 | MED | today-met + `lastFiredAt`-today guards | `shouldFire(reminder, today)` | max-one-per-day tests | TODO |

@@ -1812,6 +1812,60 @@ core:data 134/0). Commit `bf11f50`.
 
 **Known gaps.** ADR-004 is documentation only; if a future task adds a
 per-type numbering path it must fail these tests deliberately, not quietly.
+While wiring RP-046, the stale "per-type … (D9)" KDoc on
+`Annotation.displayNumber` was corrected to cite ADR-004 in the same commit.
+
+### RP-046 — HTML export missing; JSON carried no page label — DONE 2026-10-02
+
+**Finding.** F9.7 requires Markdown, **HTML**, JSON and PDF. HTML did not
+exist (no exporter, no format enum value, no menu entry, no string, no MIME
+or filename constant), and `AnnotationExport.toJson` called `rowsOf(items)`
+with the default `pageLabelOf = { null }` — so `pageLabel` was *always* null
+in shipped JSON. Display numbers were copied from `Annotation.displayNumber`,
+which defaults to `0`: any caller that forgot to pre-number produced
+`"displayNumber": 0`, which is exactly what the exporter's own test did.
+
+**Fix.**
+- **`toHtml(items, bookTitle, pageLabelOf)`** — standalone HTML document with
+  inline CSS, one `<section class="annotation" data-id="…">` per item.
+  Everything user-authored (quote, note, label, id, *and* the book title)
+  goes through a new `escapeHtml`, so a note containing `<script>` leaves the
+  app as data (spec §7.3).
+- **Numbers are computed inside the exporter** via `AnnotationNumbering`, not
+  read from the input — no format can emit `0`. Same sequence as the
+  repository, the list UI and the PDF summary.
+- **`pageLabelFor(annotation)`** decodes the `PdfAnchor` out of `anchorJson`
+  (with `ignoreUnknownKeys`, `runCatching` — foreign/legacy JSON yields null,
+  never an exception) and returns the 1-based page, the same label
+  `PdfEngine.search` reports. It is now the default `pageLabelOf` for JSON,
+  Markdown (rendered as ` · p. N`) and HTML; reflow anchors stay null because
+  their `sortKey` is a 0..1 progression, not a page.
+- Wiring: `ExportFormat.HTML("html")`, `exportHtml`, an HTML launcher with
+  `text/html` + `ReadFlow-annotations.html`, a fourth menu item, and the
+  `annotations_export_html` string. The now-redundant pre-numbering zip in
+  the ViewModel (and its unused import) was removed.
+
+**Test evidence / mutation (genuine red run).** `AnnotationExport.kt` was
+stashed to `HEAD` and the new tests run against the old implementation:
+`Unresolved reference 'toHtml'` × 5 and `Unresolved reference
+'pageLabelFor'` × 4 — the old exporter cannot satisfy the new contract at
+all. Seven tests added/extended: page labels from PDF anchors (and null for
+reflow / corrupt JSON), JSON round-trip preserving `displayNumber` +
+`pageLabel`, self-numbering so `0` is unreachable, HTML id/number/label
+coverage with `<script>` and `<b>` asserted escaped, empty list, and an
+every-format cross-check (the PDF half is `AnnotationPdfExporter.kt:94`,
+covered in core:data — `PdfDocument` is not instantiable under Robolectric).
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:feature:annotations:compileDebugKotlin` `:feature:annotations:lintDebug`
+`:app:assembleDebug` → BUILD SUCCESSFUL (AnnotationExportTest **8/0**,
+core:model **226/0**). Commit `f63f24f`.
+
+**Known gaps.** `pageLabel` is null for reflow (EPUB/DOCX) annotations —
+deriving a position label needs the open document's engine, which the
+Annotation Center does not hold; the field stays honestly null rather than
+fabricated. The PDF format's numbers are asserted by construction, not by a
+byte-level PDF test (platform limitation, documented in the exporter test).
 
 ---
 
