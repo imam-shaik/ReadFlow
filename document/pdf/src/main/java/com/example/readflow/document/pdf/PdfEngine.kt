@@ -206,21 +206,19 @@ class PdfEngineFactory : DocumentEngineFactory {
         // comparison so constant propagation can prove the @RequiresApi(35)
         // adapter call below.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
-        val seen = LinkedHashMap<Int, TocItem>()
-        for (pageIndex in 0 until renderer.pageCount) {
+        val pageCount = renderer.pageCount
+        // RP-075: bounded prefix window, not one openPage per page of the book.
+        val targets = scanGotoTargets(pageCount, GOTO_TOC_SCAN_MAX_PAGES) { pageIndex ->
             renderer.openPage(pageIndex).use { page ->
-                PdfCapabilities.platformPage(page).gotoLinks().forEach { link ->
-                    val target = link.pageNumber
-                    if (target !in 0 until renderer.pageCount) return@forEach
-                    if (seen.containsKey(target)) return@forEach
-                    seen[target] = TocItem(
-                        title = PAGE_LABEL_PREFIX + (target + 1),
-                        location = ReadingLocation.Pdf(page = target),
-                    )
-                }
+                PdfCapabilities.platformPage(page).gotoLinks().map { it.pageNumber }
             }
         }
-        return seen.values.toList()
+        return targets.map { target ->
+            TocItem(
+                title = PAGE_LABEL_PREFIX + (target + 1),
+                location = ReadingLocation.Pdf(page = target),
+            )
+        }
     }
 
     private companion object {
@@ -234,6 +232,46 @@ class PdfEngineFactory : DocumentEngineFactory {
  * "PDF" must never be materialised just to look for bookmarks (RP-076/RP-066).
  */
 internal const val OUTLINE_READ_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * RP-075: pages the goto-link TOC fallback is allowed to open.
+ *
+ * The fallback only runs when the raw `/Outlines` scan found nothing, and it
+ * pays one `openPage` per page — unbounded, so a 2 000-page book cost 2 000
+ * page opens before the reader appeared. The prefix window keeps that cost
+ * flat: every destination inside the window is found (navigation links are
+ * front-loaded), and past it the TOC is honestly partial (N7) rather than slow.
+ * Destinations are de-duplicated, so a target linked from a thousand pages is
+ * still published once — and the whole result is computed once at `open()` and
+ * handed to `PdfSession.toc`, never recomputed per read.
+ */
+internal const val GOTO_TOC_SCAN_MAX_PAGES = 512
+
+/**
+ * RP-075: bounded scan policy for the goto-link fallback.
+ *
+ * Opens at most `maxScanPages` pages (a prefix window), keeps every in-range
+ * destination exactly once in first-seen order, and drops targets outside
+ * `0 until pageCount`.
+ *
+ * Pure: [targetsOnPage] is the only thing that can open a page, which is what
+ * makes the policy testable without a renderer — the API-level guard and the
+ * `openPage` call stay in the caller.
+ */
+internal fun scanGotoTargets(
+    pageCount: Int,
+    maxScanPages: Int,
+    targetsOnPage: (Int) -> List<Int>,
+): List<Int> {
+    val seen = LinkedHashSet<Int>()
+    val scanLimit = pageCount.coerceAtMost(maxScanPages)
+    for (pageIndex in 0 until scanLimit) {
+        for (target in targetsOnPage(pageIndex)) {
+            if (target in 0 until pageCount) seen.add(target)
+        }
+    }
+    return seen.toList()
+}
 
 /**
  * RP-066: both outline sources are guarded **independently**. The previous
