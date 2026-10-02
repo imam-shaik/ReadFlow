@@ -1772,6 +1772,47 @@ test is reused.
 `:document:pdf:testDebugUnitTest` + `:core:model:lintDebug` → BUILD
 SUCCESSFUL (RenderBudgetTest 8/0, core:model **221/0**). Commit `6bb1911`.
 
+### RP-045 — D9 global vs per-type numbering, no ADR — DONE 2026-10-02
+
+**Finding.** The spec and the code disagreed in three places: BUILD_PLAN D9
+said "each annotation type has a per-book display number", the data-model
+paragraph spelled it `ROW_NUMBER() … PARTITION BY type`, and acceptance item
+7 asked for "per-type contiguous numbers" — while issue #5 ("unified numbered
+annotation list"), RP-008 and *every* shipped path number one book-wide
+sequence. Nothing recorded which was authoritative.
+
+**Owner decision (2026-10-02, decision prompt):** **Global per book** —
+one contiguous 1..N across all types. Rationale put to the owner: it is what
+issue #5 asked for, it is what ships (repository, UI, exports, ~20 tests),
+and per-type would let two different annotations be "#1" in the same export,
+destroying "a number identifies one annotation".
+
+**Deliverables.**
+- `docs/decisions/ADR-004-annotation-numbering-scope.md`: context, three
+  options with rejections, decision (reading order `(sortKey, createdAt)`,
+  computed in Kotlin for API-28 parity, every view numbers the *unfiltered*
+  list first, deletes renumber, `type` partitions counts/filters only), spec
+  erratum pointer, consequences (the existing tests *are* the decision; a
+  future "by type" view must be a view over the same sequence), and the
+  still-open reading-vs-creation-order question left untouched.
+- **Spec erratum** at BUILD_PLAN D9, the `ROW_NUMBER()` paragraph and
+  acceptance item 7 (each carries a dated `ADR-004` marker), plus the stale
+  MP-2.3 goal line in `docs/MICRO_PHASES.md`. No code changed.
+
+**Verification.** `AnnotationNumberingTest` 10/0 and
+`AnnotationRepositoryTest` 5/0 — including `mixed types share one sequence in
+reading order`, `one thousand mixed annotations form one gapless sequence`,
+`observe_filteredViews_keepGlobalNumbers`,
+`create_assignsNextGlobalNumber_mixedTypes` — which is exactly what per-type
+numbering would fail.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` → BUILD SUCCESSFUL (core:model 221/0,
+core:data 134/0). Commit `bf11f50`.
+
+**Known gaps.** ADR-004 is documentation only; if a future task adds a
+per-type numbering path it must fail these tests deliberately, not quietly.
+
 ---
 
 ## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
