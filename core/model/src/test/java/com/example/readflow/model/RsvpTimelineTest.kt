@@ -172,9 +172,35 @@ class RsvpTimelineTest {
     }
 
     @Test
+    fun `orp index follows the spec bucket table`() {
+        // len ≤1 → 0; 2–5 → 1; 6–9 → 2; 10–13 → 3; else 4 (BUILD_PLAN §6.1).
+        val table = mapOf(
+            1 to 0,
+            2 to 1,
+            5 to 1,
+            6 to 2,
+            9 to 2,
+            10 to 3,
+            13 to 3,
+            14 to 4,
+            40 to 4,
+        )
+        for ((length, expected) in table) {
+            assertEquals("bucket for len=$length", expected, RsvpTimeline.orpIndex("a".repeat(length)))
+        }
+    }
+
+    @Test
+    fun `orp index counts letters only so punctuation never shifts the guide`() {
+        assertEquals("brackets add no length", 2, RsvpTimeline.orpIndex("(word)"))
+        assertEquals("quotes add no length", 2, RsvpTimeline.orpIndex("\"cat\""))
+        assertEquals("a trailing full stop is not a letter", 2, RsvpTimeline.orpIndex("reading."))
+    }
+
+    @Test
     fun `orp index points near the middle letter`() {
-        assertEquals(1, RsvpTimeline.orpIndex("cat"))
-        assertEquals(2, RsvpTimeline.orpIndex("horse"))
+        assertEquals(1, RsvpTimeline.orpIndex("cat")) // len 3 → bucket 1
+        assertEquals(1, RsvpTimeline.orpIndex("horse")) // len 5 → bucket 1 (the old test asserted 2)
         assertEquals(0, RsvpTimeline.orpIndex(""))
         // punctuation-only tokens still return a safe index
         assertEquals(0, RsvpTimeline.orpIndex("..."))

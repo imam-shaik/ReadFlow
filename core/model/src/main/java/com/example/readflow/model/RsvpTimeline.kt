@@ -157,15 +157,30 @@ object RsvpTimeline {
     private fun countWordChars(token: String): Int = token.count { it.isLetterOrDigit() }
 
     /**
-     * Optimal recognition point (F11.3): index into the token whose letter is
-     * rendered emphasised on the fixed centre guide.
+     * Optimal recognition point (F11.3 / §6.1): the letter on the fixed centre
+     * guide. The bucket is picked from the **letter count** — leading/trailing
+     * punctuation never lengthens a word — and the result is the position of
+     * that letter inside the token as displayed, which is what the guide
+     * emphasises (`len ≤1 → 0; 2–5 → 1; 6–9 → 2; 10–13 → 3; else 4`).
      */
     fun orpIndex(token: String): Int {
         val letters = token.mapIndexedNotNull { i, c -> if (c.isLetterOrDigit()) i else null }
         if (letters.isEmpty()) return 0
-        val middle = letters[letters.size / 2]
-        return middle
+        val bucket = when (letters.size) {
+            in 0..ORP_BUCKET_ONE_MAX -> 0
+            in (ORP_BUCKET_ONE_MAX + 1)..ORP_BUCKET_TWO_MAX -> 1
+            in (ORP_BUCKET_TWO_MAX + 1)..ORP_BUCKET_THREE_MAX -> 2
+            in (ORP_BUCKET_THREE_MAX + 1)..ORP_BUCKET_FOUR_MAX -> 3
+            else -> 4
+        }
+        return letters[bucket]
     }
+
+    /** §6.1 ORP bucket upper bounds, in letters (rule 13: named, not literal). */
+    const val ORP_BUCKET_ONE_MAX = 1
+    const val ORP_BUCKET_TWO_MAX = 5
+    const val ORP_BUCKET_THREE_MAX = 9
+    const val ORP_BUCKET_FOUR_MAX = 13
 
     /** Warm-up WPM at [elapsedMs] into a session: ramps 70 % → 100 % over 30 s. */
     fun warmupWpm(targetWpm: Int, elapsedMs: Long): Int {
