@@ -663,7 +663,8 @@ made that choice on the backed-up device).
 database JSON **in memory inside UiState**: `inspect()` read the staged file a
 **second** time (`dbFile.readText()`) to copy it into the preview, so the JSON
 existed twice (staged file + StateFlow string) and the whole private DB
-content lived in saved-instance-state across rotation. Fix per plan: preview
+content was pinned in the ViewModel's UiState for the dialog's lifetime. Fix
+per plan: preview
 carries `stagedDatabasePath` (the already-staged `restore-database.json`
 under `cacheDir`); `restore()` reads it once when decoding.
 
