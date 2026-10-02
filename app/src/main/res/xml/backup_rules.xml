@@ -1,7 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Backup rules (spec F13): database + private files stay in the Android allow-backup set;
-     only those domains are included, so prefs/other domains are implicitly excluded. -->
+<!--
+  RP-191 (spec F13): Auto Backup carries user DATA, never bulk file caches.
+
+  Include-list semantics (spec of <full-backup-content>): naming includes
+  excludes everything else, so files/books, files/converted, files/thumbnails,
+  cache/, and any shared-prefs a library drops are out by default. The
+  explicit <exclude> entries below are defence in depth — if a future edit
+  ever adds `<include domain="file" path="."/>` back, the large/derived
+  directories still cannot ride along.
+
+  Why annotation attachments stay in: annotation rows in the restored database
+  point at files/annotations/* — restoring the rows without their media would
+  leave broken image/crop annotations (data-safety, AGENTS rule 15). Books,
+  converted EPUBs, and cover thumbnails are the quota killers / re-derivable
+  material the audit flagged; full copies that need them go through the in-app
+  backup (F13, BackupManager), not Auto Backup.
+
+  Keep <include>/<exclude> sets in sync with data_extraction_rules.xml
+  (asserted by BackupRulesTest in :app).
+-->
 <full-backup-content>
+    <!-- Room database (readflow.db + WAL/SHM journals). -->
     <include domain="database" path="." />
-    <include domain="file" path="." />
+    <!-- Settings DataStore: files/datastore/settings.preferences_pb. -->
+    <include domain="file" path="datastore" />
+    <!-- Annotation attachments the restored rows reference. -->
+    <include domain="file" path="annotations" />
+
+    <exclude domain="file" path="books" />
+    <exclude domain="file" path="converted" />
+    <exclude domain="file" path="thumbnails" />
 </full-backup-content>

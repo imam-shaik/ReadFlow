@@ -1,11 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  RP-191 (spec F13): Android 12+ cloud backup AND device-to-device transfer
+  carry the same set as backup_rules.xml — Room database + settings DataStore +
+  the annotation attachments those rows reference; never the book/converted/
+  thumbnail caches (asserted by BackupRulesTest in :app).
+
+  Include-list semantics: anything not named here (files/books, files/converted,
+  files/thumbnails, cache/) is excluded by default; the explicit <exclude>
+  entries keep it that way even if an <include domain="file" path="."/> is
+  reintroduced later.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="database" path="." />
-        <include domain="file" path="." />
+        <include domain="file" path="datastore" />
+        <include domain="file" path="annotations" />
+
+        <exclude domain="file" path="books" />
+        <exclude domain="file" path="converted" />
+        <exclude domain="file" path="thumbnails" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
-        <include domain="file" path="." />
+        <include domain="file" path="datastore" />
+        <include domain="file" path="annotations" />
+
+        <exclude domain="file" path="books" />
+        <exclude domain="file" path="converted" />
+        <exclude domain="file" path="thumbnails" />
     </device-transfer>
 </data-extraction-rules>
