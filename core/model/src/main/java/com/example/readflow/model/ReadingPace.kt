@@ -19,15 +19,24 @@ object ReadingPace {
     /** Maximum of the rolling window (F6: median of the last 10 sessions). */
     const val WINDOW_SESSIONS = 10
 
-    /** Median of the last [WINDOW_SESSIONS] credible values, or [WPM_DEFAULT]. */
+    /**
+     * Median of the most recent [WINDOW_SESSIONS] credible speeds, or
+     * [WPM_DEFAULT].
+     *
+     * RP-038: [sessionWpms] arrives **most-recent-first** (the DAO's
+     * `ORDER BY startedAt DESC`), and the window is sliced off the head
+     * *before* anything is filtered or sorted. Sorting first and then taking
+     * `[WINDOW_SESSIONS]` kept the ten **lowest** speeds, so one fast year
+     * could never move the estimate and an old slow session stayed forever.
+     * Non-credible values are ignored inside the window but still occupy a
+     * slot, so a session older than the window can never slide in behind them.
+     */
     fun rollingWpm(sessionWpms: List<Int?>): Int {
         val credible = sessionWpms
-            .asSequence()
+            .take(WINDOW_SESSIONS)
             .filterNotNull()
             .filter { it >= WPM_MIN_CREDIBLE }
             .sorted()
-            .take(WINDOW_SESSIONS)
-            .toList()
         if (credible.isEmpty()) return WPM_DEFAULT
         return credible[credible.size / 2]
     }

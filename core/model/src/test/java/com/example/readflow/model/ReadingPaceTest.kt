@@ -38,6 +38,28 @@ class ReadingPaceTest {
     }
 
     @Test
+    fun rollingWpm_windowIsTheMostRecent10_notThe10Lowest() {
+        // RP-038: 12 sessions, most recent first. The two oldest speeds (90,
+        // 100) are outside the window and must not drag the median down.
+        val twelve = listOf<Int?>(500, 480, 460, 440, 420, 400, 380, 360, 340, 320, 100, 90)
+        assertEquals(
+            "median of the 10 most recent is 420 — sorted-then-take gave 380",
+            420,
+            ReadingPace.rollingWpm(twelve),
+        )
+    }
+
+    @Test
+    fun rollingWpm_windowIsSlicedBeforeAnythingIsFiltered() {
+        // A non-credible session inside the window is ignored but still uses a
+        // window slot: the 11th session must not slide in behind it.
+        val withOneJunk = listOf<Int?>(300, 300, 300, 40, 200, 1000, 1000, 1000, 1000, 1000, 900, 900)
+        // Window = the first 10 → credible [300,300,300,200,1000×5] sorted →
+        // [200,300,300,300,1000,1000,1000,1000,1000] → median (index 4) = 1000.
+        assertEquals(1000, ReadingPace.rollingWpm(withOneJunk))
+    }
+
+    @Test
     fun minutesLeft_zero_when_no_words_left() {
         assertEquals(0, ReadingPace.minutesLeft(0, 250))
         assertEquals(0, ReadingPace.minutesLeft(-5, 250))
