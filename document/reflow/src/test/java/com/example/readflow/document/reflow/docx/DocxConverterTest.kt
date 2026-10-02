@@ -195,6 +195,49 @@ class DocxConverterTest {
         assertTrue(out.xhtmlBody.contains("<td>alpha</td>"))
     }
 
+    // ---- RP-072: exactly one escaping pass over cell text -------------------
+
+    @Test
+    fun `table cells are escaped exactly once`() {
+        val doc = """
+            |<w:document xmlns:w="http://x"><w:body>
+            |<w:tbl>
+            |<w:tr><w:tc><w:p><w:r><w:t>café &amp; te&lt;st "q" 'a'</w:t></w:r></w:p></w:tc></w:tr>
+            |<w:tr><w:tc><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:tc></w:tr>
+            |</w:tbl>
+            |</w:body></w:document>
+        """.trimMargin()
+        val out = convert(document = doc, numbering = null)
+        assertTrue(out.xhtmlBody.contains("<th>café &amp; te&lt;st &quot;q&quot; &#39;a&#39;</th>"))
+        assertTrue(out.xhtmlBody.contains("<td>plain</td>"))
+        assertFalse(out.xhtmlBody.contains("&amp;amp;"))
+        assertFalse(out.xhtmlBody.contains("&amp;lt;"))
+    }
+
+    @Test
+    fun `unicode survives tables and headings unchanged`() {
+        val doc = """
+            |<w:document xmlns:w="http://x"><w:body>
+            |<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+            |<w:r><w:t>デスクラ — こんにちは</w:t></w:r></w:p>
+            |<w:tbl>
+            |<w:tr><w:tc><w:p><w:r><w:t>ゲント &amp; ナミー</w:t></w:r></w:p></w:tc>
+            |     <w:tc><w:p><w:r><w:t>ヘッダー</w:t></w:r></w:p></w:tc></w:tr>
+            |<w:tr><w:tc><w:p><w:r><w:t>ミパック 🌿</w:t></w:r></w:p></w:tc>
+            |     <w:tc><w:p><w:r><w:t>本体</w:t></w:r></w:p></w:tc></w:tr>
+            |</w:tbl>
+            |</w:body></w:document>
+        """.trimMargin()
+        val out = convert(document = doc, numbering = null)
+        assertTrue(out.xhtmlBody.contains("<h1 id=\"sec-1\">デスクラ — こんにちは</h1>"))
+        assertTrue(out.xhtmlBody.contains("<th>ゲント &amp; ナミー</th>"))
+        assertTrue(out.xhtmlBody.contains("<td>ミパック 🌿</td>"))
+        assertEquals("デスクラ — こんにちは", out.headings.single().title)
+
+        val nav = packageEpub(document = doc, numbering = null).getValue("OEBPS/nav.xhtml")
+        assertTrue(nav.contains("<a href=\"chapter.xhtml#sec-1\">デスクラ — こんにちは</a>"))
+    }
+
     @Test
     fun `empty paragraphs are dropped`() {
         val out = convert()

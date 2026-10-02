@@ -279,7 +279,10 @@ class DocxConverter(
             body.append("<tr>")
             row.forEach { cell ->
                 val tag = if (index == 0) "th" else "td"
-                body.append('<').append(tag).append('>').append(escape(cell))
+                // RP-072: `cell` already carries exactly one escaping pass from
+                // TAG_TEXT plus literal markup (<br/>, runs, links); escaping it
+                // again would render "&amp;amp;" to the user.
+                body.append('<').append(tag).append('>').append(cell)
                     .append("</").append(tag).append('>')
             }
             body.append("</tr>\n")
