@@ -87,4 +87,69 @@ class SpeedTimingStructuredTest {
             SpeedTiming.tokenizeStructured(text).map { it.text },
         )
     }
+
+    // ---- RP-041: Unicode whitespace, abbreviations, decimals, live clause ---
+
+    @Test
+    fun `unicode spaces split tokens including NBSP`() {
+        val nbsp = "one two"
+        val ideographic = "one\u3000two"
+        val figure = "one two"
+        assertEquals(listOf("one", "two"), SpeedTiming.tokenize(nbsp))
+        assertEquals(listOf("one", "two"), SpeedTiming.tokenize(ideographic))
+        assertEquals(listOf("one", "two"), SpeedTiming.tokenize(figure))
+        assertEquals(
+            listOf("one", "two"),
+            SpeedTiming.tokenizeStructured(nbsp).map { it.text },
+        )
+        assertEquals(
+            SpeedTiming.tokenize(nbsp),
+            SpeedTiming.tokenizeStructured(nbsp).map { it.text },
+        )
+    }
+
+
+    @Test
+    fun `abbreviations do not end a sentence`() {
+        val tokens = SpeedTiming.tokenizeStructured("Dr. Smith met Mr. Jones. Then left.")
+        assertEquals(
+            listOf(false, false, false, false, true, false, true),
+            tokens.map { it.endsSentence },
+        )
+    }
+
+    @Test
+    fun `decimals are not sentence ends and stay one token`() {
+        val tokens = SpeedTiming.tokenizeStructured("Pi is 3.14 exactly.")
+        assertEquals(listOf("Pi", "is", "3.14", "exactly."), tokens.map { it.text })
+        assertEquals(listOf(false, false, false, true), tokens.map { it.endsSentence })
+    }
+
+    @Test
+    fun `clause boundaries are live on the token and in the grouping`() {
+        val tokens = SpeedTiming.tokenizeStructured("Apples, bananas; pears.")
+        assertEquals(listOf(true, true, false), tokens.map { it.endsClause })
+        assertEquals(
+            listOf(SpeedTiming.Boundary.CLAUSE, SpeedTiming.Boundary.CLAUSE, SpeedTiming.Boundary.SENTENCE),
+            tokens.map { it.boundary },
+        )
+        assertEquals(
+            listOf("Apples,", "bananas;", "pears."),
+            SpeedTiming.groupTokens(tokens, grouping = 5).map { g -> g.joinToString(" ") { it.text } },
+        )
+    }
+
+    @Test
+    fun `tokens carry their sentence index and source offset`() {
+        val text = "One two. Three four!"
+        val tokens = SpeedTiming.tokenizeStructured(text)
+        assertEquals(listOf(0, 0, 1, 1), tokens.map { it.sentenceIndex })
+        tokens.forEach { token ->
+            assertEquals(
+                "offset of ${token.text}",
+                token.text,
+                text.substring(token.locatorOrOffset, token.locatorOrOffset + token.text.length),
+            )
+        }
+    }
 }

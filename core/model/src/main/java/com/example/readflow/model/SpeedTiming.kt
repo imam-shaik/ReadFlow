@@ -54,9 +54,28 @@ object SpeedTiming {
             },
         )
 
-    /** Split text into display tokens (whitespace tokens), preserving order. */
-    fun tokenize(text: String): List<String> = text.split(Regex("\\s+"))
-        .filter { it.isNotBlank() }
+    /** Split text into display tokens, preserving order. */
+    fun tokenize(text: String): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            while (i < n && text[i].isTokenSeparator()) i++
+            if (i >= n) break
+            val start = i
+            while (i < n && !text[i].isTokenSeparator()) i++
+            out += text.substring(start, i)
+        }
+        return out
+    }
+
+    /**
+     * RP-041: every Unicode space — Java's `isWhitespace` deliberately says no
+     * to NBSP (U+00A0), figure space (U+2007) and friends, so a document
+     * containing them glued two "words" into one token.
+     */
+    private fun Char.isTokenSeparator(): Boolean =
+        isWhitespace() || Character.isSpaceChar(this)
 
     fun expectedDurationMs(words: List<String>, wpm: Int, pauses: PauseLevel): Long =
         words.sumOf { delayMsFor(it, wpm, pauses) }
@@ -70,15 +89,22 @@ object SpeedTiming {
 
     data class Token(
         val text: String,
-        /** Raw whitespace index in the source window — lets the UI map back to positions. */
+        /** Ordinal of this token inside the window (0-based). */
         val index: Int,
         val endsSentence: Boolean,
         val endsParagraph: Boolean,
+        /** 0-based index of the sentence this token belongs to (RP-041). */
+        val sentenceIndex: Int = 0,
+        /** Character offset of [text] in the source window — maps back to a locator. */
+        val locatorOrOffset: Int = 0,
+        /** RP-041: clause punctuation makes the weaker, phrase-level boundary. */
+        val endsClause: Boolean = false,
     ) {
         val boundary: Boundary
             get() = when {
                 endsParagraph -> Boundary.PARAGRAPH
                 endsSentence -> Boundary.SENTENCE
+                endsClause -> Boundary.CLAUSE
                 else -> Boundary.NONE
             }
     }
@@ -87,41 +113,86 @@ object SpeedTiming {
     private val SENTENCE_CHARS = charArrayOf('.', '!', '?', '…')
 
     /**
-     * Tokenises with structure: each token knows whether it ends a sentence or
-     * a paragraph. A blank line (two or more newlines) ends a paragraph.
+     * RP-041: a full stop that belongs to an abbreviation, an initial or a
+     * decimal is not a sentence end. Keys are lowercase with the dots removed
+     * (`"e.g."` → `eg`), so the comparison is one set lookup.
+     */
+    private val ABBREVIATIONS = setOf(
+        "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "vs", "etc",
+        "inc", "ltd", "co", "corp", "no", "vol", "fig", "cf", "al", "dept",
+        "eg", "ie", "viz", "am", "pm", "est", "approx", "us", "uk", "eu", "un",
+    )
+
+    /** Closing marks that can follow the full stop of an abbreviation. */
+    private val CLOSERS = charArrayOf('"', '\'', '”', '’', ')', ']', '>')
+
+    /**
+     * RP-041: sentence-end test for one token. `!` and `…` always end a
+     * sentence; a `.` does not when it closes an abbreviation (`Mr.`), a
+     * single-letter initial (`J.`) or — by the same rule — a decimal such as
+     * `3.14`, which never reaches this branch because it does not end in a dot.
+     * A token of dots alone keeps the old behaviour and counts as an end.
+     */
+    private fun isSentenceEnd(word: String): Boolean {
+        if (!SENTENCE_CHARS.any { word.endsWith(it) }) return false
+        if (!word.endsWith('.')) return true
+        val core = word
+            .trimEnd(*CLOSERS)
+            .trimEnd('.')
+            .replace(".", "")
+            .lowercase()
+        if (core.isEmpty()) return true
+        if (core.length == 1) return false // single-letter initial
+        return core !in ABBREVIATIONS
+    }
+
+    private fun isClauseEnd(word: String): Boolean =
+        !isSentenceEnd(word) && CLAUSE_CHARS.any { word.endsWith(it) }
+
+    /**
+     * Tokenises with structure: each token knows whether it ends a sentence,
+     * a clause or a paragraph, which sentence it belongs to and where it sits
+     * in the source text. A blank line (two or more newlines) ends a paragraph.
      */
     fun tokenizeStructured(text: String): List<Token> {
-        if (text.isBlank()) return emptyList()
         val tokens = mutableListOf<Token>()
         var i = 0
         val n = text.length
+        var sentenceIndex = 0
         while (i < n) {
-            while (i < n && text[i].isWhitespace()) i++
+            while (i < n && text[i].isTokenSeparator()) i++
             if (i >= n) break
             val start = i
-            while (i < n && !text[i].isWhitespace()) i++
+            while (i < n && !text[i].isTokenSeparator()) i++
             val word = text.substring(start, i)
-            // Peek the whitespace that follows: a blank line (>= 2 newlines)
+            // Peek the separator that follows: a blank line (>= 2 newlines)
             // means THIS token ends its paragraph.
             var j = i
             var newlines = 0
-            while (j < n && text[j].isWhitespace()) {
+            while (j < n && text[j].isTokenSeparator()) {
                 if (text[j] == '\n') newlines++
                 j++
             }
+            val endsSentence = isSentenceEnd(word)
+            val endsParagraph = newlines >= PARAGRAPH_NEWLINES
             tokens += Token(
                 text = word,
                 index = tokens.size,
-                endsSentence = SENTENCE_CHARS.any { word.endsWith(it) },
-                endsParagraph = newlines >= PARAGRAPH_NEWLINES,
+                endsSentence = endsSentence,
+                endsParagraph = endsParagraph,
+                sentenceIndex = sentenceIndex,
+                locatorOrOffset = start,
+                endsClause = isClauseEnd(word),
             )
+            if (endsSentence || endsParagraph) sentenceIndex++
         }
         return tokens
     }
 
     /**
      * Groups structured tokens into display chunks of [grouping] tokens that
-     * never straddle a sentence boundary (F11.4 dynamic chunking).
+     * never straddle a sentence **or a clause** (F11.4 dynamic chunking — a
+     * chunk is a phrase, so the ideas inside it stay together).
      */
     fun groupTokens(tokens: List<Token>, grouping: Int): List<List<Token>> {
         val size = grouping.coerceIn(MIN_GROUPING, MAX_GROUPING)
@@ -130,7 +201,11 @@ object SpeedTiming {
         var current = mutableListOf<Token>()
         for (token in tokens) {
             current += token
-            if (current.size >= size || token.endsSentence || token.endsParagraph) {
+            if (current.size >= size ||
+                token.endsSentence ||
+                token.endsParagraph ||
+                token.endsClause
+            ) {
                 groups += current
                 current = mutableListOf()
             }
@@ -141,9 +216,12 @@ object SpeedTiming {
 
     /** Look backwards over structured tokens for the sentence containing [fromTokenIndex]. */
     fun sentenceStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
-        var i = fromTokenIndex.coerceIn(0, tokens.lastIndex.coerceAtLeast(0))
-        while (i > 0 && !tokens[i - 1].endsSentence && !tokens[i - 1].endsParagraph) i--
-        return i
+        if (tokens.isEmpty()) return 0
+        val i = fromTokenIndex.coerceIn(0, tokens.lastIndex)
+        val target = tokens[i].sentenceIndex
+        var j = i
+        while (j > 0 && tokens[j - 1].sentenceIndex == target) j--
+        return j
     }
 
     // ---------------------------------------------------------------------
@@ -173,13 +251,16 @@ object SpeedTiming {
 
     /** True when [i] is the first token of a sentence (start of window counts). */
     private fun startsSentence(tokens: List<Token>, i: Int): Boolean =
-        i == 0 || tokens[i - 1].endsSentence || tokens[i - 1].endsParagraph
+        i == 0 || tokens[i].sentenceIndex != tokens[i - 1].sentenceIndex
 
     /** Exclusive end of the sentence holding [fromTokenIndex] (`tokens.size` when unterminated). */
     private fun sentenceEndExclusive(tokens: List<Token>, fromTokenIndex: Int): Int {
-        var i = fromTokenIndex.coerceIn(0, tokens.size)
-        while (i < tokens.size && !tokens[i].endsSentence && !tokens[i].endsParagraph) i++
-        return if (i < tokens.size) i + 1 else tokens.size
+        if (tokens.isEmpty()) return 0
+        val start = fromTokenIndex.coerceIn(0, tokens.lastIndex)
+        val target = tokens[start].sentenceIndex
+        var i = start
+        while (i < tokens.size && tokens[i].sentenceIndex == target) i++
+        return i
     }
 
     /**
