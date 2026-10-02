@@ -1,16 +1,27 @@
 package com.example.readflow.document.reflow.docx
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.readflow.document.reflow.DocxEngineFactory
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.readium.r2.shared.util.asset.AssetRetriever
+import org.readium.r2.shared.util.FileExtension
+import org.readium.r2.shared.util.format.FormatHints
+import org.readium.r2.shared.util.http.DefaultHttpClient
+import org.readium.r2.shared.util.mediatype.MediaType
+import org.readium.r2.streamer.PublicationOpener
+import org.readium.r2.streamer.parser.DefaultPublicationParser
 import org.robolectric.annotation.Config
 
 /**
@@ -50,6 +61,19 @@ class DocxConverterTest {
         |</w:numbering>
     """.trimMargin()
 
+    /** A document with an outline worth navigating: two parts, one subsection. */
+    private val nestedDocumentXml = """
+        |<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        |<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        |<w:body>
+        |<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Part I</w:t></w:r></w:p>
+        |<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Intro</w:t></w:r></w:p>
+        |<w:p><w:r><w:t>Body text.</w:t></w:r></w:p>
+        |<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Part II</w:t></w:r></w:p>
+        |</w:body>
+        |</w:document>
+    """.trimMargin()
+
     private fun convert(document: String = documentXml, numbering: String? = numberingXml) =
         DocxConverter(
             ByteArrayInputStream(document.toByteArray()),
@@ -59,10 +83,94 @@ class DocxConverterTest {
     // ---- converter ---------------------------------------------------------
 
     @Test
-    fun `heading paragraph becomes h1 and is collected for nav`() {
+    fun `heading paragraph becomes an anchored h1 and is collected for nav`() {
         val out = convert()
-        assertTrue(out.xhtmlBody.contains("<h1>Chapter One</h1>"))
-        assertEquals(listOf("Chapter One"), out.headings)
+        assertTrue(out.xhtmlBody.contains("<h1 id=\"sec-1\">Chapter One</h1>"))
+        assertEquals(listOf(DocxConverter.Heading("sec-1", 1, "Chapter One")), out.headings)
+    }
+
+    // ---- RP-070: anchors and a linkable EPUB nav ---------------------------
+
+    @Test
+    fun `every heading carries a unique anchor in document order`() {
+        val out = convert(document = nestedDocumentXml, numbering = null)
+        assertEquals(listOf("sec-1", "sec-2", "sec-3"), out.headings.map { it.id })
+        assertEquals(listOf(1, 2, 1), out.headings.map { it.level })
+        out.headings.forEach { heading ->
+            assertTrue(out.xhtmlBody.contains("id=\"${heading.id}\""))
+        }
+    }
+
+    @Test
+    fun `heading titles keep raw text rather than escaped markup`() {
+        val doc = """
+            |<w:document xmlns:w="http://x"><w:body>
+            |<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+            |<w:r><w:t>Tom &amp; Jerry </w:t></w:r>
+            |<w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r></w:p>
+            |</w:body></w:document>
+        """.trimMargin()
+        val out = convert(document = doc, numbering = null)
+        assertEquals(listOf(DocxConverter.Heading("sec-1", 1, "Tom & Jerry bold")), out.headings)
+        assertTrue(out.xhtmlBody.contains("<h1 id=\"sec-1\">Tom &amp; Jerry <b>bold</b></h1>"))
+    }
+
+    @Test
+    fun `nav entries link to the anchors in the chapter`() {
+        val entries = packageEpub()
+        val nav = entries.getValue("OEBPS/nav.xhtml")
+        val chapter = entries.getValue("OEBPS/chapter.xhtml")
+        assertTrue(chapter.contains("<h1 id=\"sec-1\">Chapter One</h1>"))
+        assertTrue(nav.contains("<li><a href=\"chapter.xhtml#sec-1\">Chapter One</a></li>"))
+    }
+
+    @Test
+    fun `nav nests deeper headings under their parent`() {
+        val entries = packageEpub(document = nestedDocumentXml, numbering = null)
+        val nav = entries.getValue("OEBPS/nav.xhtml")
+        assertTrue(nav.contains("<li><a href=\"chapter.xhtml#sec-1\">Part I</a><ol>"))
+        assertTrue(nav.contains("<li><a href=\"chapter.xhtml#sec-2\">Intro</a></li>"))
+        assertTrue(nav.contains("<li><a href=\"chapter.xhtml#sec-3\">Part II</a></li>"))
+        assertFalse(nav.contains("<a href=\"chapter.xhtml\">"))
+    }
+
+    @Test
+    fun `readium resolves the packaged nav into a linked nested toc`(): Unit = runBlocking {
+        val target = packageEpubFile(document = nestedDocumentXml, numbering = null)
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val httpClient = DefaultHttpClient()
+            val assetRetriever = AssetRetriever(context.contentResolver, httpClient)
+            val opener = PublicationOpener(
+                publicationParser = DefaultPublicationParser(
+                    context = context,
+                    httpClient = httpClient,
+                    assetRetriever = assetRetriever,
+                    pdfFactory = null,
+                ),
+            )
+            val hints = FormatHints(listOf(MediaType.EPUB), listOf(FileExtension("epub")))
+            val asset = assetRetriever.retrieve(target, hints)
+                .fold(onSuccess = { it }, onFailure = { error -> throw AssertionError("asset: $error") })
+            val publication = opener.open(
+                asset = asset,
+                credentials = null,
+                allowUserInteraction = false,
+            ).fold(onSuccess = { it }, onFailure = { error -> throw AssertionError("open: $error") })
+
+            val toc = publication.tableOfContents
+            assertEquals(2, toc.size)
+            assertEquals("Part I", toc[0].title)
+            assertTrue(toc[0].href.toString().contains("#sec-1"))
+            assertEquals(1, toc[0].children.size)
+            assertEquals("Intro", toc[0].children[0].title)
+            assertTrue(toc[0].children[0].href.toString().contains("#sec-2"))
+            assertEquals("Part II", toc[1].title)
+            assertTrue(toc[1].href.toString().contains("#sec-3"))
+            assertTrue(toc[1].children.isEmpty())
+        } finally {
+            target.delete()
+        }
     }
 
     @Test
@@ -218,31 +326,54 @@ class DocxConverterTest {
 
     @Test
     fun `packaged epub contains required parts`() {
-        val out = convert()
+        val names = packageEpub().keys
+        assertTrue(names.contains("mimetype"))
+        assertTrue(names.contains("META-INF/container.xml"))
+        assertTrue(names.contains("OEBPS/content.opf"))
+        assertTrue(names.contains("OEBPS/nav.xhtml"))
+        assertTrue(names.contains("OEBPS/chapter.xhtml"))
+        assertTrue(names.contains(EpubPackager.CONVERTER_MARKER_PATH))
+    }
+
+    /** Converts + packages to a temp EPUB the caller owns (deletes). */
+    private fun packageEpubFile(
+        document: String = documentXml,
+        numbering: String? = numberingXml,
+        title: String = "Test book",
+    ): java.io.File {
         val target = java.io.File.createTempFile("converted", ".epub")
+        EpubPackager.convertTo(
+            target,
+            title,
+            ByteArrayInputStream(document.toByteArray()),
+            numbering?.let { ByteArrayInputStream(it.toByteArray()) },
+        )
+        return target
+    }
+
+    /** Converts + packages in memory so a test can read the produced EPUB. */
+    private fun packageEpub(
+        document: String = documentXml,
+        numbering: String? = numberingXml,
+        title: String = "Test book",
+    ): Map<String, String> {
+        val target = packageEpubFile(document, numbering, title)
         try {
-            EpubPackager.convertTo(target, "Test book", ByteArrayInputStream(documentXml.toByteArray()), ByteArrayInputStream(numberingXml.toByteArray()))
-            val names = readZipNames(target)
-            assertTrue(names.contains("mimetype"))
-            assertTrue(names.contains("META-INF/container.xml"))
-            assertTrue(names.contains("OEBPS/content.opf"))
-            assertTrue(names.contains("OEBPS/nav.xhtml"))
-            assertTrue(names.contains("OEBPS/chapter.xhtml"))
-            assertTrue(names.contains(EpubPackager.CONVERTER_MARKER_PATH))
+            return readZipText(target)
         } finally {
             target.delete()
         }
     }
 
-    private fun readZipNames(file: java.io.File): List<String> {
-        val names = mutableListOf<String>()
+    private fun readZipText(file: java.io.File): Map<String, String> {
+        val entries = linkedMapOf<String, String>()
         ZipInputStream(ByteArrayInputStream(file.readBytes())).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                names += entry.name
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
             }
         }
-        return names
+        return entries
     }
 
     private fun createZip(entries: Map<String, Any>): java.io.File {

@@ -13,7 +13,8 @@ import org.xmlpull.v1.XmlPullParserFactory
  * as state and consumed exactly once by the main loop.
  *
  * Emits sanitised, semantic XHTML:
- * - headings from `Heading N` styles / outline levels → h1..h6 (drives the EPUB nav);
+ * - headings from `Heading N` styles / outline levels → h1..h6, each carrying a
+ *   `sec-N` anchor so the EPUB nav can link to it (RP-070, drives the TOC);
  * - numbered/bulleted lists via word/numbering.xml (numFmt decimal-family → ol);
  * - tables → table/tr/th|td;
  * - runs: bold/italic/underline/strike; internal-anchor hyperlinks stay links;
@@ -33,13 +34,21 @@ class DocxConverter(
 ) {
 
     /** Result of a conversion pass. */
-    data class Output(val xhtmlBody: String, val headings: List<String>)
+    data class Output(val xhtmlBody: String, val headings: List<Heading>)
+
+    /**
+     * RP-070: one TOC entry. [id] is the anchor emitted on the heading element
+     * in the chapter, [level] the original outline level (used to nest the EPUB
+     * nav) and [title] the heading's **raw** text — no markup, no entities — so
+     * the packager escapes it exactly once.
+     */
+    data class Heading(val id: String, val level: Int, val title: String)
 
     /** numId → ordered? resolved from numbering.xml; unknown ids default to unordered. */
     private val orderedLists: MutableSet<String> = HashSet()
 
     private val body = StringBuilder()
-    private val headings = mutableListOf<String>()
+    private val headings = mutableListOf<Heading>()
 
     fun convert(): Output {
         numberingXml?.use { parseNumbering(it) }
@@ -232,9 +241,14 @@ class DocxConverter(
         when {
             level != null -> {
                 closeLists(body, listState)
-                body.append("<h").append(level).append('>').append(text)
+                // RP-070: without a stable anchor the nav can only print a
+                // label, and Readium reports an empty table of contents.
+                val id = HEADING_ID_PREFIX + (headings.size + 1)
+                body.append("<h").append(level)
+                    .append(" id=\"").append(id).append("\">")
+                    .append(text)
                     .append("</h").append(level).append(">\n")
-                headings += stripTags(text)
+                headings += Heading(id = id, level = level, title = rawHeadingTitle(text))
             }
             paragraph.numId != null -> {
                 val ordered = orderedLists.contains(paragraph.numId)
@@ -363,6 +377,21 @@ class DocxConverter(
 
     private fun stripTags(value: String): String = AND_TAG_REGEX.replace(value, "")
 
+    /**
+     * RP-070: the heading label as the author typed it. The paragraph buffer
+     * holds escaped XHTML (plus run-format tags), so the title is the buffer
+     * with markup stripped and entities decoded — decoding `&amp;` last keeps a
+     * literal `&amp;` in the source from collapsing to `&`.
+     */
+    private fun rawHeadingTitle(value: String): String = unescape(stripTags(value))
+
+    private fun unescape(value: String): String = value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+
     companion object {
         const val FEATURE_DTD_VALIDATE = "http://xmlpull.org/v1/doc/features/validate.dtd"
         const val BODY_OPEN = "<body>\n"
@@ -373,6 +402,13 @@ class DocxConverter(
         const val OL = "ol"
         const val UL = "ul"
         const val FALSE_VAL = "false"
+
+        /**
+         * RP-070: prefix of the anchor on every emitted heading. Numbered from
+         * 1 in document order, so `sec-1` is always the first heading and the
+         * nav href (`chapter.xhtml#sec-1`) resolves without a lookup table.
+         */
+        const val HEADING_ID_PREFIX = "sec-"
 
         /**
          * RP-069: char budget for one conversion — 8 M chars ≈ 16 MB of UTF-16,
