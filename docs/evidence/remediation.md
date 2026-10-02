@@ -1684,6 +1684,94 @@ mid-sentence ellipsis ("Wait…") still counts as an end (pre-existing
 behaviour, unchanged on purpose). `groupTokens` is still unused in
 production — wiring it is RP-118.
 
+### RP-042 — `calculation` ignored goal pauses (ADR-003 intent) — DONE 2026-10-02
+
+**Finding.** ADR-003 decided "freeze-and-shift": settled pauses push the
+finish line out day-for-day and leave the elapsed budget, an active pause
+freezes the horizon. `GoalEngine.pace` did all of that; `GoalEngine.calculation`
+— which produces the daily target, the minutes estimate and ahead/behind —
+took no pause inputs at all, so a resumed goal was still judged over the
+days it was allowed to miss, and its daily target never recovered.
+
+**Fix.** `calculation` gained the same `pausedDays` / `pausedOn` inputs as
+`pace`: the finish line becomes `baseTargetDate + pausedDays` (the plan line
+and the reminder body both move with it), the elapsed-plan count becomes
+`countMaskedDays(startDay, planHorizon) − pausedDays` clamped at 0, and
+`planHorizon` freezes at `pausedOn − 1` while a pause is active. Wired at
+both call sites — `GoalDetailViewModel` (reads `goal.pausedDays` /
+`goal.pausedAt`, same zone conversion `GoalsViewModel` already uses) and
+`ReminderWorker.composeGoalBody` (passes `goal.pausedDays`).
+
+**Test evidence / mutation (written first, red run).** Four tests. Red:
+`expected:<11> but was:<6>` (finish did not shift),
+`expected:<0> but was:<85>` (paused days still counted as owed),
+`expected:<500> but was:<1000>` (horizon did not freeze). After the fix:
+`readingDaysLeft` goes 6 → 11 for 5 paused days, the plan expectation goes
+85 → 0 pages and the verdict BEHIND → ON_TRACK, planned pages 1000 → 500
+while frozen, and a future `pausedOn` changes nothing (clock-skew guard).
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` `:feature:goals:testDebugUnitTest` +
+`:core:model:lintDebug` `:core:data:lintDebug` `:feature:goals:lintDebug`
+→ BUILD SUCCESSFUL (core:model 217/0, core:data 134/0, feature:goals 5/0).
+Commit `bfed43c`.
+
+**Known gaps.** The pause span is carried as a *count* of calendar days, so
+the plan adjustment subtracts that count from a *masked* day count. The two
+agree exactly for an every-day goal and are an approximation for a sparse
+mask whose paused days fell on unselected days — recorded here rather than
+invented around: the repository would need to store the pause spans
+themselves to be exact.
+
+### RP-043 — 366-day guards truncated results — DONE 2026-10-02
+
+**Finding.** Three `MAX_SCAN_DAYS = 366` guards bounded *results* instead of
+*iterations*: the plan walk stopped after finding 366 reading days (so a
+500-day goal was told it had 366 days left and set a ~37 % too-high daily
+target), `countMaskedDays` stopped after 366 calendar days (so a 501-day-old
+plan was judged against 366), and `currentStreak` stopped after 366
+iterations (so a 501-day streak reported 366).
+
+**Fix.** Added `MAX_CALENDAR_SCAN_DAYS = WEEK_SPAN_DAYS * MAX_SCAN_DAYS`
+(2562 — the longest horizon a 366-day goal can have, one selected day a
+week) as the iteration bound for all three calendar walks; the counts
+themselves are never truncated. `WEEK_SPAN_DAYS` moved next to the other
+scan bounds so the derived constant compiles as a `const`.
+
+**Test evidence / mutation (written first, red run).** Three tests. Red:
+`expected:<500> but was:<366>`, `2505 … expected:<2505> but was:<1830>`,
+`expected:<501> but was:<366>` — each is the old truncated answer. Green
+after; the longest walk is now 2562 cheap `LocalDate` steps.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` `:feature:goals:testDebugUnitTest` +
+lint → BUILD SUCCESSFUL (core:model **220/0**). Commit `cd4c67f`.
+
+### RP-044 — `MIN_SCALE` breached `MAX_PAGE_PIXELS` — DONE 2026-10-02
+
+**Finding.** `clampScale` coerced the *budget* scale up to `MIN_SCALE`, so a
+huge source got a scale that no longer respected the ceiling: 20 000 × 20 000
+at `MIN_SCALE = 0.1` is 4 MP against a 2.5 MP budget — the exact OOM the
+budget exists to prevent. Poster scans and high-resolution phone photos are
+precisely the documents that hit it.
+
+**Fix.** The budget scale is no longer floored: `minOf(requested, sqrt(budget))`.
+`MIN_SCALE` still lifts a *requested* scale that is too small (a caller asking
+for 0 keeps 0.1), but the ceiling always wins over the floor.
+
+**Test evidence / mutation (written first, red run).** New
+`poster sized source stays inside the pixel ceiling` (400 MP source, 5×
+requested): red with `scale 0.1 must fall below the floor`. The old
+`absurdly small budgets stop at the scale floor` test asserted the buggy
+contract and was replaced by `pixel ceiling beats the scale floor when even
+the floor overflows` (1-pixel budget: scale falls under the floor and the
+render still fits). The 0.1 % float slack already used by the letter-page
+test is reused.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:document:pdf:testDebugUnitTest` + `:core:model:lintDebug` → BUILD
+SUCCESSFUL (RenderBudgetTest 8/0, core:model **221/0**). Commit `6bb1911`.
+
 ---
 
 ## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
