@@ -719,4 +719,60 @@ class GoalEngineTest {
         val skewed = pausedCalc(today = mondayBase.plusDays(4), pausedOn = mondayBase.plusDays(40))
         assertEquals(plain.deltaPages, skewed.deltaPages)
     }
+
+    // ---- RP-043: guards bound iterations, never the results ----------------
+
+    @Test
+    fun calculation_horizonBeyond366Days_isNotTruncated() {
+        // The old walk stopped after it had *found* 366 reading days, so a
+        // 500-day goal was told it had only 366 days left to do the work in
+        // and its daily target came out ~37 % too high.
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 500,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 100,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+        )
+        assertEquals(500, calc.readingDaysLeft)
+        assertEquals(1, calc.dailyTargetPages) // ceil(100 / 500)
+    }
+
+    @Test
+    fun calculation_planSpanBeyond366Days_countsEveryDay() {
+        // The elapsed-plan count had the same guard: after 366 calendar days
+        // it stopped, so a 501-day-old plan was judged against only 366 days.
+        val calc = GoalEngine.calculation(
+            today = mondayBase.plusDays(500),
+            startDay = mondayBase,
+            targetDays = 700,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 1000,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+        )
+        assertEquals(5, calc.dailyTargetPages) // 1000 over the 200 days left
+        assertEquals(
+            "501 elapsed days × 5 pages/day",
+            2505,
+            plannedPages(calc),
+        )
+    }
+
+    @Test
+    fun currentStreak_beyondOneYear_isCountedInFull() {
+        // A 501-day streak used to be reported as 366 because the walk ran out
+        // of iterations, not because the streak ended.
+        val today = mondayBase
+        val days = (0L..500L).map { today.minusDays(it) }.toSet()
+        assertEquals(501, GoalEngine.currentStreak(today, days))
+    }
 }

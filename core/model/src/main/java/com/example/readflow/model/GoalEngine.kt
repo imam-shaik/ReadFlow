@@ -18,8 +18,22 @@ object GoalEngine {
     const val DEFAULT_QUALIFYING_MINUTES = 5
     const val MIN_QUALIFYING_PAGES = 5
 
-    /** Scan guard for masked-day loops (rule 13): months of days, never unbounded. */
+    /** Reading-day horizon the calendar bound below is derived from (rule 13):
+     *  goals are planned over months of days, never unbounded. */
     const val MAX_SCAN_DAYS = 366
+
+    /** Seven consecutive dates span every weekday at least once (rule 13). */
+    const val WEEK_SPAN_DAYS = 7
+
+    /**
+     * RP-043: the bound belongs on the *iteration*, never on the result. A
+     * calendar walk may therefore inspect at most
+     * [WEEK_SPAN_DAYS] × [MAX_SCAN_DAYS] days — the longest horizon a
+     * [MAX_SCAN_DAYS]-day goal can have, which is one selected day a week
+     * (366 weeks). Reading days left, planned days and streak length are
+     * counted without truncation; only the loop that produces them stops.
+     */
+    const val MAX_CALENDAR_SCAN_DAYS = WEEK_SPAN_DAYS * MAX_SCAN_DAYS
 
     fun dayKey(date: LocalDate): String = date.toString()
 
@@ -95,7 +109,8 @@ object GoalEngine {
      * weekday-only goal must not be reset by an unselected Sunday. An unfinished
      * but *selected* today gets the usual one-day grace (it may simply not have
      * happened yet); once the walk passes today, a selected day that was not
-     * read ends the streak. The walk is bounded by [MAX_SCAN_DAYS] (RP-043).
+     * read ends the streak. The walk is bounded by [MAX_CALENDAR_SCAN_DAYS]
+     * iterations (RP-043) — the streak itself is counted in full.
      */
     fun currentStreak(
         today: LocalDate,
@@ -109,7 +124,7 @@ object GoalEngine {
         }
         var streak = 0
         var scanned = 0
-        while (scanned < MAX_SCAN_DAYS) {
+        while (scanned < MAX_CALENDAR_SCAN_DAYS) {
             if (dayMatches(daysMask, cursor)) {
                 if (!daysRead.contains(cursor)) break
                 streak++
@@ -176,9 +191,6 @@ object GoalEngine {
         }
         return false
     }
-
-    /** Seven consecutive dates span every weekday at least once (rule 13). */
-    const val WEEK_SPAN_DAYS = 7
 
     /**
      * RP-032 (F10): reading-day mask for the *global* streak. A day is a reading
@@ -251,7 +263,11 @@ object GoalEngine {
         var readingDaysIncludingToday = 0
         var cursor = fromDay
         val hardStop = effectiveTargetDate
-        while (!cursor.isAfter(hardStop) && readingDaysIncludingToday < MAX_SCAN_DAYS) {
+        // RP-043: bound the calendar walk, not the reading days it finds — a
+        // 500-day goal must be told it has 500 days left, not 366.
+        var scanned = 0
+        while (!cursor.isAfter(hardStop) && scanned < MAX_CALENDAR_SCAN_DAYS) {
+            scanned++
             if (dayMatches(readingDaysMask, cursor)) {
                 readingDaysIncludingToday++
                 if (!cursor.isBefore(budgetFromDay)) readingDaysLeft++
@@ -336,12 +352,13 @@ object GoalEngine {
         totalPausedDays: Int,
     ): LocalDate = startDay.plusDays(targetDays.toLong().coerceAtLeast(1) - 1 + totalPausedDays.toLong().coerceAtLeast(0))
 
-    /** Inclusive masked-day count in [from, to]. */
+    /** Inclusive masked-day count in [from, to]; iterations are bounded by
+     *  [MAX_CALENDAR_SCAN_DAYS], the count itself is not (RP-043). */
     private fun countMaskedDays(from: LocalDate, to: LocalDate, mask: Int): Int {
         if (to.isBefore(from)) return 0
         var count = 0
         var cursor = from
-        val limit = MAX_SCAN_DAYS
+        val limit = MAX_CALENDAR_SCAN_DAYS
         var seen = 0
         while (!cursor.isAfter(to) && seen < limit) {
             if (dayMatches(mask, cursor)) count++
