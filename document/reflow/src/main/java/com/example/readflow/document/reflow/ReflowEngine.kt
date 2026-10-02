@@ -31,7 +31,6 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.content
 import org.readium.r2.navigator.Decoration
-import org.readium.r2.navigator.DecorationChange
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.publication.services.search.search
@@ -252,42 +251,43 @@ internal class EpubSession(
 
     /**
      * F9.2: highlight decorations in the `annotations` group. Per the Decorator
-     * API, [applyDecorations] declares the **current state** of the group — the
-     * navigator diffs it, so additions and removals both work by re-declaring.
+     * API the group's **current state** is what gets declared, so additions and
+     * removals both work by re-declaring — see [HighlightBuffer] for why the
+     * state lives here rather than in the navigator (RP-071).
      */
-    private val highlightDecorations = LinkedHashMap<String, Decoration>()
+    private val highlights = HighlightBuffer()
 
     override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean {
         val locator = locatorFromLocation(location) ?: return false
-        val navigator = navigator ?: return false
-        highlightDecorations[id] = Decoration(
-            id = id,
-            locator = locator,
-            style = Decoration.Style.Highlight(tint = color, isActive = true),
+        highlights.put(
+            id,
+            Decoration(
+                id = id,
+                locator = locator,
+                style = Decoration.Style.Highlight(tint = color, isActive = true),
+            ),
         )
-        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
         return true
     }
 
     override suspend fun removeHighlight(id: String) {
-        val navigator = navigator ?: return
-        highlightDecorations.remove(id)
-        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
+        highlights.remove(id)
     }
 
-    /** Restores persisted highlights after the navigator is attached (process death). */
+    /** Restores persisted highlights; safe before the navigator attaches. */
     suspend fun restoreHighlights(items: List<HighlightRestore>) {
-        val navigator = navigator ?: return
         items.forEach { item ->
             locatorFromLocation(item.location)?.let { locator ->
-                highlightDecorations[item.id] = Decoration(
-                    id = item.id,
-                    locator = locator,
-                    style = Decoration.Style.Highlight(tint = item.color, isActive = true),
+                highlights.put(
+                    item.id,
+                    Decoration(
+                        id = item.id,
+                        locator = locator,
+                        style = Decoration.Style.Highlight(tint = item.color, isActive = true),
+                    ),
                 )
             }
         }
-        navigator.applyDecorations(highlightDecorations.values.toList(), DECORATION_GROUP_ANNOTATIONS)
     }
 
     /** Engine-internal restore payload (id + location + tint). */
@@ -303,16 +303,35 @@ internal class EpubSession(
         navigator?.clearSelection()
     }
 
-    /** F9.2: surface decoration taps (mini-menu entry point) to the host. */
+    /** Stored tap handler; read at event time so re-registration is never needed. */
+    @Volatile
+    private var decorationListener: ((String) -> Unit)? = null
+
+    /** Navigator the listener is already wired to (avoids duplicate callbacks). */
+    private var listenerNavigator: EpubNavigatorFragment? = null
+
+    /**
+     * F9.2: surface decoration taps (mini-menu entry point) to the host.
+     * RP-071: the listener may be registered before the navigator exists — the
+     * host wires it as soon as the session opens — so it is stored here and
+     * attached on whichever comes second.
+     */
     fun addDecorationActivatedListener(listener: (String) -> Unit) {
+        decorationListener = listener
+        registerDecorationListener()
+    }
+
+    private fun registerDecorationListener() {
         val navigator = navigator ?: return
+        if (decorationListener == null || listenerNavigator === navigator) return
+        listenerNavigator = navigator
         navigator.addDecorationListener(
             DECORATION_GROUP_ANNOTATIONS,
             object : org.readium.r2.navigator.DecorableNavigator.Listener {
                 override fun onDecorationActivated(
                     event: org.readium.r2.navigator.DecorableNavigator.OnActivatedEvent,
                 ): Boolean {
-                    listener(event.decoration.id)
+                    decorationListener?.invoke(event.decoration.id)
                     return true
                 }
             },
@@ -344,10 +363,15 @@ internal class EpubSession(
     /** Start-of-book locator for a first open (reading order is non-empty — see prepare). */
     private fun startLocator(): Locator = startContentLocator()
 
-    fun attachNavigator(navigator: EpubNavigatorFragment) {
+    suspend fun attachNavigator(navigator: EpubNavigatorFragment) {
         this.navigator = navigator
         // D.2: the user's typography applies from the very first rendered page.
         navigator.submitPreferences(buildPreferences(typography))
+        registerDecorationListener()
+        // RP-071: highlights restored while no navigator existed are declared now.
+        highlights.attach { decorations ->
+            navigator.applyDecorations(decorations, DECORATION_GROUP_ANNOTATIONS)
+        }
     }
 
     /** D.2: last typography payload received (applied on attach, re-applied live). */
@@ -450,6 +474,9 @@ internal class EpubSession(
 
     override fun close() {
         runCatching { publication.close() }
+        // RP-071/RP-099: stop pushing to a navigator the session no longer owns.
+        highlights.detach()
+        listenerNavigator = null
         navigator = null
     }
 
@@ -469,5 +496,44 @@ internal class EpubSession(
 
         /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
         val TOKEN_SEPARATOR = Regex("\\s+")
+    }
+}
+
+/**
+ * RP-071: highlight decorations as declared state, decoupled from the navigator.
+ *
+ * The reader restores persisted highlights the moment the session opens, while
+ * the navigator only exists once the fragment's view is created — so mutations
+ * routinely arrive with no navigator attached. Recording them here and declaring
+ * the whole group on [attach] makes both orders converge: restore-then-attach
+ * applies everything at attach time, attach-then-restore applies each change
+ * live. Nothing is dropped either way.
+ */
+internal class HighlightBuffer {
+
+    private val decorations = LinkedHashMap<String, Decoration>()
+
+    /** Push target; null while no navigator is attached. */
+    private var push: (suspend (List<Decoration>) -> Unit)? = null
+
+    /** Declares the current group state to [sink], then to every later change. */
+    suspend fun attach(sink: suspend (List<Decoration>) -> Unit) {
+        push = sink
+        sink(decorations.values.toList())
+    }
+
+    /** Stops pushing (session closed or navigator replaced); state stays authoritative. */
+    fun detach() {
+        push = null
+    }
+
+    suspend fun put(id: String, decoration: Decoration) {
+        decorations[id] = decoration
+        push?.invoke(decorations.values.toList())
+    }
+
+    suspend fun remove(id: String) {
+        decorations.remove(id)
+        push?.invoke(decorations.values.toList())
     }
 }

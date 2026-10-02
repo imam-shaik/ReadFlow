@@ -96,7 +96,13 @@ internal class ReflowReaderFragment : Fragment() {
                     }
                 },
             )
-            pending.session.attachNavigator(nav)
+            // RP-071: attaching declares the buffered highlights and the Decorator
+            // API is suspend, so it runs on the view's lifecycle scope — which is
+            // Main.immediate, so preferences/listeners are still wired before
+            // onViewCreated returns.
+            viewLifecycleOwner.lifecycleScope.launch {
+                pending.session.attachNavigator(nav)
+            }
         }
         // Consumed: cleared so a recreated fragment falls back to the dummy-factory
         // path instead of binding a dead session (process death, N4).
