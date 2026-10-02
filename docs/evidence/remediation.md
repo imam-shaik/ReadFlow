@@ -1958,11 +1958,60 @@ not "last notified"; `nextOccurrenceAfter` already reads it that way. The
 story), so a snooze survives only as the one-shot WorkManager job — if the
 process dies mid-snooze the notice is lost rather than replayed.
 
+### RP-051 — speed presets carried a WPM only — DONE 2026-10-03
+
+**Finding.** F11.1 defines each readability preset as a **pair** — speed
+*and* words-per-chunk ("Beginner 1 word 200–350 WPM, Intermediate 2 words
+350–500, Advanced 3 words 500–1000, Expert 5 words 1000+") — but
+`RsvpTimeline.Preset` stored `wpm` alone, so tapping *Expert* moved the speed
+and silently left grouping at whatever the user had picked. It was also
+plainly out of band: **EXPERT(900) < 1000**, which F11.1 calls the Expert
+tier. Separately, F11.5's Controls clause lists the plain speed steps
+"150/250/350/500/750/1000/1500" (the `150…1500` in this row) and no code in
+the app offered any of them. The one existing test,
+`tiered presets cover beginner to expert`, asserted `listOf(300, 450, 650,
+900)` — it had been written to the buggy implementation, so it *locked the
+bug in*.
+
+**Fix.**
+- `Preset(wpm, grouping)` — BEGINNER(300, 1), INTERMEDIATE(450, 2),
+  ADVANCED(650, 3), **EXPERT(1100, 5)** (the 1000+ band is open-ended, so
+  the preset sits above the line rather than on it). `grouping` is exactly
+  the value F11.3's selector writes, so `applyPreset` now lands both halves
+  with `setWpm` + `setGrouping`.
+- New `WpmPreset` enum carries the seven F11.5 control steps;
+  `SpeedViewModel.applyWpmPreset` sets speed only (F11.3 owns grouping), and
+  a second chip row under the slider renders them via the existing
+  `speed_wpm_format` string — no new string resources.
+- The old assertion was replaced by three spec-conformance tests: the
+  `(wpm, grouping)` bands, "every preset survives its own clamps"
+  (`MIN_WPM..MAX_WPM` and `chunkSize(1..5)`), and the exact F11.5 list.
+
+**Test evidence / mutation (genuine red run).** Tests first, against the old
+one-field enum: `Unresolved reference 'grouping'` × 4 and
+`Unresolved reference 'WpmPreset'` × 1.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:feature:speedread:testDebugUnitTest` `:feature:speedread:compileDebugKotlin`
+`:app:assembleDebug` `:core:model:lintDebug` → BUILD SUCCESSFUL (core:model
+**243/0**, feature:speedread green — including the concurrent session's
+`SpeedExitPositionTest`). Commit `780f84b`.
+
+**Known gaps.** Applying a readability preset while playing now *pauses*,
+because `setGrouping` has always paused (re-anchoring the schedule on a new
+chunk size); previously a preset could change speed mid-flight without one.
+That is a deliberate consequence of setting both halves of the pair, not a
+removed feature. `EXPERT = 1100` clears `COMPREHENSION_NOTICE_WPM = 900`,
+so the F11.8 honesty notice appears when Expert is chosen — correct, but it
+means the top preset always shows a warning. The seven WPM chips scroll
+horizontally on their own row; there is no persisted "last used speed
+preset" (only `speedDefaultWpm`, written on exit as before).
+
 ---
 
-## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
+## Wave D — `feature:reader` + `feature:speedread` (RP-103—144)
 
-### RP-103 � no forced flush on ON_PAUSE/ON_STOP (D14) � DONE 2026-10-02
+### RP-103 — no forced flush on ON_PAUSE/ON_STOP (D14) — DONE 2026-10-02
 
 **Finding.** The reader's ~1 s debounce and 15 s max interval lived only inside
 `viewModelScope`; nothing flushed on lifecycle stop, so up to one write window
@@ -1976,13 +2025,13 @@ debounce-cancel + immediate write; `flushPositionNow()` is the awaiting form
 used by the speed-read entry (RP-105).
 
 **Test evidence.** `ReaderPositionPersistenceTest.flushPosition_writesCurrentPageImmediately`
-� a `goToPage(42)` whose debounce is frozen on the test scheduler writes
+— a `goToPage(42)` whose debounce is frozen on the test scheduler writes
 `currentPage = 42` only after the forced flush.
 
 **Commands + results.** `.\gradlew.bat :feature:reader:testDebugUnitTest` ?
 BUILD SUCCESSFUL (19 tests / 0 failures at the end of RP-108).
 
-### RP-104 � flush cancellable, `onCleared` did not flush � DONE 2026-10-02
+### RP-104 — flush cancellable, `onCleared` did not flush — DONE 2026-10-02
 
 **Finding.** Back-navigation cancels `viewModelScope` first, so the pending
 persist (and `SessionRecorder.stopAsync()`) died with it.
@@ -1994,9 +2043,9 @@ the fire-and-forget `stopAsync()`). New `@ApplicationScope private val
 appScope: CoroutineScope` constructor dependency.
 
 **Test evidence.** `ReaderPositionPersistenceTest.onCleared_writesPendingPositionAfterScopeDeath`
-� `ViewModelStore.clear()` then a 5 s await for the row.
+— `ViewModelStore.clear()` then a 5 s await for the row.
 
-### RP-105 � speed exit-position not wired end-to-end � DONE 2026-10-02
+### RP-105 — speed exit-position not wired end-to-end — DONE 2026-10-02
 
 **Finding.** Three separate breaks: the speed screen did not flush on back,
 the reader never re-read the foreign (speed) write, and the reader's entry into
@@ -2018,7 +2067,7 @@ speed read navigated before its own write reached disk.
 * `ReaderPositionPersistenceTest.onExternalPositionChanged_adoptsANewerForeignWrite`
   / `..._ignoresAnOlderOrOwnWrite`.
 
-### RP-106 � `furthestPage` could regress; 0/1-based mix � DONE 2026-10-02
+### RP-106 — `furthestPage` could regress; 0/1-based mix — DONE 2026-10-02
 
 **Finding.** `savePosition` overwrote `furthestPage` with the incoming value, so
 a jump backwards rewrote it; page bases were mixed between call sites.
@@ -2031,23 +2080,23 @@ Documented as 1-based throughout `ReaderViewModel`.
 **Test evidence.** `ReaderPositionPersistenceTest.furthestPage_neverRegresses_belowTheStoredValue`
 (+ the repository behaviour it exercises).
 
-### RP-107 � no exception handlers on VM launches � DONE 2026-10-02
+### RP-107 … no exception handlers on VM launches … DONE 2026-10-02
 
 **Finding.** ~25 `viewModelScope.launch { }` sites with no handler: a single
 engine/Room failure reached the default handler and killed the process.
 
-**Fix.** One `safeHandler` (`CoroutineExceptionHandler` ? `Log.w(LOG_TAG, �)`)
+**Fix.** One `safeHandler` (`CoroutineExceptionHandler` ? `Log.w(LOG_TAG, —)`)
 attached to every reader launch (`launch(context = safeHandler)`), the same in
 `SpeedViewModel`, plus `openingJob` so a double-tapped Retry supersedes instead
 of stacking sessions and closes a superseded session (`s.close()` when
 `!isActive`).
 
-**Test evidence.** `ReaderFailureMatrixTest` � 6 cases: IO failure ? retryable
+**Test evidence.** `ReaderFailureMatrixTest` — 6 cases: IO failure ? retryable
 error, password failure ? prompt not retry, unknown throwable ? generic message,
 failed open ? retried to Ready with one session, double open ? first session
 closed, background `goTo` failure contained with the reader still usable.
 
-### RP-108 � PDF-only `goToPage`/volume on reflow � DONE 2026-10-02
+### RP-108 — PDF-only `goToPage`/volume on reflow — DONE 2026-10-02
 
 **Finding.** `step`, `goToPage` and the volume keys cast `currentLocation()` to
 `ReadingLocation.Pdf`. On an EPUB, `goToPage` fabricated `Pdf(0)` (silently
@@ -2055,7 +2104,7 @@ dropped by the reflow engine) while still counting a page advance and writing a
 PDF page number, and the volume key returned `true` having turned nothing.
 
 **Fix.**
-* `DocumentSession.locationForPage(pageIndex): ReadingLocation? = null` � the
+* `DocumentSession.locationForPage(pageIndex): ReadingLocation? = null` — the
   format-neutral page primitive (default keeps every engine source-compatible).
 * `EpubSession.locationForPage` ? `positionsList[pageIndex]` (Readium
   positions, the same list `ProgressMath.reflowSnapshot` derives
@@ -2065,7 +2114,7 @@ PDF page number, and the volume key returned `true` having turned nothing.
   pages, forward flag, persist) off the derived page index.
 * `onKeyEvent` consumes a volume press only when a page actually turned.
 
-**Test evidence.** `ReaderFormatNavigationTest` � 7 cases: PDF `goToPage(42)` ?
+**Test evidence.** `ReaderFormatNavigationTest` — 7 cases: PDF `goToPage(42)` ?
 `Pdf(41)` (regression), PDF refused at page 1 ? key not consumed, EPUB
 `goToPage(3)` ? position 2 with no PDF location ever sent, EPUB jump persisted
 as a reflow location (`currentPage = 3`), EPUB next/previous by one derived
@@ -2075,19 +2124,19 @@ page, EPUB volume key turns + reports consumed, EPUB with no resolved positions
 **Commands + results.** `.\gradlew.bat assembleDebug testDebugUnitTest lint`
 ? BUILD FAILED **only** on `:core:data:testDebugUnitTest`
 (`GoalRepositoryTest.edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied`
-at `GoalRepositoryTest.kt:222`) � concurrent Wave B work, untouched here � and a
+at `GoalRepositoryTest.kt:222`) — concurrent Wave B work, untouched here — and a
 transient `:document:reflow:lintAnalyzeDebug` failure that passes on its own.
 Reader/speed suites green: `:feature:reader:testDebugUnitTest` 19/19,
 `:feature:speedread:testDebugUnitTest` 4/4.
 
-**Known gaps (Wave D still open).** RP-109�141, RP-143/144 are TODO. RP-142's
+**Known gaps (Wave D still open).** RP-109—141, RP-143/144 are TODO. RP-142's
 two halves are in (format-correct speed start via `?: s.currentLocation()`, and
 the reader flush before speed-read entry) and tested by
 `SpeedExitPositionTest.opensAtTheEngineStart_whenTheBookWasNeverOpened`.
 
 **Cross-session notes.** This wave was built while a second session was editing
 `GoalEngine`/`GoalRepository` (RP-034/035) and the DOCX stack (RP-069/071) in
-the same tree. Repeated `FileSystemException: � classes.jar is being used by
+the same tree. Repeated `FileSystemException: — classes.jar is being used by
 another process` during gate runs was cleared with `.\gradlew.bat --stop`
 (daemon kept stale classpath handles); the `GoalRepositoryTest` failure above is
 theirs, not Wave D's. Nothing outside the listed files was touched.

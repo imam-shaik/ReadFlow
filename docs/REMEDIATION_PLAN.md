@@ -79,7 +79,7 @@
 | RP-048 | MED | `everyNDays` evaluation helper | Pure helper | engine tests | DONE `eae6436` |
 | RP-049 | MED | today-met + `lastFiredAt`-today guards | `shouldFire(reminder, today)` | max-one-per-day tests | DONE `5780226` |
 | RP-050 | MED ⚖ | `PauseLevel` setting never applied | Apply in playback or delete dead API | playback tests | TODO |
-| RP-051 | MED | Presets wrong (4×WPM, no grouping) | `(wpm, wordsPerChunk)` pairs; 150…1500 + 4 readability | preset tests | TODO |
+| RP-051 | MED | Presets wrong (4×WPM, no grouping) | `(wpm, wordsPerChunk)` pairs; 150…1500 + 4 readability | preset tests | DONE `780f84b` |
 | RP-052 | MED | `UniquePages` credits without forward entry | Require forward entry + ≥3 s | both-direction cases | TODO |
 | RP-053 | MED | `core:model` unused Android deps | Drop `coroutines-android`/`annotation`; evaluate kotlin-jvm | build + dependency check | TODO |
 | RP-054 | MED | KDoc spec-ID mislabels (7 files) | Correct citations | grep review | TODO |
