@@ -19,7 +19,14 @@ import org.xmlpull.v1.XmlPullParserFactory
  * - runs: bold/italic/underline/strike; internal-anchor hyperlinks stay links;
  * - external hyperlink targets are stripped to plain text (§7.3 — no live
  *   external references in converted documents).
+ *
+ * RP-069: both accumulators — the per-paragraph text buffer and the class-level
+ * output buffer — are capped at [MAX_BODY_CHARS] so a hostile archive fails
+ * typed instead of exhausting the heap.
  */
+internal class DocxConverterException(message: String, cause: Throwable? = null) :
+    Exception(message, cause)
+
 class DocxConverter(
     private val documentXml: InputStream,
     private val numberingXml: InputStream? = null,
@@ -131,7 +138,14 @@ class DocxConverter(
                     TAG_STRIKE -> if (inRun) runFormat.strike = !parser.isFalseVal()
                     TAG_TEXT -> {
                         val raw = parser.nextText()
-                        textBuf.append(if (runFormat.any) runFormat.wrap(escape(raw)) else escape(raw))
+                        // Input-side bound first (before escaping can multiply a
+                        // hostile payload), then the output-side bound (escaping
+                        // turns ' into &#39; — up to 6 chars per source char).
+                        spend(textBuf, raw.length)
+                        val escaped = escape(raw)
+                        val content = if (runFormat.any) runFormat.wrap(escaped) else escaped
+                        spend(textBuf, content.length)
+                        textBuf.append(content)
                     }
                     TAG_TAB -> textBuf.append(SPACE)
                     TAG_BREAK -> textBuf.append(BR)
@@ -212,6 +226,8 @@ class DocxConverter(
         val text = textBuf.toString().trim()
         textBuf.setLength(0)
         if (text.isEmpty()) return
+        // RP-069: the output buffer is the memory a conversion actually keeps.
+        spend(body, text.length + MARKUP_SLACK)
         val level = paragraph.headingLevel()
         when {
             level != null -> {
@@ -240,6 +256,10 @@ class DocxConverter(
     private fun emitTable(rows: MutableList<MutableList<String>>?) {
         val table = rows ?: return
         if (table.isEmpty()) return
+        // RP-069: whole table at once — cells were buffered outside `body`.
+        var contentChars = 0
+        table.forEach { row -> row.forEach { cell -> contentChars += cell.length + CELL_TAG_SLACK } }
+        spend(body, contentChars)
         body.append("<table>\n")
         table.forEachIndexed { index, row ->
             body.append("<tr>")
@@ -256,6 +276,17 @@ class DocxConverter(
     private fun closeLists(out: StringBuilder, listState: ArrayDeque<String>) {
         while (listState.isNotEmpty()) {
             out.append("</").append(listState.removeLast()).append(">\n")
+        }
+    }
+
+    /**
+     * RP-069: refuses to push [buf] past [MAX_BODY_CHARS]. Both accumulators go
+     * through here — the in-flight paragraph buffer and the retained output — so
+     * a zip-bomb raises a typed [DocxConverterException] instead of an OOM.
+     */
+    private fun spend(buf: StringBuilder, incoming: Int) {
+        if (buf.length.toLong() + incoming > MAX_BODY_CHARS) {
+            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
         }
     }
 
@@ -342,6 +373,22 @@ class DocxConverter(
         const val OL = "ol"
         const val UL = "ul"
         const val FALSE_VAL = "false"
+
+        /**
+         * RP-069: char budget for one conversion — 8 M chars ≈ 16 MB of UTF-16,
+         * comfortably above any real book and far below the heap. Covers both the
+         * retained XHTML body and the in-flight paragraph buffer.
+         */
+        const val MAX_BODY_CHARS = 8 * 1024 * 1024
+
+        /** Opening/closing tags of one emitted element (named, rule 13). */
+        const val MARKUP_SLACK = 64
+
+        /** `<td>`/`</td>` (9) plus row markup, per table cell. */
+        const val CELL_TAG_SLACK = 16
+
+        /** User-facing text when the conversion budget is exceeded (N10). */
+        const val CONTENT_LIMIT_MESSAGE = "This document is too large to convert."
 
         const val TAG_PARAGRAPH = "p"
         const val TAG_PARAGRAPH_PROPERTIES = "pPr"

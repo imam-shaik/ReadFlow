@@ -5,6 +5,7 @@ import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.model.AppError
 import com.example.readflow.document.reflow.docx.DocxConverter
+import com.example.readflow.document.reflow.docx.DocxConverterException
 import com.example.readflow.document.reflow.docx.EpubPackager
 import com.example.readflow.document.reflow.docx.SafeZipReader
 import com.example.readflow.model.Book
@@ -50,7 +51,12 @@ class DocxEngineFactory(
                 when (e) {
                     is AppError -> throw e
                     is kotlinx.coroutines.CancellationException -> throw e
-                    is DocxConverterException -> throw AppError.Corrupt(e.message ?: CONVERT_FAILED_MESSAGE, e)
+                    // RP-069: hostile/oversized archives and over-budget content
+                    // now fail typed with the reason, not as a generic read error.
+                    is SafeZipReader.AppException ->
+                        throw AppError.Corrupt(e.message ?: CONVERT_FAILED_MESSAGE, e)
+                    is DocxConverterException ->
+                        throw AppError.Corrupt(e.message ?: CONVERT_FAILED_MESSAGE, e)
                     else -> throw AppError.Io(cause = e)
                 }
             }
@@ -70,21 +76,20 @@ class DocxEngineFactory(
         val safe = SafeZipReader(stored)
         val zip = safe.open()
         try {
-            val documentEntry = zip.getEntry(DOCX_DOCUMENT_ENTRY)
-                ?: throw DocxConverterException(MISSING_DOCUMENT_XML)
-            val numberingEntry = zip.getEntry(DOCX_NUMBERING_ENTRY)
-
-            val documentStream = zip.getInputStream(documentEntry)
-            val numberingStream = numberingEntry?.let { zip.getInputStream(it) }
-
+            // RP-069: one shared byte counter across both parts, so the caps apply
+            // to the streams this conversion actually reads — a 200 MB
+            // `document.xml` is refused at byte 64 MB + 1 instead of being
+            // materialised. (The old `extract()` that guarded these caps was
+            // never called from production.)
+            val runningTotal = LongArray(1)
             // Stage next to the target, then atomic rename (§7.7 crash recovery).
-            val tmp = File(target.parentFile, target.name + ".tmp")
+            val tmp = File(target.parentFile, target.name + TMP_SUFFIX)
             try {
-                documentStream.use { doc ->
-                    numberingStream?.use { num ->
+                safe.openEntryBounded(zip, DOCX_DOCUMENT_ENTRY, runningTotal)?.use { doc ->
+                    safe.openEntryBounded(zip, DOCX_NUMBERING_ENTRY, runningTotal)?.use { num ->
                         EpubPackager.convertTo(tmp, title, doc, num)
                     } ?: EpubPackager.convertTo(tmp, title, doc)
-                }
+                } ?: throw DocxConverterException(MISSING_DOCUMENT_XML)
                 if (!tmp.renameTo(target)) {
                     target.delete()
                     if (!tmp.renameTo(target)) throw AppError.Io(CONVERT_CACHE_MESSAGE)
@@ -98,13 +103,12 @@ class DocxEngineFactory(
     }
 
 
-
-    /** Typed conversion failure (N10): carries a human message for the error UX. */
-    internal class DocxConverterException(message: String) : Exception(message)
-
     companion object {
         const val CONVERTED_DIR = "converted"
         const val EPUB_EXTENSION = "epub"
+
+        /** Suffix of the staged conversion, matched by the startup `*.tmp` sweeper (RP-002). */
+        const val TMP_SUFFIX = ".tmp"
 
         /** DOCX main part and list definitions inside the OPC package. */
         const val DOCX_DOCUMENT_ENTRY = "word/document.xml"

@@ -1,13 +1,13 @@
 package com.example.readflow.document.reflow.docx
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.readflow.document.reflow.DocxEngineFactory
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -140,37 +140,77 @@ class DocxConverterTest {
         assertTrue(!out.xhtmlBody.contains("<ol>"))
     }
 
-    // ---- safe zip -----------------------------------------------------------
+    // ---- safe zip: the production bounded-read path (RP-069 / RP-090) ------
+    //
+    // These target the stream the conversion actually reads. The previous pair
+    // drove `SafeZipReader.extract()`, which no production code ever called, so
+    // a zip bomb reached `EpubPackager` completely unguarded (fail-before).
 
     @Test
-    fun `zip slip entry is rejected`() {
-        val bomb = createZip(mapOf("../evil.txt" to "x"))
-        val reader = SafeZipReader(bomb)
-        val zip = reader.open()
-        try {
-            reader.extract(zip, listOf("../evil.txt"), createTempDir())
-            throw AssertionError("expected zip-slip rejection")
-        } catch (expected: SafeZipReader.AppException) {
-            assertEquals(SafeZipReader.ZIP_SLIP, expected.message)
-        } finally {
-            zip.close()
-        }
-    }
-
-    @Test
-    fun `entry exceeding size cap is rejected`() {
+    fun `oversized document part is refused while opening the conversion stream`() {
         val big = createZip(
             mapOf("word/document.xml" to ByteArray((SafeZipReader.MAX_ENTRY_BYTES + 1).toInt())),
         )
         val reader = SafeZipReader(big)
         val zip = reader.open()
         try {
-            reader.extract(zip, listOf("word/document.xml"), createTempDir())
-            throw AssertionError("expected size-cap rejection")
+            reader.openEntryBounded(zip, "word/document.xml", LongArray(1))
+            throw AssertionError("expected entry-size rejection")
         } catch (expected: SafeZipReader.AppException) {
             assertEquals(SafeZipReader.ENTRY_TOO_LARGE, expected.message)
         } finally {
             zip.close()
+            big.delete()
+        }
+    }
+
+    @Test
+    fun `shared byte counter trips the archive cap across parts`() {
+        // The real MAX_TOTAL_BYTES, reached without materialising 200 MB: the
+        // conversion's running total is pre-filled just below the cap and a
+        // small document part pushes it over.
+        val small = createZip(mapOf("word/document.xml" to "x".repeat(64)))
+        val reader = SafeZipReader(small)
+        val zip = reader.open()
+        try {
+            val running = longArrayOf(SafeZipReader.MAX_TOTAL_BYTES - 8)
+            reader.openEntryBounded(zip, "word/document.xml", running)!!.use { stream ->
+                stream.read(ByteArray(64))
+            }
+            throw AssertionError("expected total-size rejection")
+        } catch (expected: SafeZipReader.AppException) {
+            assertEquals(SafeZipReader.ARCHIVE_TOO_LARGE, expected.message)
+        } finally {
+            zip.close()
+            small.delete()
+        }
+    }
+
+    @Test
+    fun `absent document part still reports the missing-part error`() {
+        val other = createZip(mapOf("word/styles.xml" to "<x/>"))
+        val reader = SafeZipReader(other)
+        val zip = reader.open()
+        try {
+            assertNull(reader.openEntryBounded(zip, DocxEngineFactory.DOCX_DOCUMENT_ENTRY, LongArray(1)))
+        } finally {
+            zip.close()
+            other.delete()
+        }
+    }
+
+    @Test
+    fun `content over the char budget fails typed instead of growing the body`() {
+        val doc = """
+            |<w:document xmlns:w="http://x"><w:body>
+            |<w:p><w:r><w:t>${"a".repeat(DocxConverter.MAX_BODY_CHARS + 1)}</w:t></w:r></w:p>
+            |</w:body></w:document>
+        """.trimMargin()
+        try {
+            DocxConverter(ByteArrayInputStream(doc.toByteArray()), null).convert()
+            throw AssertionError("expected the conversion budget to stop the pass")
+        } catch (expected: DocxConverterException) {
+            assertEquals(DocxConverter.CONTENT_LIMIT_MESSAGE, expected.message)
         }
     }
 
@@ -219,7 +259,4 @@ class DocxConverterTest {
         }
         return out
     }
-
-    private fun createTempDir(): java.io.File =
-        java.nio.file.Files.createTempDirectory("readflow-test").toFile()
 }

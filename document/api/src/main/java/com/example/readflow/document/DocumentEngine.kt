@@ -75,6 +75,15 @@ interface DocumentSession : AutoCloseable {
     fun currentLocation(): ReadingLocation
     suspend fun goTo(location: ReadingLocation)
 
+    /**
+     * RP-108 (F5): format-neutral page navigation — the location of the engine's
+     * derived page [pageIndex] (0-based, matching `progress.currentPage - 1`),
+     * or null when the format has no page concept (reflow engines with no
+     * resolved positions). The caller keeps the current position on null rather
+     * than guessing a page number of the wrong type.
+     */
+    fun locationForPage(pageIndex: Int): ReadingLocation? = null
+
     suspend fun search(query: String): List<SearchHit>
 
     /** Plain text for speed reading, starting at [from], up to [maxChars]. */

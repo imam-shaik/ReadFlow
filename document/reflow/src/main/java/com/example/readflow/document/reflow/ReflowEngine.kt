@@ -173,6 +173,14 @@ internal class EpubSession(
         publishProgress(locator)
     }
 
+    /**
+     * RP-108: reflow "pages" are Readium positions (D7) — the same list
+     * [publishProgress] derives `progress.currentPage` from, so a go-to-page
+     * lands exactly where the page counter says it should.
+     */
+    override fun locationForPage(pageIndex: Int): ReadingLocation? =
+        positionsList.getOrNull(pageIndex)?.toReadingLocation()
+
     override suspend fun search(query: String): List<SearchHit> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val iterator = publication.search(query) ?: return@withContext emptyList()
