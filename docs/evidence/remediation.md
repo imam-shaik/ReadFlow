@@ -1403,3 +1403,149 @@ plan has rows RP-183/RP-184/RP-209 for the cleanup families; the two
 settings plurals warnings + app `UseKtx` are recorded here as candidates
 for a follow-up row. **Wave A status:** RP-001…027, 029, 030 DONE;
 RP-028 blocked on RP-037 (DST engine work in Wave B).
+
+---
+
+## Wave B — `core:model` (RP-031 … RP-065)
+
+### RP-031 — the qualifying bar ignored the goal's own minutes — DONE 2026-10-02
+
+**Finding.** `GoalEngine.qualifies` used a fixed 10-minute bar, so a reader
+with a 5-minute goal had to read twice their goal before the day counted, and
+a 7-minute session against a 10-minute goal was rejected.
+
+**Fix.** `qualifies(activeMs, pages, goalMinutes)` with
+`threshold = min(goalMinutes ?: DEFAULT_QUALIFYING_MINUTES(5), 5)` — the goal's
+own minutes set the bar, never above the 5-minute default. `StatsEngine.merge`
+takes the goal minutes through to the flag; `GoalDetailViewModel` (day
+history) and `GoalsViewModel` (stats rows) pass `goal.minutesPerDay`.
+
+**Test evidence / mutation.** New `GoalEngineTest` cases for "7 min against a
+10-min goal qualifies" and "4 min with no goal does not"; `StatsEngineTest`
+`merge_goalMet_usesGoalMinutesThreshold`. Mutation: hard-code the threshold
+back to 10 → both new tests fail; restore → green.
+
+**Commands + results.** `.\gradlew.bat :core:model:testDebugUnitTest --offline -q --console=plain`
+→ BUILD SUCCESSFUL. Commit `08a2aeb`.
+
+### RP-032 — the streak counted unselected days and mis-masked Saturdays — DONE 2026-10-02
+
+**Finding.** `currentStreak` walked calendar days regardless of the reading
+day mask, so a weekday-only goal was reset every Sunday; the preset
+`MASK_WEEKENDS = 0b1100_0000` never selected Saturday (bit 5 is Saturday, the
+literal set bit 7 and bit 6).
+
+**Fix.** `currentStreak(today, daysRead, daysMask)` skips unselected days
+(they neither extend nor break), keeps one-day grace for an unfinished but
+*selected* today, and bounds the walk with `MAX_SCAN_DAYS = 366`.
+`streakMaskOf(goals)` ORs the masks of every live (ACTIVE/PAUSED) goal so two
+goals with complementary masks cannot erase each other; `GoalsViewModel.statsFlow`
+now combines `goalRepository.observeAll()`. `MASK_WEEKENDS` → `0b0110_0000`.
+
+**Test evidence / mutation.** Mask, grace, bounded-walk and union-mask tests
+added. Mutation: set `MASK_WEEKENDS` back to `0b1100_0000` → the weekend preset
+test fails.
+
+**Commands + results.** `:core:model:testDebugUnitTest` green.
+Commits `1074b24`, `e66e76d` (RP-033).
+
+### RP-033 — no longest-streak API — DONE 2026-10-02
+
+**Fix.** `longestStreak(daysRead, daysMask)` iterates the (sorted) read days —
+O(n), independent of how old the history is — with `selectedDayBetween` as the
+only calendar probe, capped at `WEEK_SPAN_DAYS = 7` (any non-empty 7-bit mask
+selects a day inside any 7 consecutive dates). Empty history or `mask == 0`
+returns 0. Not yet surfaced in the UI (deferred to the stats row work,
+RP-193).
+
+**Commands + results.** `:core:model:testDebugUnitTest` green; commit `e66e76d`.
+
+### RP-034 — a day on the exact plan was labelled AHEAD — DONE 2026-10-02
+
+**Finding.** The ahead/behind test used the deleted
+`AHEAD_BEHIND_THRESHOLD_PAGES` constant, so an on-plan reader read as AHEAD and
+a half-day of drift flipped the label.
+
+**Fix.** Threshold is `dailyTargetPages`; order is `DONE` → `AHEAD(+n)` →
+`BEHIND(−n)` → `ON_TRACK`, with `deltaPages == 0` and partial-day drift both
+ON_TRACK; `deltaPages` still carries the ±n for the UI.
+
+**Test evidence / mutation.** `calculation_exactPlanIsOnTrack_notAhead`,
+`calculation_aheadOnlyAfterOneFullDayOfSlack`,
+`calculation_behindOnlyAfterOneFullDayOfSlack`, `calculation_doneBeatsAnyDelta`.
+Mutation: `delta >= 0 -> AHEAD` → the exact-plan test fails.
+
+**Commands + results.** `:core:model:testDebugUnitTest` = 185 tests /
+0 failures; commit `6ab9384`.
+
+### RP-035 — two disagreeing delay formulas; the §6.1 pause was additive — DONE 2026-10-02
+
+**Finding.** `RsvpTimeline` (additive `+350/+120 ms` punctuation pauses) and
+`SpeedTiming` (its own `PAUSE_*` factors) computed token dwell differently, and
+the additive form contradicts spec §6.1, which defines one multiplicative
+product clamped to `[30, 2500]` ms.
+
+**Fix.** A single engine in `RsvpTimeline`:
+`delay = clamp(base × longWord × punctuation × number × paragraph, 30, 2500)`
+where `base = 60000/wpm`, `longWord = 1 + 0.04·max(0, len−7)` capped at ×1.6,
+punctuation ×1.4 (`,;:—–`) / ×2.0 (`.!?…`) / ×2.8 (paragraph) / ×1.15
+(quote/paren), number ×1.5 (digits and URLs). `PauseSetting`
+(OFF/LIGHT/NORMAL/STRONG) compresses the *punctuation* factor as
+`1 + (f − 1) × {0, 0.5, 1, 1.5}`. `chunkDelayMs(tokens, wpm, …)` scales `base`
+by the word count and takes punctuation from the last token — `SpeedViewModel`
+now schedules chunks through it instead of summing per-token delays.
+`SpeedTiming.baseDelayMs`/`delayMsFor` delegate to the same engine (its
+`pauseLevelFor` stays the pure classifier).
+
+**Test evidence / mutation.** Spec-literal values are asserted: §6.1 worked
+example `assertEquals(576L, delayMsFor("incomparable.", 250))`, clause 280 ms,
+sentence 400 ms, quote 230 ms, paragraph 560 ms, digits 300 ms, long-word cap,
+OFF = base, 5-token chunk at 250 wpm = 576 ms, 2-token chunk = 960 ms. Float
+rounding is handled by `roundToLong` (a truncated `1.4f` product returned 279).
+Mutation: make the pause additive again → `spec 576ms case` fails (expected 576,
+got 590); set `LONG_WORD_SLOPE` to 0 → the long-word tests fail.
+
+**Commands + results.** `:core:model:testDebugUnitTest` +
+`:feature:speedread:compileDebugKotlin` → BUILD SUCCESSFUL, **191 tests /
+0 failures** in core:model. Commit `dfca8f6`.
+
+**Known gaps.** `SpeedUiState.pauses` is still a dead field — wiring the
+setting into playback is RP-050 (needs ADR-006 for the persisted key).
+Tokenizer items (Unicode whitespace, abbreviations, `sentenceIndex`) are
+RP-041; ORP bucketing is RP-039.
+
+### RP-036 — "today counts only if unmet" was a comment, not code — DONE 2026-10-02
+
+**Finding.** `GoalEngine.calculation` carried the comment *"today counts only
+if today's target is not yet met"* above code that always counted today, so a
+finished day still consumed reading-day budget and inflated the remaining
+daily target.
+
+**Fix.** New input `todayTargetMet: Boolean = false`. When it is true and today
+is inside the goal window, counting starts tomorrow (`budgetFromDay`), and
+`readingDaysLeft` drops by one. Because `remainingPages` already excludes
+today's pages, the re-based target is the honest "spread what is left over the
+days that are left". The plan line for days already read keeps the target that
+*covered* today (`plannedDailyTarget`), so finishing today cannot make Mon–Wed
+look like a shortfall. Callers pass the same `DailyStat.goalMet` verdict the
+stats row and the reminder gate already use (`GoalDetailViewModel` reads it
+from the observed history, `ReminderWorker.composeGoalBody` from
+`dailyStatDao.getOnce`).
+
+**Test evidence / mutation.** Four new tests: `…alreadyMetDayNoLongerConsumesBudget`
+(5 → 4 days, target 2 → 3), `…meetingTodayDoesNotReclassifyThePlanLine`
+(delta/progress identical for met and unmet), `…metOnTheFinalDayLeavesNoReadingDays`,
+`…metBeforeTheStartDayStillCountsFromTheStart`. Mutation: drop the
+`budgetFromDay` guard → the first test fails (expects 4, gets 5); use
+`dailyTargetPages` for the plan line → the second fails (expects ON_TRACK,
+gets BEHIND).
+
+**Commands + results.**
+`.\gradlew.bat :core:model:testDebugUnitTest :feature:goals:compileDebugKotlin :core:data:testDebugUnitTest --offline -q --console=plain`
+→ BUILD SUCCESSFUL; core:model **195 tests / 0 failures**. Commit `d9cccd4`.
+
+**Known gaps / cross-session notes.** Full-repo `testDebugUnitTest` at this
+point = 439 tests, 2 failures — both in `document:reflow`
+`DocxConverterTest.table cells are escaped exactly once` and
+`unicode survives tables and headings unchanged`, which belong to the
+concurrent RP-069/071 DOCX work and are untouched by Wave B.

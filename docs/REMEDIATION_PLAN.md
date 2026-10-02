@@ -59,12 +59,12 @@
 
 | # | Sev | Target | Fix | Verify | Status |
 |---|---|---|---|---|---|
-| RP-031 | BLOCKER | `GoalEngine.qualifies` fixed 10-min threshold | `threshold = min(goalMinutes ?: 5, 5)` | counterexample test (7 min vs 10-goal) | TODO |
-| RP-032 | BLOCKER | `currentStreak` ignores reading-day mask | Add `daysMask`; unselected days skipped | weekday-mask test (10 not 0) | TODO |
-| RP-033 | BLOCKER | No `longestStreak` anywhere | Implement (+ wire in RP-193) | streak suite (month/DST/midnight) | TODO |
-| RP-034 | BLOCKER | `ON_TRACK` unreachable (`threshold 0`), plan-exact = AHEAD | Threshold = one day's target; `AHEAD(+n)/ON_TRACK/BEHIND(−n)` | four-state tests | TODO |
-| RP-035 | BLOCKER | §6.1 delay formula wrong; two engines disagree | Single multiplicative engine; delegate/delete other | spec-value tests (576 ms case) | TODO |
-| RP-036 | HIGH | "today counts only if unmet" comment-only | `todayTargetMet` input | already-met AC test | TODO |
+| RP-031 | BLOCKER | `GoalEngine.qualifies` fixed 10-min threshold | `threshold = min(goalMinutes ?: 5, 5)` | counterexample test (7 min vs 10-goal) | DONE `08a2aeb` |
+| RP-032 | BLOCKER | `currentStreak` ignores reading-day mask | Add `daysMask`; unselected days skipped | weekday-mask test (10 not 0) | DONE `1074b24` |
+| RP-033 | BLOCKER | No `longestStreak` anywhere | Implement (+ wire in RP-193) | streak suite (month/DST/midnight) | DONE `e66e76d` (wire pending RP-193) |
+| RP-034 | BLOCKER | `ON_TRACK` unreachable (`threshold 0`), plan-exact = AHEAD | Threshold = one day's target; `AHEAD(+n)/ON_TRACK/BEHIND(−n)` | four-state tests | DONE `6ab9384` |
+| RP-035 | BLOCKER | §6.1 delay formula wrong; two engines disagree | Single multiplicative engine; delegate/delete other | spec-value tests (576 ms case) | DONE `dfca8f6` |
+| RP-036 | HIGH | "today counts only if unmet" comment-only | `todayTargetMet` input | already-met AC test | DONE `d9cccd4` |
 | RP-037 | HIGH | `minutesUntilNext` DST-unsafe (production path) | DST-safe via `nextOccurrenceAfter`; injectable clock | DST tests; feeds 028 | TODO |
 | RP-038 | HIGH | `rollingWpm` = 10 *lowest*, not last 10 | Slice chronological tail before median | 12-session counterexample | TODO |
 | RP-039 | HIGH | `orpIndex` wrong buckets (+ test asserts wrong value) | Spec bucket table; fix test | all-bucket table test | TODO |
