@@ -2148,3 +2148,115 @@ foreign page's text; `put`/`get` round-trip; eviction at the bound.
 *Known limitation:* the red for this issue is a compile failure (the type did
 not exist yet); a live race cannot be reproduced deterministically without
 risking a hang in the Gradle daemon shared with the concurrent Wave B session.
+
+## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
+
+Scoped-gate note: at the time of this batch a concurrent session held Wave C
+files (`document/*`, `feature/reader/*`) mid-edit, so the full-tree aggregate
+gate was intermittently red on files this wave does not own. Evidence below
+uses the scoped gate over Wave F modules (`:app:assembleDebug` +
+lint + tests for `core:data`, `feature:goals`, `app`); the aggregate gate is
+re-run at each wave close.
+
+### RP-189 — goal edit wipes `targetDate` (HIGH) — DONE 2026-10-03
+
+**Finding.** `GoalRepository.edit()` wrote every provided field, so a mask-only
+or minutes-only edit passed `targetDate = null` and erased the stored date; a
+date-authoritative goal then paced with `targetDays = 0`. `extend()` trusted
+`targetDays` the same way (null for date goals → 0-day plan).
+
+**Fix.** Edit contract: `null` param = keep stored value; explicit `targetDate`
+→ `targetDays = null` (date is source of truth); explicit `targetDays` → date
+preserved. `extend()` derives `currentDays` from the date via
+`GoalEngine.targetDaysBetween` when `targetDays == null` (inclusive-of-start,
+never 0). UI: `GoalDetailUiState` carries `targetDays`; the dialog sends
+`days.takeIf { it != currentDays }` and mask/minutes only when changed;
+`GoalsViewModel` pace derives `goalDays` from `targetDate` when `targetDays` is
+null (RP-033 `longestStreak`/streak work already landed separately).
+
+**Test evidence.** `GoalRepositoryTest` edit-contract cases — the previously
+failing `edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied` is
+green; new `GoalDetailViewModelTest.edit_daysEdited_preservesTargetDate`
+locks the VM-side contract (mask edit must not carry a date).
+
+**Commands + results.** `.\gradlew.bat :core:data:testDebugUnitTest
+:feature:goals:testDebugUnitTest` → BUILD SUCCESSFUL, 139 tests / 0 failures.
+Commit `b13c8b6`.
+
+### RP-190 — deep-link id never validated (HIGH) — DONE 2026-10-03
+
+**Finding.** `MainActivity` fed `uri.lastPathSegment` straight into
+`readflow://book/{id}` route args and `DeepLinkBus.postBook` published any
+string: `readflow://book/a%2Fb` decoded to an extra path segment (route-arg
+mismatch → nav crash), `..`/empty ids navigated nowhere, outbound `bookUri()`
+did not encode ids.
+
+**Fix.** `DeepLinks`: `ID_PATTERN = [A-Za-z0-9_-]+`, `isValidId`,
+`bookIdFrom(uri)` requiring scheme + host + **exactly one path segment** + a
+decoded id that survives the pattern; outbound `bookUri` percent-encodes via
+`Uri.encode`. `MainActivity.handleDeepLinkIntent` and `DeepLinkBus.postBook`
+(rejects invalid ids) both validate.
+
+**Test evidence.** New `DeepLinkValidationTest` (4): round-trip both
+directions; hostile set (`a%2Fb`, `a/b`, `..`, `.`, trailing slash, embedded
+space, wrong scheme, wrong host, null) all rejected; outbound URI keeps a
+hostile id to one encoded segment; bus refuses invalid ids. Red first: the
+initial `lastPathSegment`-only parser returned `"b"` for `readflow://book/a/b`
+(`expected null, but was: b`) → `pathSegments.size != 1` guard added.
+
+**Commands + results.** `.\gradlew.bat :app:testDebugUnitTest` → 13 tests /
+0 failures. Commit `d28098b`.
+
+### RP-191 — Auto Backup shipped the whole files dir (HIGH) — DONE 2026-10-03
+
+**Finding.** Both rule files had `<include domain="file" path="."/>` —
+`files/books`, `files/converted`, `files/thumbnails` (the quota killers) rode
+along on cloud backup and device-to-device transfer, violating F13's
+"DB + settings only".
+
+**Fix.** Whitelist `database .` + `file datastore` + `file annotations` in
+`backup_rules.xml` and in **both** sections of `data_extraction_rules.xml`.
+**Deviation flagged for the record:** `file annotations` goes beyond the
+literal "DB + settings" because restored annotation rows point at
+`files/annotations/*` — restoring rows without their media yields broken
+image/crop annotations (data safety, AGENTS rule 15). Books/converted/
+thumbnails are kept out by the whitelist itself: Android lint's
+`FullBackupContent` check rejects `<exclude>` entries that fall outside every
+include (dead config), so the redundant excludes were dropped and the test
+asserts the exact include set instead. Manifest wiring (`allowBackup=true`,
+both `@xml/` attributes) is asserted by parsing the manifest source — SDK 37
+stubs no longer expose `ApplicationInfo.fullBackupContent`/
+`dataExtractionRules` as public fields.
+
+**Test evidence.** New `BackupRulesTest` (3, Robolectric): exact include set
+per section (a future `file "."` regression fails the build), whitelist-only
+(no `<exclude>` anywhere), manifest wiring.
+
+**Commands + results.** `:app:testDebugUnitTest` 13/0; `:app:lintDebug`
+pre-fix: 9 `FullBackupContent` errors → post-fix clean. Commits `33be964`,
+`d9d04dc`.
+
+### RP-192 — N1 release guard + N2 source test (HIGH) — DONE 2026-10-03
+
+**Finding.** `scripts/check-manifest.sh` fell back across variants when the
+requested manifest was missing (a "release guard" could silently validate a
+debug manifest), CI never ran `assembleRelease`, and N2 (no removable-storage
+APIs) had no test.
+
+**Fix.** Script fail-closed (missing manifest = failure, no cross-variant
+fallback); new `NonNegotiableSourceTest` sweeps every `src/main` `.kt` for
+`MediaStore.`, `getExternalStorage*`, `listRoots()` and storage-permission
+literals (sanity: >40 files scanned); CI step "Release build + release
+manifest guard (N1/N2)" runs `assembleRelease` + `bash
+scripts/check-manifest.sh release`.
+
+**Commands + results.** `assembleRelease` → BUILD SUCCESSFUL; `bash
+scripts/check-manifest.sh release` (Git Bash — Windows `bash` maps to a broken
+WSL registration) → `Manifest guard OK`, exit 0; debug guard OK; scoped gate
+`:app:assembleDebug :core:data:lintDebug :feature:goals:lintDebug
+:app:lintDebug` + `core:data`/`feature:goals`/`app` tests → BUILD SUCCESSFUL,
+**152 tests / 0 failures**. Commit `982e3e7`.
+
+**Known gaps.** The GitHub Actions run itself executes on push (no local
+Actions runner) — the local `assembleRelease` + guard run is the evidence
+until then.

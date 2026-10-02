@@ -237,10 +237,10 @@
 
 | # | Sev | Target | Fix | Verify | Status |
 |---|---|---|---|---|---|
-| RP-189 | HIGH | Goal edit wipes `targetDate` (even mask-only edits) | Preserve when unchanged; pass `targetDays` only if edited | edit-contract test | TODO |
-| RP-190 | HIGH | Deep-link id unvalidated → nav crash (`%2F` hostile ids) | Validate + `Uri.encode` both directions | hostile-id no-crash test | TODO |
-| RP-191 | HIGH | Auto Backup includes book files/caches | DB+settings only; exclude books/converted/thumbnails | rules assertion test | TODO |
-| RP-192 | HIGH | N1 guard runs debug manifest only; no N2 code test | `assembleRelease` + release guard + N2 search test | CI run | TODO |
+| RP-189 | HIGH | Goal edit wipes `targetDate` (even mask-only edits) | Preserve when unchanged; pass `targetDays` only if edited | edit-contract test | DONE `b13c8b6` |
+| RP-190 | HIGH | Deep-link id unvalidated → nav crash (`%2F` hostile ids) | Validate + `Uri.encode` both directions | hostile-id no-crash test | DONE `d28098b` |
+| RP-191 | HIGH | Auto Backup includes book files/caches | DB+settings only; exclude books/converted/thumbnails | rules assertion test | DONE `33be964` + `d9d04dc` |
+| RP-192 | HIGH | N1 guard runs debug manifest only; no N2 code test | `assembleRelease` + release guard + N2 search test | CI run | DONE `982e3e7` (local release gate green; CI executes on push) |
 | RP-193 | HIGH | F10 dashboard shell | today/week/month/all-time, words, per-book, longest streak (033), heat-map, bar chart | engine + UI tests | TODO |
 | RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | TODO |
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | TODO |
