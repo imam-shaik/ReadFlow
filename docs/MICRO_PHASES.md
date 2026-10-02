@@ -185,7 +185,7 @@ Status legend: `☐` not started · `◐` in progress · `☑` done · `⛔` blo
 - **Exit:** DAO tests green.
 
 ### MP-2.3 — Annotation numbering (D9) — pure logic
-- **Goal:** Contiguous per-type display numbers, repository-computed.
+- **Goal:** Contiguous **per-book (one sequence across all types)** display numbers, repository-computed *(erratum 2026-10-02, ADR-004: was "per-type")*.
 - **Tasks:**
   - [ ] Pure Kotlin `computeDisplayNumbers(list): Map<id, Int>` (sort by `sortKey, createdAt`; filter `deletedAt == null`)
   - [ ] Unit tests: empty, single type, mixed types, delete middle, insert before existing, ties
