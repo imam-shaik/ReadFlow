@@ -119,4 +119,39 @@ class PdfOutlineTocTest {
         assertEquals(listOf(0, 0), toc.map { (it.location as ReadingLocation.Pdf).page })
         assertTrue(toc.all { it.children.isEmpty() })
     }
+
+    // ---- RP-077: nested outlines become nested toc items -------------------
+
+    @Test
+    fun `nested outline entries become toc children`() {
+        val nested = pdf(
+            "<< /Type /Catalog /Outlines 2 0 R >>", // 1
+            "<< /Type /Outlines /First 3 0 R >>", // 2
+            "<< /Title (Part I) /Dest 6 0 R /First 4 0 R /Next 5 0 R >>", // 3
+            "<< /Title (Intro) /Dest 6 0 R >>", // 4 — child of Part I
+            "<< /Title (Part II) /Dest 6 0 R >>", // 5 — sibling of Part I
+            "<< /Type /Page >>", // 6
+        )
+        val toc = outlineTocFromBytes(nested, pageCount = 1)
+        assertEquals(listOf("Part I", "Part II"), toc.map { it.title })
+        assertEquals(listOf("Intro"), toc[0].children.map { it.title })
+        assertTrue(toc[1].children.isEmpty())
+    }
+
+    @Test
+    fun `a three level outline keeps every level`() {
+        val deep = pdf(
+            "<< /Type /Catalog /Outlines 2 0 R >>", // 1
+            "<< /Type /Outlines /First 3 0 R >>", // 2
+            "<< /Title (Part I) /Dest 7 0 R /First 4 0 R >>", // 3
+            "<< /Title (Chapter) /Dest 7 0 R /First 5 0 R >>", // 4
+            "<< /Title (Section) /Dest 7 0 R /Next 6 0 R >>", // 5
+            "<< /Title (Sibling) /Dest 7 0 R >>", // 6
+            "<< /Type /Page >>", // 7
+        )
+        val toc = outlineTocFromBytes(deep, pageCount = 1)
+        assertEquals(listOf("Part I"), toc.map { it.title })
+        assertEquals(listOf("Chapter"), toc[0].children.map { it.title })
+        assertEquals(listOf("Section", "Sibling"), toc[0].children[0].children.map { it.title })
+    }
 }

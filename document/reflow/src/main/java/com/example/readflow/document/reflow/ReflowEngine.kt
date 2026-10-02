@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.fragment.app.FragmentFactory
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.HighlightStyle
 import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TextWindow
@@ -27,6 +28,7 @@ import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.LocatorCollection
+import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.content
@@ -141,21 +143,32 @@ internal class EpubSession(
         publishProgress(currentLocator)
     }
 
-    override val toc: List<TocItem> by lazy {
-        publication.tableOfContents.map { link ->
-            TocItem(
-                title = link.title.orEmpty(),
-                location = ReadingLocation.Reflow(
-                    locatorJson = Locator(
-                        href = publication.url(link),
-                        mediaType = link.mediaType ?: MediaType.XHTML,
-                    ).toJSON().toString(),
-                    position = 0,
-                    totalProgression = 0f,
-                ),
-            )
-        }
+    override val toc: List<TocItem> by lazy { buildToc(publication.tableOfContents) }
+
+    /**
+     * RP-077: the navigation tree is a tree. The old one-liner mapped only the
+     * root list, so every nested chapter lost its place under its parent and
+     * the reader saw a flat, unreadable list of titles. [Link.children] carries
+     * the nesting Readium already parsed out of the EPUB nav — we were simply
+     * dropping it on the floor.
+     */
+    private fun buildToc(links: List<Link>): List<TocItem> = links.map { link ->
+        TocItem(
+            title = link.title.orEmpty(),
+            location = tocLocation(link),
+            children = buildToc(link.children),
+        )
     }
+
+    /** Location for one nav link: its resolved href plus the media type Readium knows. */
+    private fun tocLocation(link: Link): ReadingLocation = ReadingLocation.Reflow(
+        locatorJson = Locator(
+            href = publication.url(link),
+            mediaType = link.mediaType ?: MediaType.XHTML,
+        ).toJSON().toString(),
+        position = 0,
+        totalProgression = 0f,
+    )
 
     override fun currentLocation(): ReadingLocation {
         val locator = currentLocator
@@ -169,7 +182,16 @@ internal class EpubSession(
         val locator = Locator.fromJSON(JSONObject(reflow.locatorJson)) ?: return@withContext
         navigator?.go(locator)
         currentLocator = locator
-        publishProgress(locator)
+        // RP-077: publish only once the target is placed. A table-of-contents
+        // entry carries an href (and maybe a fragment) but no position, and
+        // publishing it as "page 0 of N" zeroed the bar on every jump until the
+        // navigator's own report arrived — a visible reset every time the reader
+        // used the TOC. The navigator publishes the real position the moment the
+        // jump lands (see onLocatorChanged); until then the last known snapshot
+        // stays on screen instead of a wrong one.
+        if (locator.locations.position != null || locator.locations.totalProgression != null) {
+            publishProgress(locator)
+        }
     }
 
     /**
@@ -257,14 +279,27 @@ internal class EpubSession(
      */
     private val highlights = HighlightBuffer()
 
-    override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean {
+    override suspend fun applyHighlight(
+        id: String,
+        location: ReadingLocation,
+        color: Int,
+        style: HighlightStyle,
+    ): Boolean {
         val locator = locatorFromLocation(location) ?: return false
+        val decorationStyle = when (style) {
+            HighlightStyle.FILL -> Decoration.Style.Highlight(tint = color, isActive = true)
+            HighlightStyle.UNDERLINE -> Decoration.Style.Underline(tint = color, isActive = true)
+            // ADR-006: Readium 3.3.0 ships no strike style (verified against the
+            // artifact) — return false rather than drawing an underline under a
+            // strike-typed annotation. The reader never asks for this on EPUB.
+            HighlightStyle.STRIKE -> return false
+        }
         highlights.put(
             id,
             Decoration(
                 id = id,
                 locator = locator,
-                style = Decoration.Style.Highlight(tint = color, isActive = true),
+                style = decorationStyle,
             ),
         )
         return true
@@ -277,27 +312,36 @@ internal class EpubSession(
     /** Restores persisted highlights; safe before the navigator attaches. */
     suspend fun restoreHighlights(items: List<HighlightRestore>) {
         items.forEach { item ->
-            locatorFromLocation(item.location)?.let { locator ->
-                highlights.put(
-                    item.id,
-                    Decoration(
-                        id = item.id,
-                        locator = locator,
-                        style = Decoration.Style.Highlight(tint = item.color, isActive = true),
-                    ),
-                )
-            }
+            applyHighlight(item.id, item.location, item.color, item.style)
         }
     }
 
-    /** Engine-internal restore payload (id + location + tint). */
-    internal class HighlightRestore(val id: String, val location: ReadingLocation, val color: Int)
+    /**
+     * Engine-internal restore payload (id + location + tint + style). FILL is
+     * the default because everything persisted before RP-109 was a highlight.
+     */
+    internal class HighlightRestore(
+        val id: String,
+        val location: ReadingLocation,
+        val color: Int,
+        val style: HighlightStyle = HighlightStyle.FILL,
+    )
 
-    /** F9.2: current text selection as an anchor location (null when none). */
+    /**
+     * F9.2: current text selection as an anchor location (null when none).
+     */
     override suspend fun currentSelection(): ReadingLocation? {
         val locator = navigator?.currentSelection()?.locator ?: return null
         return locator.toReadingLocation()
     }
+
+    /**
+     * RP-109: the selected string when Readium's selection locator carries one
+     * (`text.highlight`), else an honest null — Copy/Share/Search are then not
+     * offered (ADR-006) instead of acting on text we do not have.
+     */
+    override suspend fun selectedText(): String? =
+        navigator?.currentSelection()?.locator?.text?.highlight?.takeIf { it.isNotBlank() }
 
     override fun clearSelection() {
         navigator?.clearSelection()

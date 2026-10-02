@@ -309,14 +309,44 @@ internal fun readOutlineBytes(file: File): ByteArray? {
     }
 }
 
-/** Maps parser entries onto the public [TocItem] shape (pure, unit-testable). */
-internal fun outlineTocFromBytes(bytes: ByteArray, pageCount: Int): List<TocItem> =
-    PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
-        TocItem(
-            title = entry.title,
-            location = ReadingLocation.Pdf(page = entry.pageIndex),
+/**
+ * Maps parser entries onto the public [TocItem] shape (pure, unit-testable).
+ *
+ * RP-077: the parser walks the outline depth-first and reports each entry's
+ * depth; a mutable ancestor stack re-attaches every entry to its nearest
+ * shallower ancestor, so a book that indents its chapters keeps that nesting
+ * in the TOC instead of being flattened into one list of siblings.
+ */
+internal fun outlineTocFromBytes(bytes: ByteArray, pageCount: Int): List<TocItem> {
+    val roots = mutableListOf<OutlineNode>()
+    // ancestors[d] is the still-open node at depth d; a deeper entry attaches
+    // to the last one. Entries whose parent was dropped (no title / no valid
+    // destination) simply become roots — never a crash, never a fabricated node.
+    val ancestors = mutableListOf<OutlineNode>()
+    PdfOutlineParser.parse(bytes, pageCount).entries.forEach { entry ->
+        while (ancestors.size > entry.depth) ancestors.removeAt(ancestors.lastIndex)
+        val node = OutlineNode(
+            TocItem(
+                title = entry.title,
+                location = ReadingLocation.Pdf(page = entry.pageIndex),
+            ),
         )
+        if (ancestors.isEmpty()) roots += node else ancestors.last().children += node
+        ancestors += node
     }
+    return roots.map { it.toTocItem() }
+}
+
+/** Mutable build-time tree — [TocItem] itself is immutable and value-typed. */
+private class OutlineNode(val item: TocItem) {
+    val children = mutableListOf<OutlineNode>()
+
+    fun toTocItem(): TocItem = TocItem(
+        title = item.title,
+        location = item.location,
+        children = children.map { it.toTocItem() },
+    )
+}
 
 /** Page count from whichever renderer handle backs a factory/session (RP-073 guard input). */
 internal fun pageCountOf(renderer: Any): Int = when {

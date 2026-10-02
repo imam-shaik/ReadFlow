@@ -16,8 +16,18 @@ package com.example.readflow.document.pdf
  */
 internal object PdfOutlineParser {
 
-    /** Page number (0-based) + title for one outline entry. */
-    data class OutlineEntry(val title: String, val pageIndex: Int)
+    /**
+     * Page number (0-based) + title for one outline entry.
+     *
+     * @param depth RP-077: nesting level inside the outline tree (0 = root).
+     *   The walk is a depth-first pre-order traversal, so `depth` is what lets
+     *   the caller rebuild the tree the book actually shipped.
+     */
+    data class OutlineEntry(
+        val title: String,
+        val pageIndex: Int,
+        val depth: Int = 0,
+    )
 
     /** Result of one parse: entries plus whether the trailer used an xref stream. */
     data class Result(val entries: List<OutlineEntry>, val trailerWasModern: Boolean)
@@ -84,19 +94,29 @@ internal object PdfOutlineParser {
             ?: return Result(emptyList(), modernTrailer)
         val firstRef = findRef(outlinesBody, "/First") ?: return Result(emptyList(), modernTrailer)
 
-        // ---- 4. walk the /First → /Next chain --------------------------------
+        // ---- 4. walk the outline tree depth-first, in document order ----------
+        // RP-077: only the /First → /Next chain was ever read, which flattened
+        // every nested book into one list of siblings and lost the outline the
+        // author wrote. The walk now descends into /First (the child) before
+        // /Next (the sibling) and records each entry's depth, which is all the
+        // caller needs to rebuild the tree.
         val entries = mutableListOf<OutlineEntry>()
+        // Sibling is pushed before child so the child pops first (LIFO = pre-order).
+        val pending = ArrayDeque<Pair<String, Int>>()
+        pending.addLast(firstRef to 0)
         var visited = 0
-        var cursorRef: String? = firstRef
-        while (cursorRef != null && visited < MAX_OUTLINE_ITEMS) {
+        while (pending.isNotEmpty() && visited < MAX_OUTLINE_ITEMS) {
+            val (ref, depth) = pending.removeLast()
             visited++
-            val itemBody = bodyText(latin, bodies[refObjNum(cursorRef) ?: break]) ?: break
+            val range = bodies[refObjNum(ref)] ?: continue
+            val itemBody = bodyText(latin, range) ?: continue
             val title = parseTitle(itemBody)
             val destPage = parseDestPage(itemBody, pageOrder, pageCount)
             if (title != null && destPage != null) {
-                entries += OutlineEntry(title, destPage)
+                entries += OutlineEntry(title, destPage, depth)
             }
-            cursorRef = findRef(itemBody, "/Next")
+            findRef(itemBody, "/Next")?.let { pending.addLast(it to depth) }
+            findRef(itemBody, "/First")?.let { pending.addLast(it to (depth + 1)) }
         }
         return Result(entries, modernTrailer)
     }
