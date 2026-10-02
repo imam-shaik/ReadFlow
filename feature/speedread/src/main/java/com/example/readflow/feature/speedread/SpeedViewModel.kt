@@ -261,8 +261,14 @@ class SpeedViewModel @Inject constructor(
         _state.update { it.copy(wpm = RsvpTimeline.clampWpm(wpm)) }
     }
 
-    /** F11.2 tiered presets. */
+    /** F11.1 readability presets: speed **and** words-per-chunk land together. */
     fun applyPreset(preset: RsvpTimeline.Preset) {
+        setWpm(preset.wpm)
+        setGrouping(preset.grouping)
+    }
+
+    /** F11.5 Controls: the spec's plain speed steps; grouping is untouched. */
+    fun applyWpmPreset(preset: RsvpTimeline.WpmPreset) {
         setWpm(preset.wpm)
     }
 

@@ -232,7 +232,23 @@ fun SpeedReadingScreen(
                         onValueChange = { viewModel.setWpm(it.toInt()) },
                         valueRange = RsvpTimeline.MIN_WPM.toFloat()..RsvpTimeline.MAX_WPM.toFloat(),
                     )
-                    // F11.2 tiered presets.
+                    // F11.5 Controls: the spec's plain speed steps.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RsvpTimeline.WpmPreset.entries.forEach { preset ->
+                            AssistChip(
+                                onClick = { viewModel.applyWpmPreset(preset) },
+                                label = {
+                                    Text(stringResource(SpeedR.string.speed_wpm_format, preset.wpm))
+                                },
+                            )
+                        }
+                    }
+                    // F11.1 readability presets: speed + words-per-chunk pair.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

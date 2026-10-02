@@ -274,8 +274,55 @@ class RsvpTimelineTest {
     }
 
     @Test
-    fun `tiered presets cover beginner to expert`() {
-        assertEquals(listOf(300, 450, 650, 900), RsvpTimeline.Preset.entries.map { it.wpm })
+    fun `readability presets pair a speed with its words-per-chunk (F11_1)`() {
+        // F11.1: Beginner 1 word 200-350 WPM, Intermediate 2 words 350-500,
+        // Advanced 3 words 500-1000, Expert 5 words 1000+.
+        assertEquals(listOf(1, 2, 3, 5), RsvpTimeline.Preset.entries.map { it.grouping })
+        assertTrue(
+            "Beginner stays in 200-350 WPM",
+            RsvpTimeline.Preset.BEGINNER.wpm in 200..350,
+        )
+        assertTrue(
+            "Intermediate stays in 350-500 WPM",
+            RsvpTimeline.Preset.INTERMEDIATE.wpm in 350..500,
+        )
+        assertTrue(
+            "Advanced stays in 500-1000 WPM",
+            RsvpTimeline.Preset.ADVANCED.wpm in 500..1000,
+        )
+        assertTrue(
+            "Expert is 1000 WPM or more",
+            RsvpTimeline.Preset.EXPERT.wpm >= 1000,
+        )
+    }
+
+    @Test
+    fun `every preset is a usable control value`() {
+        RsvpTimeline.Preset.entries.forEach { preset ->
+            assertTrue(
+                "${preset.name} must clamp inside the 50-3000 WPM range",
+                preset.wpm in RsvpTimeline.MIN_WPM..RsvpTimeline.MAX_WPM,
+            )
+            assertEquals(
+                "${preset.name} grouping must survive the 1-5 chunk clamp",
+                preset.grouping,
+                RsvpTimeline.chunkSize(preset.grouping),
+            )
+        }
+        RsvpTimeline.WpmPreset.entries.forEach { preset ->
+            assertTrue(
+                "${preset.name} must clamp inside the 50-3000 WPM range",
+                preset.wpm in RsvpTimeline.MIN_WPM..RsvpTimeline.MAX_WPM,
+            )
+        }
+    }
+
+    @Test
+    fun `wpm control presets are the spec list (F11_5)`() {
+        assertEquals(
+            listOf(150, 250, 350, 500, 750, 1000, 1500),
+            RsvpTimeline.WpmPreset.entries.map { it.wpm },
+        )
     }
 
     private companion object {

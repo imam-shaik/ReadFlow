@@ -46,8 +46,40 @@ object RsvpTimeline {
     /** §6.1 number/URL factor. */
     const val NUMBER_FACTOR = 1.5f
 
-    /** Tiered presets (F11.2) shown as chips in the speed screen. */
-    enum class Preset(val wpm: Int) { BEGINNER(300), INTERMEDIATE(450), ADVANCED(650), EXPERT(900) }
+    /**
+     * F11.1 readability presets — a preset is **(speed, words per display
+     * chunk)**, never a speed alone:
+     * Beginner 1 word 200–350 WPM · Intermediate 2 words 350–500 ·
+     * Advanced 3 words 500–1000 · Expert 5 words 1000+.
+     *
+     * [grouping] is F11.3's "words at once" (1–5), the same value the
+     * grouping selector writes, so applying a preset sets both halves of the
+     * pair in one call.
+     */
+    enum class Preset(val wpm: Int, val grouping: Int) {
+        BEGINNER(300, 1),
+        INTERMEDIATE(450, 2),
+        ADVANCED(650, 3),
+
+        /** 1000+ band — open-ended, so the preset sits at 1100 WPM. */
+        EXPERT(1100, 5),
+    }
+
+    /**
+     * F11.5 Controls: the plain speed steps listed by the spec for the WPM
+     * control — 150 / 250 / 350 / 500 / 750 / 1000 / 1500, all inside the
+     * 50–3000 range. They set speed only; grouping stays whatever the user
+     * chose (F11.3 owns it).
+     */
+    enum class WpmPreset(val wpm: Int) {
+        WPM_150(150),
+        WPM_250(250),
+        WPM_350(350),
+        WPM_500(500),
+        WPM_750(750),
+        WPM_1000(1000),
+        WPM_1500(1500),
+    }
 
     /** Warm-up ramp (F11.5): start at [START_FRACTION] and reach full WPM over the window. */
     const val WARMUP_START_FRACTION = 0.7f
