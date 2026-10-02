@@ -1550,6 +1550,140 @@ point = 439 tests, 2 failures — both in `document:reflow`
 `unicode survives tables and headings unchanged`, which belong to the
 concurrent RP-069/071 DOCX work and are untouched by Wave B.
 
+### RP-037 — reminder delay ignored DST and read the clock twice — DONE 2026-10-02
+
+**Finding.** `ReminderEngine.minutesUntilNext` returned
+`offset × 1440 + time − now`, so a 23-hour (spring-forward) or 25-hour
+(fall-back) day was always reported an hour wrong, and
+`ReminderScheduler.schedule` called `LocalDate.now()` and `LocalTime.now()`
+separately — two reads that can straddle midnight.
+
+**Fix.** Both mask and every-N-days paths gained a clock-injected overload
+`minutesUntilNext(nowMs, time, daysMask, zone)` /
+`minutesUntilNextEveryNDays(nowMs, time, everyNDays, zone)` that measure
+**real elapsed time** between two instants in the given zone
+(`Duration.between(now, occurrence).toMinutes()`, floored to 1 so a delay is
+never 0). The wall-clock overloads now only convert
+`today.atTime(nowMinutesOfDay)` into `nowMs` (so no existing caller changed
+shape), and `ReminderScheduler` reads `System.currentTimeMillis()` once. Slot
+building goes through a named `slotAt()` helper — the old `atTime(Int)` did
+not exist, which is why `LocalTime` had to be imported.
+
+**Test evidence / mutation.** Four new tests, all zone-explicit:
+`America/New_York` spring-forward (2026-03-08) expects `23 * 60`, fall-back
+(2026-11-01) expects `25 * 60`, the injected-clock test asserts 11 h from a
+fixed UTC `nowMs` plus the empty-mask fallback, and the every-N-days path
+gets the same 23-hour case. Mutation: revert the core to
+`offset * MINUTES_PER_DAY` → both DST tests fail (they would return 1440).
+
+**Commands + results.** `:core:model:testDebugUnitTest` +
+`:core:data:testDebugUnitTest` → BUILD SUCCESSFUL (ReminderEngine 20 tests /
+0 failures, core:model 199, core:data 134). Commit `38e7ce6`.
+
+**Known gaps.** RP-028 (the scheduler row this was a dependency of) is
+resolved by the same change — the scheduler no longer computes a
+DST-unsafe delay — but it has no WorkManager-level test; only the pure math
+is covered.
+
+### RP-038 — rolling WPM took the ten *lowest* speeds — DONE 2026-10-02
+
+**Finding.** `rollingWpm` filtered, **sorted** and then `take(10)`, so with 12
+sessions it used the ten slowest, not the last ten. A year of fast reading
+could never move the estimate.
+
+**Fix.** Slice the window first (`take(WINDOW_SESSIONS)`, newest-first to
+match the DAO's `ORDER BY startedAt DESC`), then drop null/non-credible
+values *inside* the window (a junk session still occupies a slot, so nothing
+older can slide in), then sort for the median. KDoc now states the order
+contract.
+
+**Test evidence / mutation (test written first — red run proved it).**
+`rollingWpm_windowIsTheMostRecent10_notThe10Lowest` (12 sessions → 420) and
+`rollingWpm_windowIsSlicedBeforeAnythingIsFiltered` (→ 1000). Red run:
+`expected:<420> but was:<380>` and `expected:<1000> but was:<900>` — exactly
+the two old answers. Green after the fix; core:model 201/0.
+
+**Commands + results.** `:core:model:testDebugUnitTest` BUILD SUCCESSFUL.
+Commit `ebcac9b`.
+
+### RP-039 — ORP index used a middle-of-word heuristic — DONE 2026-10-02
+
+**Finding.** `orpIndex` returned the middle letter's position, and the test
+asserted `orpIndex("horse") == 2` where the spec table says 1.
+
+**Fix.** Spec bucket table (`len ≤1→0; 2–5→1; 6–9→2; 10–13→3; else 4`) over
+the **letter count** (punctuation never lengthens a word), returning the
+token position of that letter so the guide emphasises the right character.
+Bounds are named constants (`ORP_BUCKET_*_MAX`).
+
+**Test evidence / mutation.** An all-bucket table test (len 1,2,5,6,9,10,13,
+14, 40), a punctuation-offset test (`(word)` → 2, `"cat"` → 2, `reading.` →
+2) and the corrected `horse` → 1. Mutation: restore the middle-letter
+heuristic → the bucket table fails at len 14 (expected 4, got 7).
+
+**Commands + results.** `:core:model:testDebugUnitTest` +
+`:feature:speedread:compileDebugKotlin` BUILD SUCCESSFUL. Commit `e1a29c4`.
+
+### RP-040 — F11 timeline control APIs missing — DONE 2026-10-02
+
+**Finding.** Spec F11 lists a 3-2-1 countdown, sentence/paragraph step and a
+context reveal; `SpeedTiming` had only `sentenceStartIndex`.
+
+**Fix (APIs only — UI wiring belongs to RP-111/112/113).** Added to
+`SpeedTiming`: `COUNTDOWN_TICKS/TICK_MS/TOTAL_MS` +
+`countdownTick(elapsedMs, tickMs)` returning 3→2→1→0 with division-safe and
+negative-time guards; `previousSentenceStartIndex` / `nextSentenceStartIndex`
+(stepping back never leaves the window, stepping past the end reports
+`tokens.size`); `paragraphStartIndex` / `nextParagraphStartIndex`; and
+`contextWindow(tokens, from, sentencesEachSide)` returning the current
+sentence expanded by `CONTEXT_SENTENCES_EACH_SIDE` sentence on each side.
+
+**Test evidence / mutation.** Five tests over a two-paragraph fixture,
+including the exact rendered strings for the context window (e.g. `"Seven
+eight. Para two here."` at the last token) and the `sentencesEachSide = 0`
+degenerate case. Division-by-zero and negative elapsed time are asserted.
+
+**Commands + results.** `:core:model:testDebugUnitTest` BUILD SUCCESSFUL —
+SpeedTiming 11 tests / 0 failures, core:model 208/0. Commit `07d5fe0`.
+
+### RP-041 — tokenizer: ASCII whitespace, dead clause, missing token fields — DONE 2026-10-02
+
+**Finding.** `tokenize` split on the ASCII-only regex `\s`, so NBSP (U+00A0),
+figure space (U+2007) and ideographic space (U+3000) glued words together;
+`tokenizeStructured` used `Char.isWhitespace()`, which Java deliberately
+answers *false* for the same characters. Every `.` ended a sentence (`Mr.`,
+`e.g.`), `CLAUSE_CHARS` was declared but nothing ever set a clause, and
+`Token` carried neither `sentenceIndex` nor a source offset.
+
+**Fix.** One `Char.isTokenSeparator()` (`isWhitespace() || Character.isSpaceChar`)
+drives both tokenizers; `tokenize` was rewritten as a scan so
+`tokenize == tokenizeStructured.map { it.text }` holds by construction (the
+existing parity test now guards it). `isSentenceEnd` excludes abbreviations,
+single-letter initials and decimals (lowercased, dot-stripped set lookup);
+`isClauseEnd` + `Token.endsClause` make clauses live and `Token.boundary`
+can now return `CLAUSE`; `groupTokens` breaks a chunk at a clause as well as
+a sentence. `Token` gained `sentenceIndex` and `locatorOrOffset` (the real
+character offset — the old `index` KDoc claimed that and lied; its KDoc now
+says "ordinal"). Sentence stepping (`sentenceStartIndex`, `startsSentence`,
+`sentenceEndExclusive`) reads `sentenceIndex` instead of re-deriving it.
+
+**Test evidence / mutation.** Six new tests: NBSP/figure/ideographic
+splitting with a tokenizer-parity assertion, `Dr./Mr.` not ending a sentence,
+`3.14` staying one token and not ending a sentence, live clause flags +
+clause-safe grouping, and `sentenceIndex`/`locatorOrOffset` round-tripped
+against the source string. Byte-level check confirmed the fixtures really
+contain U+00A0 and U+2007.
+
+**Commands + results.** `:core:model:testDebugUnitTest` BUILD SUCCESSFUL —
+SpeedTimingStructuredTest 16 tests / 0 failures, core:model **213/0**.
+Commit `6f94a28`.
+
+**Known gaps.** Heuristic limits, documented rather than hidden: a sentence
+that really ends on an abbreviation ("…etc.") is not marked, and a
+mid-sentence ellipsis ("Wait…") still counts as an end (pre-existing
+behaviour, unchanged on purpose). `groupTokens` is still unused in
+production — wiring it is RP-118.
+
 ---
 
 ## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)

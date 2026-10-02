@@ -51,7 +51,7 @@
 | RP-025 | LOW | `FileStore` `init { mkdirs() }` runs on main at injection | Lazy/IO init | init test | DONE |
 | RP-026 | LOW | Receivers: bare scope, no catch | `SupervisorJob` + catch | throw-injection test | DONE |
 | RP-027 | LOW | `markFired` set even when nothing posted | Only when posted | permission-denied test | DONE |
-| RP-028 | LOW Dep 037 | `ReminderScheduler` uses DST-unsafe `minutesUntilNext` | Switch to `nextOccurrenceAfter` | DST test | TODO |
+| RP-028 | LOW Dep 037 | `ReminderScheduler` uses DST-unsafe `minutesUntilNext` | Switch to `nextOccurrenceAfter` | DST test | DONE `38e7ce6` (delay is DST-safe and clock-read once; no WM-level test) |
 | RP-029 | LOW | `AnnotationPdfExporter.ensureRoom` may clip tall images | Clamp to content box | exporter test | DONE |
 | RP-030 | LOW | 4 lint warnings (`UsableSpace`, `UseKtx` ×3) | Fix | `lintDebug` clean | DONE |
 
@@ -65,11 +65,11 @@
 | RP-034 | BLOCKER | `ON_TRACK` unreachable (`threshold 0`), plan-exact = AHEAD | Threshold = one day's target; `AHEAD(+n)/ON_TRACK/BEHIND(−n)` | four-state tests | DONE `6ab9384` |
 | RP-035 | BLOCKER | §6.1 delay formula wrong; two engines disagree | Single multiplicative engine; delegate/delete other | spec-value tests (576 ms case) | DONE `dfca8f6` |
 | RP-036 | HIGH | "today counts only if unmet" comment-only | `todayTargetMet` input | already-met AC test | DONE `d9cccd4` |
-| RP-037 | HIGH | `minutesUntilNext` DST-unsafe (production path) | DST-safe via `nextOccurrenceAfter`; injectable clock | DST tests; feeds 028 | TODO |
-| RP-038 | HIGH | `rollingWpm` = 10 *lowest*, not last 10 | Slice chronological tail before median | 12-session counterexample | TODO |
-| RP-039 | HIGH | `orpIndex` wrong buckets (+ test asserts wrong value) | Spec bucket table; fix test | all-bucket table test | TODO |
-| RP-040 | HIGH | F11 timeline controls absent | countdown, sentence/paragraph-step, context-window APIs | timeline tests | TODO |
-| RP-041 | HIGH | Tokenizer: ASCII whitespace, no abbreviations, clause dead, Token fields missing | Unicode whitespace, abbreviation/decimal exclusion, clause live, `sentenceIndex`+`locatorOrOffset` | NBSP/`Mr.`/`3.14` tests | TODO |
+| RP-037 | HIGH | `minutesUntilNext` DST-unsafe (production path) | DST-safe via `nextOccurrenceAfter`; injectable clock | DST tests; feeds 028 | DONE `38e7ce6` |
+| RP-038 | HIGH | `rollingWpm` = 10 *lowest*, not last 10 | Slice chronological tail before median | 12-session counterexample | DONE `ebcac9b` |
+| RP-039 | HIGH | `orpIndex` wrong buckets (+ test asserts wrong value) | Spec bucket table; fix test | all-bucket table test | DONE `e1a29c4` |
+| RP-040 | HIGH | F11 timeline controls absent | countdown, sentence/paragraph-step, context-window APIs | timeline tests | DONE `07d5fe0` |
+| RP-041 | HIGH | Tokenizer: ASCII whitespace, no abbreviations, clause dead, Token fields missing | Unicode whitespace, abbreviation/decimal exclusion, clause live, `sentenceIndex`+`locatorOrOffset` | NBSP/`Mr.`/`3.14` tests | DONE `6f94a28` |
 | RP-042 | HIGH | `calculation` not pause-aware (ADR-003 intent) | Pause inputs as in `pace` | paused-goal counterexample | TODO |
 | RP-043 | MED | 366-day guards truncate *results* | Bound iterations, not results | >366-day test | TODO |
 | RP-044 | MED | `RenderBudget.MIN_SCALE` breaches `MAX_PAGE_PIXELS` | Clamp pixels after floor; fix test | poster 20 000² test | TODO |
