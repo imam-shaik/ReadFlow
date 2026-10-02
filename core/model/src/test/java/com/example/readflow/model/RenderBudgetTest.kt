@@ -60,14 +60,32 @@ class RenderBudgetTest {
     }
 
     @Test
-    fun `absurdly small budgets stop at the scale floor`() {
+    fun `pixel ceiling beats the scale floor when even the floor overflows`() {
+        // RP-044: 4 pixels over a 4 MP source — 0.1 would be 40 000× budget.
         val scale = RenderBudget.clampScale(
             sourceWidth = 2_000,
             sourceHeight = 2_000,
             requestedScale = 4f,
             maxPixels = 1,
         )
-        assertEquals(RenderBudget.MIN_SCALE, scale, EPSILON)
+        assertTrue("scale $scale must fall below the floor", scale < RenderBudget.MIN_SCALE)
+        assertTrue(2_000 * scale * 2_000 * scale <= 1f * 1.001f)
+    }
+
+    @Test
+    fun `poster sized source stays inside the pixel ceiling`() {
+        // 20 000 × 20 000 = 400 MP: even the scale floor (0.1) would be 4 MP,
+        // 1.6× over budget. The ceiling has to win over the floor, or a poster
+        // scan is exactly the OOM the budget exists to prevent (RP-044).
+        val scale = RenderBudget.clampScale(
+            sourceWidth = 20_000,
+            sourceHeight = 20_000,
+            requestedScale = 5f,
+        )
+        val pixels = 20_000 * scale * 20_000 * scale
+        assertTrue("scale must be positive, got $scale", scale > 0f)
+        assertTrue("scale $scale must fall below the floor", scale < RenderBudget.MIN_SCALE)
+        assertTrue("pixels $pixels must fit the ceiling", pixels <= RenderBudget.MAX_PAGE_PIXELS * 1.001f)
     }
 
     @Test
