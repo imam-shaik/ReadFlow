@@ -656,3 +656,54 @@ default is caught by the legacy-decode test instead (both guards together
 cover add/remove/misdefault). `onboardingDone` restoring as `true` on a new
 device skips onboarding — intended ("serialize all fields"; the user already
 made that choice on the backed-up device).
+
+### RP-014 — BackupPreview keeps a staged file path, not inline JSON (MED) — DONE 2026-10-01
+
+**Finding (compile-red-verified).** `BackupPreview.databaseJson` held the full
+database JSON **in memory inside UiState**: `inspect()` read the staged file a
+**second** time (`dbFile.readText()`) to copy it into the preview, so the JSON
+existed twice (staged file + StateFlow string) and the whole private DB
+content lived in saved-instance-state across rotation. Fix per plan: preview
+carries `stagedDatabasePath` (the already-staged `restore-database.json`
+under `cacheDir`); `restore()` reads it once when decoding.
+
+**Red evidence** (new test against the unimplemented API):
+`No parameter with name 'stagedDatabasePath' … Unresolved reference
+'stagedDatabasePath'` (compile-level red — this is an API-shape change, not
+a behavioral bug).
+
+**Fix**
+- `BackupManager.kt`: `BackupPreview.databaseJson: String` →
+  `stagedDatabasePath: String` (KDoc: valid only while staging lives);
+  `inspect()` stores `dbFile.absolutePath` (drops the second full-file read);
+  `restore()` decodes `File(preview.stagedDatabasePath).readText()`.
+- Call sites updated: `SettingsScreen` preview, `SettingsViewModelTest`
+  fake, `BackupManagerTest.previewOf` (now *stages* the JSON it hands out —
+  mirrors real `inspect()` behavior).
+- Test adjustment: `merge_countsOnlyActualChanges` re-staged between restore
+  passes — `restore()` clears staging by design (RP-010), so a second restore
+  of the *same* preview is no longer expressible (the UI dialog can't do it
+  either: restore → Done state, dialog gone). Count-idempotency assertion
+  unchanged.
+
+**Test evidence** — new `inspect_keepsStagedDatabasePath_restoreReadsItBack`:
+asserts the path IS the app-private staging file, exists, and a full
+inspect→restore round-trip imports the book. Mutations (each → failures, then
+reverted → green): (M1) `inspect` points at a wrong path → **2 failures**
+(`inspect_keepsStagedDatabasePath…`, `restore_movesStagedMedia…`); (M2)
+`restore` reads `stagedDatabasePath + ".missing"` → **9 failures** (every
+restore test — proves all restore flows now genuinely read the staged file).
+
+**Commands + results**
+- `--tests "*BackupManagerTest*"`: red (compile) → `tests=13 failures=0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :app:assembleDebug :app:lintDebug` → `BUILD SUCCESSFUL`, total
+  `tests=133 failures=0`.
+
+**Known gaps.** If the OS clears `cacheDir` between inspect and restore, the
+preview becomes unreadable — surfaces as `BackupError.IO` via the existing
+VM error mapping (dialog already stale by then; same pre-RP-014 loss window
+was only *masked* by the in-memory copy). `BackupPreview.settings`
+(`SettingsBackup`, ~1KB) stays inline — intentionally, it's tiny and shown in
+the dialog.

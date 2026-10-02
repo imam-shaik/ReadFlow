@@ -154,12 +154,15 @@ class BackupManagerTest {
     )
 
     /** Builds a real `.readflowbackup` archive in cache and returns its file Uri. */
-    private fun archiveUri(vararg media: Pair<String, ByteArray>): Uri {
+    private fun archiveUri(
+        vararg media: Pair<String, ByteArray>,
+        database: DatabaseExport = DatabaseExport(),
+    ): Uri {
         val bytes = ByteArrayOutputStream()
         BackupCodec.encode(
             bytes,
             BackupManifest(createdAt = 1L, mediaFiles = media.size),
-            json.encodeToString(DatabaseExport()),
+            json.encodeToString(database),
             "{}",
             media.map { (name, content) -> BackupCodec.BytesMedia(name, content) },
         )
@@ -204,13 +207,17 @@ class BackupManagerTest {
             annotations = annotations,
             reminders = reminders,
         )
+        // RP-014: the preview carries the staged file path — the JSON lives in
+        // staging once, not duplicated into the UiState.
+        val staged = File(context.cacheDir, BackupManager.RESTORE_DATABASE_FILE)
+        staged.writeText(json.encodeToString(export))
         return BackupPreview(
             createdAt = 1L,
             appVersion = "test",
             books = books.size,
             annotations = annotations.size,
             mediaFiles = 0,
-            databaseJson = json.encodeToString(export),
+            stagedDatabasePath = staged.absolutePath,
             settings = null,
         )
     }
@@ -263,7 +270,10 @@ class BackupManagerTest {
         val first = manager.restore(incoming, RestoreMode.MERGE)
         assertEquals("nothing changed", 0, first.booksRestored)
 
-        val second = manager.restore(incoming, RestoreMode.MERGE)
+        // RP-014: restore() consumes staging (clearStaging), so the preview's
+        // staged file must be rebuilt for a second pass — same content.
+        val again = previewOf(books = listOf(book(id = "b1", sha = "S1", title = "Same")))
+        val second = manager.restore(again, RestoreMode.MERGE)
         assertEquals("still nothing changed", 0, second.booksRestored)
 
         val updated = previewOf(books = listOf(book(id = "b1", sha = "S1", title = "New title")))
@@ -309,6 +319,27 @@ class BackupManagerTest {
         val staged = File(context.cacheDir, BackupManager.RESTORE_MEDIA_DIR).resolve("m.png")
         assertEquals("preview media extracted to staging", "BACKUP", staged.readText())
         assertEquals("preview counts extracted media", 1, preview.mediaFiles)
+    }
+
+    @Test
+    fun inspect_keepsStagedDatabasePath_restoreReadsItBack() = runTest {
+        val archive = archiveUri(
+            database = DatabaseExport(books = listOf(book(id = "b1", sha = "S1", title = "From archive"))),
+        )
+
+        val preview = manager.inspect(archive)
+
+        val staged = File(preview.stagedDatabasePath)
+        assertEquals(
+            "staged database path is the app-private staging file",
+            File(context.cacheDir, BackupManager.RESTORE_DATABASE_FILE).absolutePath,
+            preview.stagedDatabasePath,
+        )
+        assertTrue("staged file exists for restore", staged.exists())
+
+        val result = manager.restore(preview, RestoreMode.MERGE)
+        assertEquals(1, result.booksRestored)
+        assertEquals("From archive", db.backupDao().allBooks().single().title)
     }
 
     @Test

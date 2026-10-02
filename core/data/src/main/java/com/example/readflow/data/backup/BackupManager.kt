@@ -156,7 +156,7 @@ class BackupManager @Inject constructor(
                 books = export.books.size,
                 annotations = export.annotations.size,
                 mediaFiles = manifest.mediaFiles,
-                databaseJson = dbFile.readText(),
+                stagedDatabasePath = dbFile.absolutePath,
                 settings = settings,
             )
         } catch (e: Exception) {
@@ -183,7 +183,9 @@ class BackupManager @Inject constructor(
      */
     suspend fun restore(preview: BackupPreview, mode: RestoreMode): RestoreResult =
         withContext(ioDispatcher) {
-            val export = json.decodeFromString<DatabaseExport>(preview.databaseJson)
+            val export = json.decodeFromString<DatabaseExport>(
+                File(preview.stagedDatabasePath).readText(),
+            )
             val annotations = export.annotations.map { it.withRemappedMedia() }
             val (result, stalePaths) = database.withTransaction {
                 // RP-009 (F13 MERGE): reconcile sha256 collisions first — the same
@@ -386,7 +388,12 @@ data class BackupPreview(
     val books: Int,
     val annotations: Int,
     val mediaFiles: Int,
-    val databaseJson: String,
+    /**
+     * RP-014: app-private staging file holding database.json — the full JSON
+     * is NOT copied into the UiState (memory + saved-state leak of private
+     * content). Valid only while staging lives (removed by restore/discard).
+     */
+    val stagedDatabasePath: String,
     val settings: com.example.readflow.data.repository.SettingsBackup?,
 )
 

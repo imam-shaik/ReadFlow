@@ -67,7 +67,7 @@ class SettingsViewModelTest {
             books = 3,
             annotations = 9,
             mediaFiles = 1,
-            databaseJson = "{}",
+            stagedDatabasePath = "",
             settings = null,
         )
         var restoreResult = RestoreResult(booksRestored = 3)

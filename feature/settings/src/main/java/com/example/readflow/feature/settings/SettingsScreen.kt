@@ -1123,7 +1123,7 @@ private fun RestorePreviewDialogPreview() {
                 books = 12,
                 annotations = 40,
                 mediaFiles = 3,
-                databaseJson = "",
+                stagedDatabasePath = "",
                 settings = null,
             ),
             onRestore = {},
