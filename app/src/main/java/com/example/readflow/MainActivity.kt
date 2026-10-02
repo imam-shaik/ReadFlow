@@ -87,12 +87,14 @@ class MainActivity : FragmentActivity() {
      * E.1/F12.4: `readflow://book/{id}` VIEW intents (reminder taps) post the
      * book id to the bus; the nav graph consumes it exactly once. Any other
      * scheme/host is ignored — only our own deep links are handled (§7.3).
+     *
+     * RP-190: [DeepLinks.bookIdFrom] validates the DECODED id (`[\w-]+`), so a
+     * hostile `%2F`/`../` segment is dropped here instead of reaching
+     * `navController.navigate(reader/{bookId})` and crashing the graph.
      */
     private fun handleDeepLinkIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == DeepLinks.SCHEME && data.host == DeepLinks.BOOK_HOST) {
-            data.lastPathSegment?.takeIf { it.isNotBlank() }?.let(deepLinkBus::postBook)
-        }
+        DeepLinks.bookIdFrom(data)?.let(deepLinkBus::postBook)
     }
 
     /**
