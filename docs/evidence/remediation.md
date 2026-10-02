@@ -2338,6 +2338,45 @@ green.
 **Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
 :document:pdf:lintDebug` → BUILD SUCCESSFUL, pdf 44/44. Commit `2c301a0`.
 
+### RP-078 — `textWindow` boundary duplicate and tail-skip — DONE 2026-10-03
+
+**Finding.** Two opposite defects, one contract.
+- **PDF (tail-skip):** the loop appended pages until the builder reached
+  `maxChars` and then returned `builder.take(maxChars)`, while `next` pointed at
+  the page *after* the last appended one. Everything between `maxChars` and the
+  end of that page was delivered to no window at all.
+- **Reflow (boundary duplicate):** `next` was the locator of the **last element
+  already delivered**, and `publication.content(start)` is inclusive — so every
+  resume re-emitted that element, forever. `next` was also never null, so a
+  caller could not distinguish the end of the book from the middle of it.
+
+**Fix.** Windows are cut on **unit** boundaries, which is the only resolution a
+`ReadingLocation` can resume at (PDF: a page; reflow: a content element).
+A unit joins the window only when it fits **whole** — the first one always does,
+so the walk always makes progress and a single oversized page/paragraph is
+delivered complete rather than truncated. `next` is then, by construction, the
+first unit *not* delivered, and `null` (`nextPage == pageCount`) exactly when the
+document is exhausted. Both engines now append the block separator **after**
+each unit, so concatenating successive windows reproduces the whole text byte
+for byte. A page that yields no text is passed over rather than resumed on
+(that would loop forever).
+
+**Test evidence.** New `PdfTextWindowTest` (7, pure) — whole-text join,
+`nextPage` identity, end-of-document, oversized page, unreadable page, token
+offsets; new `ReflowTextWindowTest` (2, Robolectric, real
+`EpubPackager.convertTo` → `EpubSession`) — join equality with `next == null`
+at the end. *Red:* the PDF tests are compile-red (the plan type did not exist);
+the reflow tests are behaviourally red against the old body.
+
+**Mutation.** Restored `builder.take(minOf(maxChars, …))` in `buildTextWindow`
+and the original reflow body → **pdf 3 failed, reflow 2 failed**; reverted →
+BUILD SUCCESSFUL (pdf 53/53, reflow 32/32).
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:reflow:testDebugUnitTest` → BUILD SUCCESSFUL;
+`.\gradlew.bat assembleDebug :document:pdf:lintDebug :document:reflow:lintDebug`
+→ BUILD SUCCESSFUL in 1m 48s. Commit `6f890cf`.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
