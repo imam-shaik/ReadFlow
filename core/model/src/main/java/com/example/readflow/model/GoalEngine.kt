@@ -21,9 +21,6 @@ object GoalEngine {
     /** Scan guard for masked-day loops (rule 13): months of days, never unbounded. */
     const val MAX_SCAN_DAYS = 366
 
-    /** Ahead/behind only reported past one day's worth of drift (avoids noise). */
-    const val AHEAD_BEHIND_THRESHOLD_PAGES = 0
-
     fun dayKey(date: LocalDate): String = date.toString()
 
     fun parseDay(key: String): LocalDate = LocalDate.parse(key)
@@ -253,10 +250,14 @@ object GoalEngine {
         val plannedDays = countMaskedDays(startDay, today, readingDaysMask)
         val plannedPages = if (readingDaysLeft <= 0) remainingPages else plannedDays * dailyTargetPages
         val deltaPages = pagesReadSinceStart - plannedPages
+        // RP-034 (F12.2): drift is judged against ONE day's target — being on the
+        // exact plan (delta == 0) is ON_TRACK, and a partial day of drift stays
+        // ON_TRACK so the label only changes when a whole day's worth of pages
+        // has been gained or lost. `deltaPages` carries the ±n for the UI.
         val progressState = when {
             remainingPages == 0 -> GoalProgress.DONE
-            deltaPages >= AHEAD_BEHIND_THRESHOLD_PAGES -> GoalProgress.AHEAD
-            deltaPages <= -AHEAD_BEHIND_THRESHOLD_PAGES -> GoalProgress.BEHIND
+            deltaPages >= dailyTargetPages -> GoalProgress.AHEAD
+            deltaPages <= -dailyTargetPages -> GoalProgress.BEHIND
             else -> GoalProgress.ON_TRACK
         }
 

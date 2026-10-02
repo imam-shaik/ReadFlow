@@ -382,6 +382,65 @@ class GoalEngineTest {
         assertEquals(0, calc.dailyMinutes)
     }
 
+    // ---- RP-034: ahead / on-track / behind vs the linear plan ---------------
+
+    /** One 10-day goal started today: plan = 10 pages/day, 1 planned day so far. */
+    private fun planVsActual(pagesReadSinceStart: Int, currentPage: Int = 0): GoalCalculation =
+        GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 10,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = currentPage,
+            startPage = 0,
+            totalPages = 100,
+            pagesReadSinceStart = pagesReadSinceStart,
+            minutesPerPage = 2.0,
+        )
+
+    @Test
+    fun calculation_exactPlanIsOnTrack_notAhead() {
+        val calc = planVsActual(pagesReadSinceStart = 10)
+        assertEquals(10, calc.dailyTargetPages)
+        assertEquals(0, calc.deltaPages)
+        assertEquals(
+            "delta == 0 is ON_TRACK — the old threshold-0 code called it AHEAD (RP-034)",
+            GoalProgress.ON_TRACK,
+            calc.progressState,
+        )
+    }
+
+    @Test
+    fun calculation_aheadOnlyAfterOneFullDayOfSlack() {
+        // One day short of the plan (9 of 10) stays ON_TRACK…
+        val withinSlack = planVsActual(pagesReadSinceStart = 19)
+        assertEquals(9, withinSlack.deltaPages)
+        assertEquals(GoalProgress.ON_TRACK, withinSlack.progressState)
+
+        // …a full day ahead (10 of 10 extra) is AHEAD.
+        val ahead = planVsActual(pagesReadSinceStart = 20)
+        assertEquals(10, ahead.deltaPages)
+        assertEquals(GoalProgress.AHEAD, ahead.progressState)
+    }
+
+    @Test
+    fun calculation_behindOnlyAfterOneFullDayOfSlack() {
+        val withinSlack = planVsActual(pagesReadSinceStart = 1)
+        assertEquals(-9, withinSlack.deltaPages)
+        assertEquals(GoalProgress.ON_TRACK, withinSlack.progressState)
+
+        val behind = planVsActual(pagesReadSinceStart = 0)
+        assertEquals(-10, behind.deltaPages)
+        assertEquals(GoalProgress.BEHIND, behind.progressState)
+    }
+
+    @Test
+    fun calculation_doneBeatsAnyDelta() {
+        val calc = planVsActual(pagesReadSinceStart = 100, currentPage = 100)
+        assertEquals(GoalProgress.DONE, calc.progressState)
+    }
+
     @Test
     fun calculation_unselectedDaysNeitherExtendNorBreak() {
         // Weekends-only mask, Sunday start: only Sunday counts in [Sun, Sun].
