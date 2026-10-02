@@ -149,8 +149,15 @@ object ReminderEngine {
         zone = zone,
     )
 
-    /** Epoch-day modulo rule; invalid N never matches (mask path owns it). */
-    private fun isEveryNDaysOccurrence(today: LocalDate, everyNDays: Int): Boolean =
+    /**
+     * RP-048: the pure "every N days" occurrence rule, exposed so the contract
+     * is testable on its own instead of only through the two schedulers that
+     * consume it. Today's epoch day must be a multiple of [everyNDays]
+     * (anchor 1970-01-01 — deterministic across repair/reboot, no stored
+     * state); a period below [EVERY_N_DAYS_MIN] never matches, which is also
+     * what keeps `everyNDays = 0` from reaching a division by zero.
+     */
+    fun isEveryNDaysOccurrence(today: LocalDate, everyNDays: Int): Boolean =
         everyNDays >= EVERY_N_DAYS_MIN && today.toEpochDay() % everyNDays == 0L
 
     /** The firing slot as a local time, clamped inside the day (rule 13). */

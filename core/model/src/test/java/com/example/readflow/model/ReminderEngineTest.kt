@@ -299,4 +299,34 @@ class ReminderEngineTest {
             ReminderEngine.minutesUntilNextEveryNDays(monday, 10 * 60, 20 * 60, everyNDays = null),
         )
     }
+
+    // -- RP-048: the occurrence rule itself, as a pure helper -----------------
+
+    /** Epoch day 7000 is a multiple of 7, so it is aligned for a 7-day period. */
+    private val alignedForSeven = LocalDate.ofEpochDay(7000)
+
+    @Test
+    fun everyNDays_occurrence_matchesOnlyAlignedDays() {
+        assertTrue(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven, 7))
+        assertFalse(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven.plusDays(1), 7))
+        assertFalse(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven.plusDays(3), 7))
+        // Whole periods later the day is aligned again — the rule is epoch-day
+        // modulo, so it survives month/year boundaries and clock changes.
+        assertTrue(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven.plusDays(14), 7))
+        assertTrue(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven.minusDays(7), 7))
+    }
+
+    @Test
+    fun everyNDays_periodOfOneMatchesEveryDay() {
+        assertTrue(ReminderEngine.isEveryNDaysOccurrence(monday, ReminderEngine.EVERY_N_DAYS_MIN))
+        assertTrue(ReminderEngine.isEveryNDaysOccurrence(monday.plusDays(1), 1))
+    }
+
+    @Test
+    fun everyNDays_invalidPeriodNeverMatches_andNeverDividesByZero() {
+        // 0 would be an ArithmeticException without the EVERY_N_DAYS_MIN guard.
+        assertFalse(ReminderEngine.isEveryNDaysOccurrence(monday, 0))
+        assertFalse(ReminderEngine.isEveryNDaysOccurrence(monday, -7))
+        assertFalse(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven, 0))
+    }
 }
