@@ -66,6 +66,27 @@ class BookRepository @Inject constructor(
         return runCatching { Mappers.locationFromJson(json) }.getOrNull()
     }
 
+    /**
+     * RP-105: the saved location together with the wall-clock time it was
+     * written. A reader returning from another surface (speed reading) adopts
+     * the saved position only when it is newer than its own last write, so a
+     * stale in-memory position can neither win the race nor be written back
+     * over a fresher one.
+     */
+    suspend fun savedPosition(bookId: String): SavedPosition? {
+        val entity = positionDao.get(bookId) ?: return null
+        val location = runCatching { Mappers.locationFromJson(entity.locationJson) }.getOrNull()
+            ?: return null
+        return SavedPosition(location = location, updatedAt = entity.updatedAt)
+    }
+
+    /**
+     * RP-106: stored furthest page (1-based) for [bookId] — 0 when the book has
+     * no position row yet. The session seeds its own monotonic max from this so
+     * an early page can never write a value below what was already reached.
+     */
+    suspend fun savedFurthestPage(bookId: String): Int = positionDao.get(bookId)?.furthestPage ?: 0
+
     suspend fun getByHash(sha256: String): BookEntity? = bookDao.getByHash(sha256)
 
     suspend fun insert(entity: BookEntity) = bookDao.insert(entity)
@@ -214,13 +235,17 @@ class BookRepository @Inject constructor(
         furthestPage: Int,
         now: Long,
     ) {
+        // RP-106: the furthest page is monotonic against the STORED value — a
+        // caller holding a session-local max (0 until seeded) could otherwise
+        // write a smaller number than the book already reached.
+        val storedFurthest = positionDao.get(bookId)?.furthestPage ?: 0
         positionDao.upsert(
             ReadingPositionEntity(
                 bookId = bookId,
                 locationJson = location.json,
                 currentPage = currentPage,
                 fraction = fraction,
-                furthestPage = maxOf(furthestPage, currentPage),
+                furthestPage = maxOf(furthestPage, currentPage, storedFurthest),
                 updatedAt = now,
             ),
         )
@@ -272,3 +297,13 @@ class BookRepository @Inject constructor(
 
 /** Thin wrapper so callers don't depend on serialization here. */
 data class LocationJson(val json: String)
+
+/**
+ * RP-105: a persisted position plus the epoch millis of the write that produced
+ * it — enough for a reader to decide whether the stored value is its own or a
+ * fresher one written by another surface (speed reading).
+ */
+data class SavedPosition(
+    val location: com.example.readflow.model.ReadingLocation,
+    val updatedAt: Long,
+)
