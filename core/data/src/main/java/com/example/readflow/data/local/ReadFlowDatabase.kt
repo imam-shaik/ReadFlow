@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class ReadFlowDatabase : RoomDatabase() {
@@ -40,7 +40,7 @@ abstract class ReadFlowDatabase : RoomDatabase() {
          * `PRAGMA user_version` against it before Room ever opens the file.
          * `DowngradeTest` locks the two together.
          */
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
 
         /**
          * v1 → v2 (WS-6.3): indexing progress columns on `books`. Additive
@@ -74,6 +74,19 @@ abstract class ReadFlowDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE books ADD COLUMN deletedAt INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE books ADD COLUMN purgeNotes INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /**
+         * RP-024: indices on the soft-delete markers every library/annotation
+         * query filters on (`deletedAt IS NULL` / `IS NOT NULL`) — pure DDL,
+         * no data moves. Names must match Room's generated
+         * `index_<table>_<column>` convention (validated on open).
+         */
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_books_deletedAt ON books(deletedAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_annotations_deletedAt ON annotations(deletedAt)")
             }
         }
     }

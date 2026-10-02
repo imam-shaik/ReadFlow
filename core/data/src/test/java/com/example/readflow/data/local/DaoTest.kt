@@ -108,7 +108,7 @@ class DaoTest {
             ReadingPositionEntity("b1", locationJson = "{}", currentPage = 2, fraction = 0.2f, furthestPage = 2, updatedAt = 2L),
         )
         assertEquals(2, db.readingPositionDao().get("b1")!!.currentPage)
-        assertEquals(1, db.readingPositionDao().observeAll().first().size)
+        assertEquals(1, db.readingPositionDao().observeProgress().first().size)
     }
 
     @Test
@@ -391,5 +391,38 @@ class DaoTest {
         // Double-delete must not overwrite the original marker.
         db.bookDao().softDelete("b1", deletedAt = 99L, purgeNotes = false)
         assertEquals(10L, db.bookDao().getById("b1")!!.deletedAt)
+    }
+
+    // ---- RP-024: deletedAt indices + projected progress ----------------------
+
+    @Test
+    fun deletedAt_softDeleteColumns_areIndexed() {
+        val names = mutableListOf<String>()
+        db.openHelper.readableDatabase
+            .query("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%deletedAt'")
+            .use { c -> while (c.moveToNext()) names += c.getString(0) }
+        assertTrue("books.deletedAt index missing (RP-024): $names", names.contains("index_books_deletedAt"))
+        assertTrue("annotations.deletedAt index missing (RP-024): $names", names.contains("index_annotations_deletedAt"))
+    }
+
+    @Test
+    fun observeProgress_carriesOnlyProgressColumns_neverLocationJson() = runTest {
+        db.readingPositionDao().upsert(
+            ReadingPositionEntity(
+                bookId = "b1",
+                locationJson = "{\"anchor\":\"a-long-blob\"}",
+                currentPage = 7,
+                fraction = 0.25f,
+                furthestPage = 7,
+                updatedAt = 1L,
+            ),
+        )
+
+        val rows = db.readingPositionDao().observeProgress().first()
+
+        assertEquals(1, rows.size)
+        assertEquals("b1", rows[0].bookId)
+        assertEquals(7, rows[0].currentPage)
+        assertEquals(0.25f, rows[0].fraction, 0f)
     }
 }

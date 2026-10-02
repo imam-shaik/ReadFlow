@@ -126,8 +126,13 @@ interface ReadingPositionDao {
     @Query("SELECT * FROM reading_position WHERE bookId = :bookId")
     fun observe(bookId: String): Flow<ReadingPositionEntity?>
 
-    @Query("SELECT * FROM reading_position")
-    fun observeAll(): Flow<List<ReadingPositionEntity>>
+    /**
+     * RP-024: library/search/collection merges need progress only — projecting
+     * three columns instead of `SELECT *` stops every list emission from
+     * loading each book's whole `locationJson` anchor blob.
+     */
+    @Query("SELECT bookId, currentPage, fraction FROM reading_position")
+    fun observeProgress(): Flow<List<PositionProgress>>
 
     @Upsert
     suspend fun upsert(position: ReadingPositionEntity)
@@ -136,6 +141,13 @@ interface ReadingPositionDao {
     @Query("DELETE FROM reading_position WHERE bookId = :bookId")
     suspend fun delete(bookId: String)
 }
+
+/** RP-024: slim projection of [ReadingPositionEntity] — never carries `locationJson`. */
+data class PositionProgress(
+    val bookId: String,
+    val currentPage: Int,
+    val fraction: Float,
+)
 
 @Dao
 interface AnnotationDao {

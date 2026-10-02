@@ -1109,3 +1109,59 @@ remains an open future owner decision, not scheduled.
   goals 4) — deletion introduced no regressions, lint clean.
 - Not done in this phase: `countBeforeAll` and `pendingIndex` were verified
   live and kept; `BookRepository.deleteById` path unchanged.
+
+### RP-024 — deletedAt indices + projected position reads (LOW) — DONE 2026-10-02
+
+**Finding.**
+1. `books.deletedAt` and `annotations.deletedAt` are filtered in the hot
+   queries (library list/search, soft-delete sweeps, annotation lists —
+   ~8 statements) with no index: full scans per emission.
+2. `ReadingPositionDao.observeAll()` (`SELECT *`) fed the three library
+   combines (`observeLibrary`, `observeSearch`, `observeBooksOfCollection`)
+   — every list emission deserialized every book's whole `locationJson`
+   anchor blob although the merge only ever reads `currentPage` + `fraction`.
+
+**Fix**
+- Schema **v4 → v5** (pure DDL): `@Index("deletedAt")` on `BookEntity` and
+  `AnnotationEntity`; `MIGRATION_4_5` creates both indices with Room's
+  `index_<table>_<column>` names; registered in `DatabaseModule`;
+  `SCHEMA_VERSION = 5` (RP-017's `DowngradeTest` lock stays green — it
+  asserts the const equals the `@Database(version)`). Room exported
+  `schemas/.../5.json` with both indices.
+- Projection: new `PositionProgress(bookId, currentPage, fraction)` +
+  `ReadingPositionDao.observeProgress()` (`SELECT bookId, currentPage,
+  fraction FROM reading_position`); the three combines and `toDomain`
+  switched to it (single-row readers still use full `get()` — the reader
+  needs `locationJson` for exact resume). The now-unused
+  `positionDao.observeAll()` was removed (grep-verified: no remaining
+  callers).
+
+**Test evidence** (`DaoTest`)
+- `deletedAt_softDeleteColumns_areIndexed` — red before the entity change:
+  `annotations.deletedAt index missing (RP-024): [index_books_deletedAt]`;
+  after: green. Mutation: drop the annotations `@Index` from the entity →
+  exact same failure; restored → green.
+- `observeProgress_carriesOnlyProgressColumns_neverLocationJson` —
+  compile-red first (`Unresolved reference 'observeProgress'`), then green:
+  seeds a row with a `locationJson` blob and reads only the three columns.
+
+**Plan-query check (row's verify)**
+- `SELECT name FROM sqlite_master WHERE type='index' AND name LIKE
+  '%deletedAt'` in the test proves both indices exist in the created
+  schema; `5.json` shows `index_books_deletedAt` +
+  `index_annotations_deletedAt`; library queries remain `deletedAt IS
+  NULL`-filtered and now match an index; the position query lists its three
+  columns explicitly (no `SELECT *`).
+
+**Commands + results**
+- `--tests "*DaoTest*|*DowngradeTest*|*BookRepositoryCollectionsTest*"` →
+  `BUILD SUCCESSFUL` (22/0, 1/0, 9/0).
+- Full gate (5-module command) → `BUILD SUCCESSFUL`,
+  `tests=317 failures=0` (core:model 166, core:data 124, settings 23,
+  goals 4).
+
+**Known gaps.** `MigrationTest` (androidTest, compile-only locally per
+RP-004) has no 4→5 case yet — the migration is DDL-only and Room's schema
+validation on open is covered in-device; a 1→5 helper case belongs with the
+androidTest-capable phases (RP-178 needs 004). `reading_position.observe`
+(single book) still returns the full entity on purpose.

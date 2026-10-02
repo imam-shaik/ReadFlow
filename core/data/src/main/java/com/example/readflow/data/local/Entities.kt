@@ -19,7 +19,10 @@ import kotlinx.serialization.Serializable
 
 /** F13: every entity is [Serializable] so the backup export is the exact DB schema as JSON. */
 @Serializable
-@Entity(tableName = "books", indices = [Index(value = ["sha256"], unique = true)])
+@Entity(
+    tableName = "books",
+    indices = [Index(value = ["sha256"], unique = true), Index(value = ["deletedAt"])],
+)
 data class BookEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -72,7 +75,7 @@ data class ReadingPositionEntity(
 @Serializable
 @Entity(
     tableName = "annotations",
-    indices = [Index(value = ["bookId", "type", "sortKey"])],
+    indices = [Index(value = ["bookId", "type", "sortKey"]), Index(value = ["deletedAt"])],
 )
 data class AnnotationEntity(
     @PrimaryKey val id: String,

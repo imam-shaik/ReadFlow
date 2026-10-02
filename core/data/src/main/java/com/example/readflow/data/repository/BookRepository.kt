@@ -6,6 +6,7 @@ import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.BookDao
 import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.Mappers
+import com.example.readflow.data.local.PositionProgress
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.local.ReadFlowDatabase
@@ -46,18 +47,18 @@ class BookRepository @Inject constructor(
     private val fileStore: FileStore,
 ) {
     fun observeLibrary(): Flow<List<Book>> =
-        combine(bookDao.observeAll(), positionDao.observeAll()) { books, positions ->
+        combine(bookDao.observeAll(), positionDao.observeProgress()) { books, positions ->
             val byBook = positions.associateBy { it.bookId }
             books.map { it.toDomain(byBook[it.id]) }
         }
 
     fun observeSearch(query: String): Flow<List<Book>> =
-        combine(bookDao.search(query), positionDao.observeAll()) { books, positions ->
+        combine(bookDao.search(query), positionDao.observeProgress()) { books, positions ->
             val byBook = positions.associateBy { it.bookId }
             books.map { it.toDomain(byBook[it.id]) }
         }
 
-    suspend fun get(id: String): Book? = bookDao.getById(id)?.toDomain(positionDao.get(id))
+    suspend fun get(id: String): Book? = bookDao.getById(id)?.toDomain(positionDao.get(id)?.toProgress())
 
     /** Last persisted reading location for [bookId], if any (spec F3 exact resume). */
     suspend fun savedLocation(bookId: String): com.example.readflow.model.ReadingLocation? {
@@ -78,7 +79,7 @@ class BookRepository @Inject constructor(
 
     /** WS-6.3: books still awaiting metadata indexing. */
     suspend fun pendingIndexBooks(): List<Book> =
-        bookDao.pendingIndex().map { it.toDomain(positionDao.get(it.id)) }
+        bookDao.pendingIndex().map { it.toDomain(positionDao.get(it.id)?.toProgress()) }
 
     /** WS-6.3: inline indexing position for the library UI. */
     suspend fun setIndexProgress(id: String, position: Int, total: Int) =
@@ -89,7 +90,7 @@ class BookRepository @Inject constructor(
 
     /** F2: books with no thumbnail yet — the indexing pass renders their covers. */
     suspend fun coverlessBooks(): List<Book> =
-        bookDao.coverless().map { it.toDomain(positionDao.get(it.id)) }
+        bookDao.coverless().map { it.toDomain(positionDao.get(it.id)?.toProgress()) }
 
     /**
      * F1.6 (Wave C): soft removal — the row (and everything attached to it)
@@ -173,7 +174,7 @@ class BookRepository @Inject constructor(
 
     /** Library of a collection, progress-merged like the main library. */
     fun observeBooksOfCollection(collectionId: String): Flow<List<Book>> =
-        combine(bookDao.observeAll(), positionDao.observeAll(), collectionDao.observeBookIds(collectionId)) { books, positions, ids ->
+        combine(bookDao.observeAll(), positionDao.observeProgress(), collectionDao.observeBookIds(collectionId)) { books, positions, ids ->
             val byBook = positions.associateBy { it.bookId }
             val memberIds = ids.toSet()
             books.filter { it.id in memberIds }.map { it.toDomain(byBook[it.id]) }
@@ -237,7 +238,9 @@ class BookRepository @Inject constructor(
         }
     }
 
-    private fun BookEntity.toDomain(position: ReadingPositionEntity?): Book {
+    private fun ReadingPositionEntity.toProgress() = PositionProgress(bookId, currentPage, fraction)
+
+    private fun BookEntity.toDomain(position: PositionProgress?): Book {
         return Book(
             id = id,
             title = title,
