@@ -44,7 +44,7 @@ class GoalDetailViewModelTest {
     private var goalId: String = ""
 
     private class FakeScheduler : GoalReminderScheduler {
-        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) = Unit
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int?) = Unit
         override fun cancel(reminderId: String) = Unit
     }
 

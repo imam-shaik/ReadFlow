@@ -23,14 +23,27 @@ import javax.inject.Singleton
 class ReminderScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+    /**
+     * RP-021: [everyNDays] (non-null) selects the aligned-day math; null keeps
+     * the weekday-mask path unchanged.
+     */
+    fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int? = null) {
         val nowMinutes = LocalTime.now().toSecondOfDay() / 60
-        val delayMinutes = ReminderEngine.minutesUntilNext(
-            today = LocalDate.now(),
-            nowMinutesOfDay = nowMinutes,
-            timeMinutesOfDay = timeMinutesOfDay,
-            daysMask = daysMask,
-        )
+        val delayMinutes = if (everyNDays != null) {
+            ReminderEngine.minutesUntilNextEveryNDays(
+                today = LocalDate.now(),
+                nowMinutesOfDay = nowMinutes,
+                timeMinutesOfDay = timeMinutesOfDay,
+                everyNDays = everyNDays,
+            )
+        } else {
+            ReminderEngine.minutesUntilNext(
+                today = LocalDate.now(),
+                nowMinutesOfDay = nowMinutes,
+                timeMinutesOfDay = timeMinutesOfDay,
+                daysMask = daysMask,
+            )
+        }
         val request = OneTimeWorkRequestBuilder<ReminderWorker>()
             .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
             .setInputData(workDataOf(ReminderWorker.KEY_REMINDER_ID to reminderId))

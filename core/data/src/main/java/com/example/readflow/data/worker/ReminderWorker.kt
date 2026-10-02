@@ -55,11 +55,13 @@ class ReminderWorker @AssistedInject constructor(
         // RP-006/F12.3: a day whose target is already met stays quiet — the
         // slot is still marked fired and rebooked so the chain survives.
         val goalMetToday = dailyStatDao.getOnce(GoalEngine.dayKey(today))?.goalMet == true
-        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask) && !skippedToday && !goalMetToday) {
+        if (ReminderEngine.shouldNotifyToday(today, reminder.daysMask, reminder.everyNDays) &&
+            !skippedToday && !goalMetToday
+        ) {
             showNotification(reminderId, reminder.bookId)
         }
         reminderDao.markFired(reminderId, System.currentTimeMillis())
-        scheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminderId)
+        scheduler.schedule(reminder.timeMinutesOfDay, reminder.daysMask, reminderId, reminder.everyNDays)
         Result.success()
     }
 

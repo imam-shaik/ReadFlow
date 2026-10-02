@@ -77,6 +77,8 @@ class ReminderWorkerTest {
     private suspend fun seedBookGoalReminder(
         reminderId: String = "r1",
         skipDate: String? = null,
+        daysMask: Int = GoalEngine.MASK_EVERY_DAY,
+        everyNDays: Int? = null,
     ) {
         db.bookDao().insert(
             BookEntity(
@@ -131,8 +133,8 @@ class ReminderWorkerTest {
                 goalId = "g1",
                 bookId = "b1",
                 timeMinutesOfDay = 12 * 60,
-                daysMask = GoalEngine.MASK_EVERY_DAY,
-                everyNDays = null,
+                daysMask = daysMask,
+                everyNDays = everyNDays,
                 enabled = true,
                 preciseTime = false,
                 snoozedUntil = null,
@@ -246,6 +248,48 @@ class ReminderWorkerTest {
 
         assertTrue(result is ListenableWorker.Result.Success)
         assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+        assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue(scheduled.isNotEmpty())
+    }
+
+    /** RP-021: everyNDays=1 (always aligned) must fire even with an empty mask. */
+    @Test
+    fun everyNDays_firesOnAlignedDay_evenWhenMaskExcludesIt() = runTest {
+        seedBookGoalReminder(daysMask = 0, everyNDays = 1)
+
+        val result = buildWorker("r1").doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertEquals(
+            "an every-N-days row must notify regardless of the weekday mask",
+            1,
+            shadowOf(notificationManager).allNotifications.size,
+        )
+        assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue("the aligned chain must keep running", scheduled.isNotEmpty())
+    }
+
+    /** RP-021: an unaligned everyNDays must stay quiet even when the mask allows it. */
+    @Test
+    fun everyNDaysUnaligned_staysQuiet_evenWhenMaskAllowsIt() = runTest {
+        // A prime far above any realistic epoch-day: today is never aligned for it.
+        val everyHugePrime = 10_000_019
+        seedBookGoalReminder(daysMask = GoalEngine.MASK_EVERY_DAY, everyNDays = everyHugePrime)
+
+        val result = buildWorker("r1").doWork()
+
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertTrue(
+            "an unaligned everyNDays day must not notify",
+            shadowOf(notificationManager).allNotifications.isEmpty(),
+        )
+        // Quiet but alive: the slot is consumed and the chain rebooked.
         assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
         val scheduled = androidx.work.WorkManager.getInstance(context)
             .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))

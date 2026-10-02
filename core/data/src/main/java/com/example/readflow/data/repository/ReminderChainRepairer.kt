@@ -19,7 +19,7 @@ class ReminderChainRepairer @Inject constructor(
     /** Re-schedules every enabled reminder; returns how many were re-booked. */
     suspend fun rescheduleAll(): Int {
         val enabled = reminderRepository.enabledOnce()
-        enabled.forEach { scheduler.schedule(it.timeMinutesOfDay, it.daysMask, it.id) }
+        enabled.forEach { scheduler.schedule(it.timeMinutesOfDay, it.daysMask, it.id, it.everyNDays) }
         return enabled.size
     }
 }

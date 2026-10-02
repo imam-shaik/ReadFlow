@@ -996,3 +996,55 @@ deliberately not transactional (they can't be); ordering post-commit means
 a crash between commit and `scheduler.cancel` leaves a disabled row whose
 work fires once — `ReminderWorker` no-ops on disabled rows and
 `ReminderChainRepairer` rebooks from rows, so state converges.
+
+### RP-021 — everyNDays stored but never consumed (MED) — DONE 2026-10-01
+
+**Finding.** `ReminderEntity.everyNDays` (and the domain `Reminder` field)
+were persisted and round-tripped but dropped everywhere it mattered: the
+notify gate (`shouldNotifyToday(today, daysMask)`), the delay math
+(`minutesUntilNext(…, daysMask)`), the `GoalReminderScheduler` seam, the
+repairer, and GoalRepository's resume/edit rebooking all ignored it — an
+every-N-days row either fired on the wrong cadence (weekday mask) or never
+(mask 0 → fallback).
+
+**Design (pure, test-first, engine tests).** Occurrence rule: today fires
+when `epochDay % N == 0` (anchor 1970-01-01 — deterministic across
+repair/reboot, no stored anchor needed; N ≥ 1, else mask path owns it).
+`everyNDays` non-null **takes precedence** over `daysMask` (spec F12.3:
+"day chips **or** every N days"). New `ReminderEngine` API:
+- `shouldNotifyToday(today, daysMask, everyNDays)` — overload; null falls
+  back to the mask rule.
+- `minutesUntilNextEveryNDays(today, now, time, everyNDays)` — mirrors
+  `minutesUntilNext` over aligned days; scan bounded by N+1 (any N
+  consecutive days contain exactly one aligned day); invalid N →
+  `FALLBACK_DELAY_MINUTES`.
+- Named const `EVERY_N_DAYS_MIN = 1` (rule 13).
+
+**Wiring (seam carries the field).** `GoalReminderScheduler.schedule(…,
+everyNDays: Int? = null)` → `WorkManagerGoalReminderScheduler` →
+`ReminderScheduler.schedule` (aligned-day branch) → `ReminderWorker` (gate +
+rebook) → `ReminderChainRepairer.rescheduleAll` → `GoalRepository.resume`
+and `.edit`. All 5 test fakes updated for the new override param.
+`ReminderRepository.create` still stores null — the UI to set it belongs to
+RP-199 (its row lists `Dep 006/021/048`, i.e. it waits for this phase).
+
+**Test evidence**
+- Engine (red: compile — API absent): 6 new `ReminderEngineTest` cases —
+  precedence both directions, null-fallback, aligned/slot-passed/unaligned
+  delay math, invalid-N fallback → 16/0 green.
+- Worker (red: behavioral): `everyNDays_firesOnAlignedDay_evenWhenMaskExcludesIt`
+  → `expected:<1> but was:<0>`; `everyNDaysUnaligned_staysQuiet_evenWhenMaskAllowsIt`
+  → notified when it must stay quiet. Both green after wiring → 5/0.
+- Mutations: (1) precedence branch removed in engine →
+  `everyNDays must override an every-day mask`; (2) worker passes `null`
+  instead of `reminder.everyNDays` → both worker tests red; restored → green.
+
+**Gate note.** `:core:model:testDebugUnitTest` was MISSING from the gate
+command — added from this phase on. New totals: `BUILD SUCCESSFUL`,
+`tests=315 failures=0` (core:model 166, core:data 122, settings 23,
+goals 4).
+
+**Known gaps.** `nextOccurrenceAfter` (E.3 health math) is still mask-only —
+RP-028 (Dep 037) reworks that path; the pure helper lands here, which is
+also what RP-048's row asks for (dedup candidate when Wave B reaches it).
+No UI/create API yet — RP-199.

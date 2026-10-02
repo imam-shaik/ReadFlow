@@ -51,7 +51,7 @@ class BackupManagerTest {
         val scheduled = mutableListOf<Triple<Int, Int, String>>()
         val cancelled = mutableListOf<String>()
 
-        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int?) {
             scheduled += Triple(timeMinutesOfDay, daysMask, reminderId)
         }
 

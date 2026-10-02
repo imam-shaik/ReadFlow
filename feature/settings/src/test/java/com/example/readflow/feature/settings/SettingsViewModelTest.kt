@@ -121,7 +121,7 @@ class SettingsViewModelTest {
     private class RecordingScheduler : GoalReminderScheduler {
         var scheduledCount = 0
 
-        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int?) {
             scheduledCount++
         }
 

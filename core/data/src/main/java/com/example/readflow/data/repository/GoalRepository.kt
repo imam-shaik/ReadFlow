@@ -25,7 +25,11 @@ import kotlinx.coroutines.flow.map
  * Android context.
  */
 interface GoalReminderScheduler {
-    fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String)
+    /**
+     * RP-021: [everyNDays] participates in scheduling — non-null takes
+     * precedence over [daysMask] (F12.3: day chips **or** every N days).
+     */
+    fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int? = null)
     fun cancel(reminderId: String)
 }
 
@@ -34,8 +38,8 @@ interface GoalReminderScheduler {
 class WorkManagerGoalReminderScheduler @Inject constructor(
     private val scheduler: ReminderScheduler,
 ) : GoalReminderScheduler {
-    override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
-        scheduler.schedule(timeMinutesOfDay, daysMask, reminderId)
+    override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int?) {
+        scheduler.schedule(timeMinutesOfDay, daysMask, reminderId, everyNDays)
     }
 
     override fun cancel(reminderId: String) {
@@ -146,7 +150,7 @@ class GoalRepository @Inject constructor(
             goalDao.upsert(updated)
             reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = true)) }
         }
-        reminders.forEach { scheduler.schedule(it.timeMinutesOfDay, it.daysMask, it.id) }
+        reminders.forEach { scheduler.schedule(it.timeMinutesOfDay, it.daysMask, it.id, it.everyNDays) }
         return updated.toDomain()
     }
 
@@ -214,7 +218,9 @@ class GoalRepository @Inject constructor(
             }
         }
         if (readingDaysMask != null && readingDaysMask != goal.readingDaysMask) {
-            reminders.forEach { scheduler.schedule(it.timeMinutesOfDay, readingDaysMask, it.id) }
+            reminders.forEach {
+                scheduler.schedule(it.timeMinutesOfDay, readingDaysMask, it.id, it.everyNDays)
+            }
         }
         return updated.toDomain()
     }

@@ -38,7 +38,7 @@ class GoalRepositoryTest {
         val scheduled = mutableListOf<Pair<String, Int>>() // reminderId to mask
         val cancelled = mutableListOf<String>()
 
-        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String) {
+        override fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int?) {
             scheduled += reminderId to daysMask
         }
 

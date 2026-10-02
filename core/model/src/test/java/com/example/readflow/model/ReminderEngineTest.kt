@@ -144,4 +144,87 @@ class ReminderEngineTest {
         val expected = monday.plusWeeks(1).atTime(20, 0).atZone(zone).toInstant()
         assertEquals(expected, next)
     }
+
+    // -- RP-021: everyNDays consumption ----------------------------------------
+
+    /** A date whose epoch-day is a multiple of [n] (deterministic alignment). */
+    private fun alignedFor(n: Int): LocalDate {
+        val base = LocalDate.ofEpochDay(2_000_000L)
+        return LocalDate.ofEpochDay(2_000_000L - (base.toEpochDay() % n))
+    }
+
+    @Test
+    fun shouldNotifyToday_everyNDaysTakesPrecedence_overMask() {
+        val everySecond = 2
+        // Unaligned today: even the every-day mask must stay quiet.
+        val today = alignedFor(everySecond).plusDays(1)
+        assertFalse(
+            "everyNDays must override an every-day mask",
+            ReminderEngine.shouldNotifyToday(today, GoalEngine.MASK_EVERY_DAY, everySecond),
+        )
+        // Aligned today: fires even when the weekday mask excludes it entirely.
+        assertFalse(
+            ReminderEngine.shouldNotifyToday(today, daysMask = 0, everyNDays = null),
+        )
+        assertTrue(
+            "aligned epoch-day must notify despite an empty mask",
+            ReminderEngine.shouldNotifyToday(alignedFor(everySecond), daysMask = 0, everyNDays = everySecond),
+        )
+        // N = 1 is aligned every day.
+        assertTrue(ReminderEngine.shouldNotifyToday(today, daysMask = 0, everyNDays = 1))
+    }
+
+    @Test
+    fun shouldNotifyToday_nullEveryNDays_fallsBackToMask() {
+        assertTrue(ReminderEngine.shouldNotifyToday(monday, everyDay, everyNDays = null))
+        assertFalse(ReminderEngine.shouldNotifyToday(monday, 0, everyNDays = null))
+    }
+
+    @Test
+    fun minutesUntilNextEveryNDays_alignedTodayBeforeSlot_returnsTodaySlot() {
+        val today = alignedFor(3)
+        val minutes = ReminderEngine.minutesUntilNextEveryNDays(
+            today = today,
+            nowMinutesOfDay = 9 * 60,
+            timeMinutesOfDay = 20 * 60,
+            everyNDays = 3,
+        )
+        assertEquals(11 * 60L, minutes)
+    }
+
+    @Test
+    fun minutesUntilNextEveryNDays_alignedTodaySlotPassed_rollsToNextAlignedDay() {
+        val today = alignedFor(3)
+        val minutes = ReminderEngine.minutesUntilNextEveryNDays(
+            today = today,
+            nowMinutesOfDay = 21 * 60, // 20:00 passed
+            timeMinutesOfDay = 20 * 60,
+            everyNDays = 3,
+        )
+        assertEquals(3 * ReminderEngine.MINUTES_PER_DAY - 60L, minutes)
+    }
+
+    @Test
+    fun minutesUntilNextEveryNDays_unalignedToday_scansToNextAlignedDay() {
+        val today = alignedFor(3).plusDays(1) // next aligned is +2 days
+        val minutes = ReminderEngine.minutesUntilNextEveryNDays(
+            today = today,
+            nowMinutesOfDay = 10 * 60,
+            timeMinutesOfDay = 20 * 60,
+            everyNDays = 3,
+        )
+        assertEquals(2 * ReminderEngine.MINUTES_PER_DAY + 10 * 60L, minutes)
+    }
+
+    @Test
+    fun minutesUntilNextEveryNDays_invalidN_returnsFallback() {
+        assertEquals(
+            ReminderEngine.FALLBACK_DELAY_MINUTES,
+            ReminderEngine.minutesUntilNextEveryNDays(monday, 10 * 60, 20 * 60, everyNDays = 0),
+        )
+        assertEquals(
+            ReminderEngine.FALLBACK_DELAY_MINUTES,
+            ReminderEngine.minutesUntilNextEveryNDays(monday, 10 * 60, 20 * 60, everyNDays = null),
+        )
+    }
 }
