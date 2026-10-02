@@ -8,6 +8,7 @@ import java.security.MessageDigest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
@@ -65,5 +66,31 @@ class FileStoreTest {
         assertEquals(expected, hash)
         assertEquals(bytes.size.toLong(), total)
         assertEquals(true, target.exists())
+    }
+
+    /** RP-025: injection/construction must do no disk I/O — dirs appear on first use. */
+    @Test
+    fun construction_createsNoDirs_firstAccessDoes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val names = listOf(
+            FileStore.BOOK_SUBDIR,
+            FileStore.THUMBNAIL_SUBDIR,
+            FileStore.ANNOTATION_SUBDIR,
+            FileStore.CONVERTED_SUBDIR,
+        )
+        val dirs = names.map { File(context.filesDir, it) }
+        dirs.forEach { it.deleteRecursively() }
+
+        val store = FileStore(context)
+
+        assertTrue(
+            "construction must not touch disk (RP-025): ${dirs.filter { it.exists() }}",
+            dirs.none { it.exists() },
+        )
+        // First access materialises the directory it hands out.
+        assertTrue(store.booksDir.isDirectory)
+        assertTrue(store.thumbnailsDir.isDirectory)
+        assertTrue(store.annotationsDir.isDirectory)
+        assertTrue(store.convertedDir.isDirectory)
     }
 }

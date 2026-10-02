@@ -1165,3 +1165,44 @@ RP-004) has no 4→5 case yet — the migration is DDL-only and Room's schema
 validation on open is covered in-device; a 1→5 helper case belongs with the
 androidTest-capable phases (RP-178 needs 004). `reading_position.observe`
 (single book) still returns the full entity on purpose.
+
+### RP-025 — FileStore init disk I/O at injection (LOW) — DONE 2026-10-02
+
+**Finding.** `FileStore` is `@Singleton @Inject`; its `init { … mkdirs() }`
+ran four `mkdirs()` calls during construction — i.e. on whatever thread the
+first injection happened (often main: ViewModel graph, application onCreate).
+Every access also re-derived paths via `get()` and the dir names were
+duplicated string literals instead of the existing `BOOK_SUBDIR`-style
+consts.
+
+**Fix**
+- Four `by lazy { dirFor(…) }` properties (default `LazyThreadSafetyMode.
+  SYNCHRONIZED`) — construction is now side-effect free; each directory is
+  materialised on first access, which for every writer happens on its IO
+  dispatcher (import, covers, annotations, exports). `dirFor` uses the named
+  companion consts and creates only if missing.
+- Writer-side belt: `copyWithHash` and `writeAtomic` call
+  `target.parentFile?.mkdirs()` before staging the `.tmp` — a target that
+  did not come from a dir getter still lands safely, on the writer's thread.
+- Read paths (`StorageSweeper`, `deleteOwned`, `sha256Of`) were verified
+  null-safe on missing dirs (`listFiles()?.forEach`).
+
+**Test evidence** — `FileStoreTest.construction_createsNoDirs_firstAccessDoes`
+- Red before fix: `construction must not touch disk (RP-025)` listing all
+  four directories created by the constructor.
+- After fix: construction touches nothing; each getter returns an existing
+  directory.
+- Mutation: re-add the `init { … }` block alongside the lazy properties →
+  exact same failure; restored → `failures=0`.
+
+**Commands + results**
+- `--tests "*FileStoreTest*|*StorageSweeperTest*|*BookImporterTest*"` →
+  `BUILD SUCCESSFUL` (3/0, 4/0, 8/0).
+- Full gate → `BUILD SUCCESSFUL`, `tests=318 failures=0` (core:model 166,
+  core:data 125, settings 23, goals 4).
+
+**Known gaps.** First access of a getter from a main thread still performs
+one `mkdirs()` if the directory is missing (fresh install only) — strictly
+better than four at injection; callers of getters are overwhelmingly IO.
+No measurement of main-thread disk stats in CI (needs StrictMode harness —
+out of plan scope).

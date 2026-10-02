@@ -19,14 +19,16 @@ import android.content.Context
 class FileStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    val booksDir: File get() = context.filesDir.resolve("books")
-    val thumbnailsDir: File get() = context.filesDir.resolve("thumbnails")
-    val annotationsDir: File get() = context.filesDir.resolve("annotations")
-    val convertedDir: File get() = context.filesDir.resolve("converted")
+    // RP-025: `by lazy` — construction (Hilt injection) does no disk I/O;
+    // each directory is materialised on first access, which for every writer
+    // happens on its IO dispatcher. Read paths are null-safe without it.
+    val booksDir: File by lazy { dirFor(BOOK_SUBDIR) }
+    val thumbnailsDir: File by lazy { dirFor(THUMBNAIL_SUBDIR) }
+    val annotationsDir: File by lazy { dirFor(ANNOTATION_SUBDIR) }
+    val convertedDir: File by lazy { dirFor(CONVERTED_SUBDIR) }
 
-    init {
-        listOf(booksDir, thumbnailsDir, annotationsDir, convertedDir).forEach { it.mkdirs() }
-    }
+    private fun dirFor(name: String): File =
+        context.filesDir.resolve(name).apply { if (!isDirectory) mkdirs() }
 
     fun bookFile(id: String, extension: String): File = booksDir.resolve("$id.$extension")
 
@@ -50,6 +52,9 @@ class FileStore @Inject constructor(
         maxBytes: Long? = null,
         minFreeBytes: Long = 0L,
     ): Pair<String, Long> {
+        // RP-025: the writer owns parent creation (runs on the caller's IO
+        // thread) — a target outside the lazy dir getters still lands safely.
+        target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, target.name + ".tmp")
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
@@ -90,6 +95,7 @@ class FileStore @Inject constructor(
 
     /** Atomic write of bytes (thumbnails, converted files, exports staged in private storage). */
     fun writeAtomic(target: File, bytes: ByteArray) {
+        target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, target.name + ".tmp")
         FileOutputStream(tmp).use {
             it.write(bytes)
