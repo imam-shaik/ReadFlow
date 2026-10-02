@@ -329,4 +329,132 @@ class ReminderEngineTest {
         assertFalse(ReminderEngine.isEveryNDaysOccurrence(monday, -7))
         assertFalse(ReminderEngine.isEveryNDaysOccurrence(alignedForSeven, 0))
     }
+
+    // -- RP-049: the complete "notify right now" decision ---------------------
+
+    private fun reminderFixture(
+        daysMask: Int = everyDay,
+        everyNDays: Int? = null,
+        enabled: Boolean = true,
+        skipDate: String? = null,
+        lastFiredAt: Long? = null,
+    ) = Reminder(
+        id = "r1",
+        goalId = null,
+        bookId = null,
+        timeMinutesOfDay = 20 * 60,
+        daysMask = daysMask,
+        everyNDays = everyNDays,
+        enabled = enabled,
+        preciseTime = false,
+        snoozedUntil = null,
+        skipDate = skipDate,
+        lastFiredAt = lastFiredAt,
+    )
+
+    /** A timestamp that lands on [day] in whatever zone the engine reads. */
+    private fun firedOn(day: LocalDate): Long =
+        day.atTime(8, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test
+    fun shouldFire_scheduledDayWithNothingBlocking_notifies() {
+        assertTrue(ReminderEngine.shouldFire(reminderFixture(), monday, goalTargetMet = false))
+    }
+
+    @Test
+    fun shouldFire_goalTargetAlreadyMet_staysQuiet() {
+        assertFalse(ReminderEngine.shouldFire(reminderFixture(), monday, goalTargetMet = true))
+    }
+
+    @Test
+    fun shouldFire_firedEarlierToday_blocksTheSecondPost_butOnlyToday() {
+        val firedThisMorning = reminderFixture(lastFiredAt = firedOn(monday))
+        assertFalse(
+            "max one notification per day",
+            ReminderEngine.shouldFire(firedThisMorning, monday, goalTargetMet = false),
+        )
+        // The guard is scoped to the calendar day: yesterday's fire never
+        // silences today, and today's fire never silences tomorrow.
+        assertTrue(
+            ReminderEngine.shouldFire(
+                reminderFixture(lastFiredAt = firedOn(monday.minusDays(1))),
+                monday,
+                goalTargetMet = false,
+            ),
+        )
+        assertTrue(
+            "today's fire never silences tomorrow",
+            ReminderEngine.shouldFire(firedThisMorning, monday.plusDays(1), goalTargetMet = false),
+        )
+    }
+
+    @Test
+    fun shouldFire_snoozeRefire_landsPost_evenThoughTodayAlreadyFired() {
+        val firedThisMorning = reminderFixture(lastFiredAt = firedOn(monday))
+        assertTrue(
+            ReminderEngine.shouldFire(
+                firedThisMorning,
+                monday,
+                goalTargetMet = false,
+                allowRefire = true,
+            ),
+        )
+        // A refire only lifts the once-per-day guard — never the others.
+        assertFalse(
+            ReminderEngine.shouldFire(
+                firedThisMorning,
+                monday,
+                goalTargetMet = true,
+                allowRefire = true,
+            ),
+        )
+        assertFalse(
+            ReminderEngine.shouldFire(
+                firedThisMorning.copy(skipDate = monday.toString()),
+                monday,
+                goalTargetMet = false,
+                allowRefire = true,
+            ),
+        )
+        assertFalse(
+            ReminderEngine.shouldFire(
+                firedThisMorning.copy(daysMask = 0b0000100),
+                monday,
+                goalTargetMet = false,
+                allowRefire = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldFire_disabled_skipped_andUnscheduledDays_stayQuiet() {
+        assertFalse(
+            "a disabled reminder never notifies",
+            ReminderEngine.shouldFire(reminderFixture(enabled = false), monday, goalTargetMet = false),
+        )
+        assertFalse(
+            "N8: an explicitly skipped day never notifies",
+            ReminderEngine.shouldFire(
+                reminderFixture(skipDate = monday.toString()),
+                monday,
+                goalTargetMet = false,
+            ),
+        )
+        assertFalse(
+            "Wednesday-only mask, today is Monday",
+            ReminderEngine.shouldFire(
+                reminderFixture(daysMask = 0b0000100),
+                monday,
+                goalTargetMet = false,
+            ),
+        )
+        assertFalse(
+            "everyNDays overrides the mask when unaligned",
+            ReminderEngine.shouldFire(
+                reminderFixture(everyNDays = 7),
+                monday,
+                goalTargetMet = false,
+            ),
+        )
+    }
 }

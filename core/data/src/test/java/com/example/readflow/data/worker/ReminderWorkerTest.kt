@@ -145,7 +145,7 @@ class ReminderWorkerTest {
         )
     }
 
-    private fun buildWorker(reminderId: String): ReminderWorker {
+    private fun buildWorker(reminderId: String, allowRefire: Boolean = false): ReminderWorker {
         val factory = object : WorkerFactory() {
             override fun createWorker(
                 appContext: Context,
@@ -164,7 +164,12 @@ class ReminderWorkerTest {
         }
         return TestListenableWorkerBuilder.from(context, ReminderWorker::class.java)
             .setWorkerFactory(factory)
-            .setInputData(workDataOf(ReminderWorker.KEY_REMINDER_ID to reminderId))
+            .setInputData(
+                workDataOf(
+                    ReminderWorker.KEY_REMINDER_ID to reminderId,
+                    ReminderWorker.KEY_ALLOW_REFIRE to allowRefire,
+                ),
+            )
             .build()
     }
 
@@ -321,5 +326,51 @@ class ReminderWorkerTest {
             .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
             .get()
         assertTrue("the chain must survive a blocked post", scheduled.isNotEmpty())
+    }
+
+    /**
+     * RP-049: a redelivered or rescheduled worker run for a slot that already
+     * posted must stay silent — max one notification per day — while the
+     * chain still rebooks.
+     */
+    @Test
+    fun secondRunToday_afterARealPost_staysSilent_andStillRebooks() = runTest {
+        seedBookGoalReminder()
+
+        assertTrue(buildWorker("r1").doWork() is ListenableWorker.Result.Success)
+        assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+        notificationManager.cancelAll()
+
+        assertTrue(buildWorker("r1").doWork() is ListenableWorker.Result.Success)
+        assertEquals(
+            "max one notification per day",
+            0,
+            shadowOf(notificationManager).allNotifications.size,
+        )
+        assertNotNull(db.reminderDao().getById("r1")!!.lastFiredAt)
+        val scheduled = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(ReminderScheduler.uniqueName("r1"))
+            .get()
+        assertTrue("a suppressed duplicate must not kill the chain", scheduled.isNotEmpty())
+    }
+
+    /**
+     * RP-049/F12.4: the user's Snooze is an explicit second notice of the
+     * *same* slot, so it alone lifts the once-per-day guard.
+     */
+    @Test
+    fun snoozedRunToday_postsTheSecondNotice_forTheSameSlot() = runTest {
+        seedBookGoalReminder()
+
+        assertTrue(buildWorker("r1").doWork() is ListenableWorker.Result.Success)
+        assertEquals(1, shadowOf(notificationManager).allNotifications.size)
+        notificationManager.cancelAll()
+
+        assertTrue(buildWorker("r1", allowRefire = true).doWork() is ListenableWorker.Result.Success)
+        assertEquals(
+            "a snooze must reach the user",
+            1,
+            shadowOf(notificationManager).allNotifications.size,
+        )
     }
 }

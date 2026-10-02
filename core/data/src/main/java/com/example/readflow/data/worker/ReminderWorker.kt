@@ -18,6 +18,7 @@ import com.example.readflow.data.local.DailyStatDao
 import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReminderDao
+import com.example.readflow.data.local.toDomain
 import com.example.readflow.data.repository.ReminderScheduler
 import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.model.GoalEngine
@@ -50,13 +51,18 @@ class ReminderWorker @AssistedInject constructor(
         if (!reminder.enabled) return@withContext Result.success()
 
         val today = GoalEngine.today()
-        // N8/F12.3: an explicitly skipped day never notifies; max one per day.
-        val skippedToday = reminder.skipDate == today.toString()
-        // RP-006/F12.3: a day whose target is already met stays quiet — the
-        // slot is still marked fired and rebooked so the chain survives.
-        val goalMetToday = dailyStatDao.getOnce(GoalEngine.dayKey(today))?.goalMet == true
-        val shouldNotify = ReminderEngine.shouldNotifyToday(today, reminder.daysMask, reminder.everyNDays) &&
-            !skippedToday && !goalMetToday
+        // RP-049: every guard — scheduled today, not skipped, target not met,
+        // slot not already consumed today — lives in the pure engine so the
+        // max-one-post-per-day rule has tests of its own.
+        val goalTargetMet = dailyStatDao.getOnce(GoalEngine.dayKey(today))?.goalMet == true
+        val shouldNotify = ReminderEngine.shouldFire(
+            reminder = reminder.toDomain(),
+            today = today,
+            goalTargetMet = goalTargetMet,
+            // F12.4 snooze: a deliberate second notice of the same slot; it is
+            // the only input that lifts the once-per-day guard.
+            allowRefire = inputData.getBoolean(KEY_ALLOW_REFIRE, false),
+        )
         val posted = if (shouldNotify) showNotification(reminderId, reminder.bookId) else false
         // RP-027: `lastFiredAt` means "slot consumed" — a real post, or a
         // deliberately quiet day (goal met / skipped / not a scheduled day,
@@ -250,6 +256,12 @@ class ReminderWorker @AssistedInject constructor(
 
     companion object {
         const val KEY_REMINDER_ID = "reminder_id"
+
+        /**
+         * Set only by the F12.4 snooze action: this run is a deliberate
+         * second notice of today's slot (RP-049 guard 5 bypass).
+         */
+        const val KEY_ALLOW_REFIRE = "allow_refire"
         const val CHANNEL_ID = "reading_reminders"
 
         /** PendingIntent request-key suffixes (keep IDs distinct per action). */

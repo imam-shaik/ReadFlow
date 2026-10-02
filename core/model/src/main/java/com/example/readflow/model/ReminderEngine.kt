@@ -104,6 +104,45 @@ object ReminderEngine {
         else shouldNotifyToday(today, daysMask)
 
     /**
+     * RP-049: the complete "notify right now" decision. Every guard that used
+     * to sit inline in `ReminderWorker` is now one pure function so the
+     * once-per-day rule is testable without WorkManager.
+     *
+     * A reminder notifies on [today] only when **all** of these pass:
+     * 1. it is enabled;
+     * 2. it is scheduled for [today] — weekday mask or every-N-days (F12.3);
+     * 3. [today] is not its skip day (N8);
+     * 4. today's goal target is not already met (F12.3 — the slot stays
+     *    quiet, which is what keeps an achieved goal from nagging);
+     * 5. the slot has not already been consumed today: `lastFiredAt` falling
+     *    on [today] (read in [ZoneId.systemDefault], the same zone
+     *    [GoalEngine.today] uses) blocks a second post, so a redelivered or
+     *    rescheduled worker can never notify twice in one day.
+     *
+     * [allowRefire] is the F12.4 snooze path — the user asked for a second
+     * notice of the *same* slot, so it lifts guard 5 only. Every other guard
+     * still applies, so a snooze can never break a skip, a quiet goal day or
+     * the weekly pattern.
+     */
+    fun shouldFire(
+        reminder: Reminder,
+        today: LocalDate,
+        goalTargetMet: Boolean,
+        allowRefire: Boolean = false,
+    ): Boolean = when {
+        !reminder.enabled -> false
+        !shouldNotifyToday(today, reminder.daysMask, reminder.everyNDays) -> false
+        reminder.skipDate == today.toString() -> false
+        goalTargetMet -> false
+        firedOn(reminder.lastFiredAt) == today && !allowRefire -> false
+        else -> true
+    }
+
+    /** The calendar day an epoch-millisecond stamp lands on, engine-local. */
+    private fun firedOn(epochMs: Long?): LocalDate? =
+        epochMs?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+
+    /**
      * RP-021: minutes until the next "every N days" occurrence — mirrors
      * [minutesUntilNext] for aligned days: scan forward until a day whose
      * epoch-day % N == 0 whose slot is still ahead of now (bounded by N+1

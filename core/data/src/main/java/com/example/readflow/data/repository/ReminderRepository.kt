@@ -2,6 +2,7 @@ package com.example.readflow.data.repository
 
 import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.local.ReminderEntity
+import com.example.readflow.data.local.toDomain
 import com.example.readflow.model.Reminder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -56,18 +57,4 @@ class ReminderRepository @Inject constructor(
     /** Current enabled rows — used by [ReminderChainRepairer] (E.3). */
     suspend fun enabledOnce(): List<Reminder> =
         observeAll().first().filter { it.enabled }
-
-    private fun ReminderEntity.toDomain() = Reminder(
-        id = id,
-        goalId = goalId,
-        bookId = bookId,
-        timeMinutesOfDay = timeMinutesOfDay,
-        daysMask = daysMask,
-        everyNDays = everyNDays,
-        enabled = enabled,
-        preciseTime = preciseTime,
-        snoozedUntil = snoozedUntil,
-        skipDate = skipDate,
-        lastFiredAt = lastFiredAt,
-    )
 }

@@ -13,6 +13,7 @@ import com.example.readflow.model.IndexState
 import com.example.readflow.model.PdfAnchor
 import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.ReflowAnchor
+import com.example.readflow.model.Reminder
 import kotlinx.serialization.Serializable
 
 /** All timestamps epoch millis UTC; day semantics also store localDate yyyy-MM-dd + zone (spec §5). */
@@ -195,3 +196,22 @@ object Mappers {
     fun indexStateOf(raw: String): IndexState = runCatching { IndexState.valueOf(raw) }.getOrDefault(IndexState.PENDING)
     fun typeOf(raw: String): AnnotationType = runCatching { AnnotationType.valueOf(raw) }.getOrDefault(AnnotationType.HIGHLIGHT)
 }
+
+/**
+ * The domain shape of a reminder row. Shared by [com.example.readflow.data.repository.ReminderRepository]
+ * and the reminder worker so `ReminderEngine` decisions (RP-049) read one
+ * canonical mapping instead of a field-by-field copy per layer.
+ */
+fun ReminderEntity.toDomain() = Reminder(
+    id = id,
+    goalId = goalId,
+    bookId = bookId,
+    timeMinutesOfDay = timeMinutesOfDay,
+    daysMask = daysMask,
+    everyNDays = everyNDays,
+    enabled = enabled,
+    preciseTime = preciseTime,
+    snoozedUntil = snoozedUntil,
+    skipDate = skipDate,
+    lastFiredAt = lastFiredAt,
+)

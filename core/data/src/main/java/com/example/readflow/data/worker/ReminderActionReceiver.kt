@@ -45,7 +45,15 @@ class ReminderActionReceiver : BroadcastReceiver() {
                             ExistingWorkPolicy.REPLACE,
                             OneTimeWorkRequestBuilder<ReminderWorker>()
                                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
-                                .setInputData(workDataOf(ReminderWorker.KEY_REMINDER_ID to reminderId))
+                                .setInputData(
+                                    workDataOf(
+                                        ReminderWorker.KEY_REMINDER_ID to reminderId,
+                                        // RP-049: a snooze is an explicit second
+                                        // notice of today's slot, so it alone
+                                        // bypasses the once-per-day guard.
+                                        ReminderWorker.KEY_ALLOW_REFIRE to true,
+                                    ),
+                                )
                                 .build(),
                         )
                     }
