@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -160,9 +161,13 @@ fun HeatMap(
     val cell = ProgressSpec.HEAT_CELL
     val spacing = ProgressSpec.HEAT_SPACING
     val rows = (days.size + HeatMapColumns - 1) / HeatMapColumns
+    // RP-193: the Canvas has no intrinsic size — give it the exact box the
+    // grid needs, or callers inherit a 0-height (invisible) heat map.
+    val gridHeight = (((cell + spacing) * rows) - spacing).coerceAtLeast(0.dp)
     Canvas(
         modifier = modifier
             .fillMaxWidth()
+            .height(gridHeight)
             .semantics { contentDescription = contentDescriptionText },
     ) {
         val cellPx = cell.toPx()
