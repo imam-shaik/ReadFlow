@@ -107,7 +107,7 @@ fun StatsScreen(
 @Composable
 private fun DayBarRow(stat: DailyStat) {
     val minutes = (stat.activeMs / com.example.readflow.model.GoalEngine.MS_PER_MINUTE).toInt()
-    val maxScale = com.example.readflow.model.GoalEngine.MIN_QUALIFYING_MINUTES
+    val maxScale = com.example.readflow.model.GoalEngine.DEFAULT_QUALIFYING_MINUTES
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
