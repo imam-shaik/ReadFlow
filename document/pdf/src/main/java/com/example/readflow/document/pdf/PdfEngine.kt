@@ -66,6 +66,10 @@ class PdfEngineFactory : DocumentEngineFactory {
                 val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                 try {
                     val renderer = openRenderer(pfd, password)
+                    // RP-073: reject a zero-page renderer here, before the
+                    // session's `coerceIn(0, pageCount - 1)` can hit an empty
+                    // range and crash on a malformed/empty PDF.
+                    requirePages(pageCountOf(renderer))
                     // Issue #6/#9: outline parsed once, off the main thread, while
                     // the factory still runs on IO; the session hands it out as-is.
                     val toc = readOutlineToc(file, renderer)
@@ -280,6 +284,19 @@ internal fun pageCountOf(renderer: Any): Int = when {
     renderer is PdfRenderer -> renderer.pageCount
     PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
     else -> 0
+}
+
+/**
+ * RP-073: the session clamps every page access with
+ * `page.coerceIn(0, pageCount - 1)`. On a renderer that reports no pages that
+ * range is `0..-1`, and the stdlib throws
+ * "Cannot coerce value to an empty range" — a crash on a malformed or empty
+ * PDF. The factory runs this check immediately after opening the renderer, so
+ * such a file fails typed at the boundary instead of deep inside the session.
+ */
+internal fun requirePages(pageCount: Int): Int {
+    if (pageCount <= 0) throw AppError.Corrupt()
+    return pageCount
 }
 
 /**
