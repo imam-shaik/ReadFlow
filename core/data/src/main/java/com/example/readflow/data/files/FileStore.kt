@@ -114,10 +114,6 @@ class FileStore @Inject constructor(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun deleteQuietly(file: File?) {
-        if (file?.exists() == true) runCatching { file.delete() }
-    }
-
     /**
      * N3 guard (shared by purge [RP-015] and REPLACE restore [RP-011]): deletes
      * a file ONLY when its canonical path lies inside app-private filesDir —

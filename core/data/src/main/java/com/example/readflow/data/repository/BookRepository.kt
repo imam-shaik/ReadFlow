@@ -91,8 +91,6 @@ class BookRepository @Inject constructor(
     suspend fun coverlessBooks(): List<Book> =
         bookDao.coverless().map { it.toDomain(positionDao.get(it.id)) }
 
-    suspend fun delete(id: String) = bookDao.deleteById(id)
-
     /**
      * F1.6 (Wave C): soft removal — the row (and everything attached to it)
      * survives for the Undo window; the UI's snackbar undo calls [restoreBook].

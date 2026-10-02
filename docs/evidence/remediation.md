@@ -1087,3 +1087,25 @@ alarms there): it is written `false` everywhere and read nowhere.
 **Known gaps.** RP-045 will still add the D9 numbering ADR as ADR-004
 (numbering now has a deliberate gap: 002, 003, 005). AlarmManager migration
 remains an open future owner decision, not scheduled.
+
+### RP-023 — dead members removal (LOW) — DONE 2026-10-02
+
+**Grep audit first** (all 8 claimed members, src only, `build/` excluded):
+
+| Member | Verdict |
+|---|---|
+| `BookImporter.formatOf` (private) | DEAD — declaration only; import decisions use `FileSniffer`. **Removed**, plus the now-orphaned `java.util.Locale` import (`Mappers.formatOf` is a different, live function — kept). |
+| `AnnotationDao.countBefore` | DEAD — superseded by RP-008's unfiltered numbering (`countBeforeAll` is live at `AnnotationRepository:101` and kept). **Removed** with its `@Query`. |
+| `BookRepository.delete` | DEAD — no callers anywhere (soft-delete + `removeBookCompletely` are the real paths). **Removed**; `bookDao.deleteById` stays (used by `removeBookCompletely`). |
+| `FileStore.deleteQuietly` | DEAD — declaration only. **Removed**. |
+| `Converters.longListToJson` | DEAD — registered `@TypeConverter`, but no entity has a `List<Long>` field and the KSP-generated `ReadFlowDatabase_Impl` never references it. Its pair `jsonToLongList` is equally unreferenced, so the whole `Converters` class + `@TypeConverters(...)` registration were removed with it (grep-verified dead pair; zero schema impact — converters do not affect schema unless a field uses them). |
+| `enabledOnce` (repo + dao) | **NOT dead** — both layers are live since RP-012 (`ReminderChainRepairer.rescheduleAll`, `ReminderRescheduleReceiver`). Kept; the plan row reflects audit-time state. |
+| `lastNanos` | **Absent** — no declaration exists anywhere. Nothing to do. |
+| `BookDao.count` | DEAD — only caller was `DaoTest` line 90. **Removed**; test now asserts `db.backupDao().allBooks().size` (same intent, no dead production API kept alive by a test). |
+
+**Commands + results**
+- Full gate (4-module command, see RP-022) → `BUILD SUCCESSFUL`,
+  `tests=315 failures=0` (core:model 166, core:data 122, settings 23,
+  goals 4) — deletion introduced no regressions, lint clean.
+- Not done in this phase: `countBeforeAll` and `pendingIndex` were verified
+  live and kept; `BookRepository.deleteById` path unchanged.

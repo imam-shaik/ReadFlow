@@ -2,17 +2,6 @@ package com.example.readflow.data.local
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
-import androidx.room.TypeConverter
-import androidx.room.TypeConverters
-
-class Converters {
-    @TypeConverter
-    fun longListToJson(value: List<Long>): String = value.joinToString(",")
-
-    @TypeConverter
-    fun jsonToLongList(value: String): List<Long> =
-        if (value.isEmpty()) emptyList() else value.split(",").map { it.toLong() }
-}
 
 @Database(
     entities = [
@@ -29,7 +18,6 @@ class Converters {
     version = 4,
     exportSchema = true,
 )
-@TypeConverters(Converters::class)
 abstract class ReadFlowDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
     abstract fun readingPositionDao(): ReadingPositionDao

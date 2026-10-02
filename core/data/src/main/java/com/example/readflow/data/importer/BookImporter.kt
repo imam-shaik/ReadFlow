@@ -14,7 +14,6 @@ import com.example.readflow.model.IndexState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
-import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -175,18 +174,6 @@ class BookImporter @Inject constructor(
                 if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else null
             } else null
         }
-
-    private fun formatOf(name: String, mime: String?): BookFormat? {
-        // Retained for picker-side pre-filtering only; import decisions use FileSniffer.
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return when {
-            ext == "pdf" || mime == MIME_PDF -> BookFormat.PDF
-            ext == "epub" || mime == MIME_EPUB -> BookFormat.EPUB
-            ext == "docx" || mime == MIME_DOCX -> BookFormat.DOCX
-            ext == "doc" || mime == MIME_DOC -> BookFormat.DOC
-            else -> null
-        }
-    }
 
     private fun humanTitle(displayName: String): String {
         val base = displayName.substringAfterLast('/').substringBeforeLast('.')

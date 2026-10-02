@@ -87,7 +87,7 @@ class DaoTest {
 
         db.bookDao().deleteById("b1")
         assertNull(db.bookDao().getById("b1"))
-        assertEquals(1, db.bookDao().count())
+        assertEquals(1, db.backupDao().allBooks().size)
     }
 
     @Test

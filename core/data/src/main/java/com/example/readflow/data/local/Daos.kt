@@ -90,9 +90,6 @@ interface BookDao {
     )
     suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String)
 
-    @Query("SELECT COUNT(*) FROM books")
-    suspend fun count(): Int
-
     /** WS-6.3: books still awaiting metadata indexing (removed books never index). */
     @Query("SELECT * FROM books WHERE indexState = 'PENDING' AND deletedAt IS NULL ORDER BY importedAt ASC")
     suspend fun pendingIndex(): List<BookEntity>
@@ -178,12 +175,6 @@ interface AnnotationDao {
 
     @Query("SELECT * FROM annotations WHERE deletedAt IS NOT NULL AND deletedAt < :cutoff")
     suspend fun expiredSoftDeleted(cutoff: Long): List<AnnotationEntity>
-
-    @Query(
-        "SELECT COUNT(*) FROM annotations WHERE bookId = :bookId AND type = :type " +
-            "AND deletedAt IS NULL AND (sortKey < :sortKey OR (sortKey = :sortKey AND createdAt < :createdAt))",
-    )
-    suspend fun countBefore(bookId: String, type: String, sortKey: Double, createdAt: Long): Int
 
     /**
      * Issue #5: display numbers are ONE global sequence across all types, so a new
