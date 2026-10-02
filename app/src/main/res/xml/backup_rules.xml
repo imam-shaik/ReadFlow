@@ -4,10 +4,10 @@
 
   Include-list semantics (spec of <full-backup-content>): naming includes
   excludes everything else, so files/books, files/converted, files/thumbnails,
-  cache/, and any shared-prefs a library drops are out by default. The
-  explicit <exclude> entries below are defence in depth — if a future edit
-  ever adds `<include domain="file" path="."/>` back, the large/derived
-  directories still cannot ride along.
+  cache/, and any shared-prefs a library drops are out by default. Android
+  lint rejects <exclude> entries that fall outside every include (dead
+  config), so the whitelist itself is the guarantee — BackupRulesTest
+  asserts this exact include set and nothing else.
 
   Why annotation attachments stay in: annotation rows in the restored database
   point at files/annotations/* — restoring the rows without their media would
@@ -16,7 +16,7 @@
   material the audit flagged; full copies that need them go through the in-app
   backup (F13, BackupManager), not Auto Backup.
 
-  Keep <include>/<exclude> sets in sync with data_extraction_rules.xml
+  Keep include sets in sync with data_extraction_rules.xml
   (asserted by BackupRulesTest in :app).
 -->
 <full-backup-content>
@@ -26,8 +26,4 @@
     <include domain="file" path="datastore" />
     <!-- Annotation attachments the restored rows reference. -->
     <include domain="file" path="annotations" />
-
-    <exclude domain="file" path="books" />
-    <exclude domain="file" path="converted" />
-    <exclude domain="file" path="thumbnails" />
 </full-backup-content>

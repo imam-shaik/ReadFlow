@@ -57,33 +57,18 @@ class BackupRulesTest {
         "file" to "annotations",
     )
 
-    private fun forbiddenExcludes(): Set<Pair<String, String>> = setOf(
-        "file" to "books",
-        "file" to "converted",
-        "file" to "thumbnails",
-    )
-
     private fun assertRules(name: String, rules: List<Rule>) {
         val includes = rules.filter { it.tag == "include" }.map { it.domain to it.path }.toSet()
-        val excludes = rules.filter { it.tag == "exclude" }.map { it.domain to it.path }.toSet()
 
-        // DB + settings + referenced attachments — nothing else is included.
+        // DB + settings + referenced attachments — the whitelist is COMPLETE:
+        // files/books, files/converted, files/thumbnails, a wholesale
+        // `file "."`, and every other non-named path are out by construction.
         assertEquals("$name includes", expectedIncludes(), includes)
-        // Defence in depth: the bulk/derived directories are named as excludes.
-        forbiddenExcludes().forEach { excluded ->
-            assertTrue("$name excludes $excluded", excluded in excludes)
-        }
-        // No wildcard-ish include can ever smuggle files/ back in.
-        rules.filter { it.tag == "include" && it.domain == "file" }
-            .forEach { rule ->
-                assertTrue(
-                    "$name must not include file/${rule.path} wholesale",
-                    rule.path in setOf("datastore", "annotations"),
-                )
-            }
+        // Whitelist-only: Android lint rejects <exclude> entries outside every
+        // include (they are dead config), so none may exist.
         assertTrue(
-            "$name must not include the whole app root",
-            rules.none { it.tag == "include" && it.domain == "root" },
+            "$name must stay whitelist-only",
+            rules.none { it.tag == "exclude" },
         )
     }
 

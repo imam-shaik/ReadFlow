@@ -6,27 +6,19 @@
   thumbnail caches (asserted by BackupRulesTest in :app).
 
   Include-list semantics: anything not named here (files/books, files/converted,
-  files/thumbnails, cache/) is excluded by default; the explicit <exclude>
-  entries keep it that way even if an <include domain="file" path="."/> is
-  reintroduced later.
+  files/thumbnails, cache/) is excluded by default. Android lint rejects
+  <exclude> entries that fall outside every include (dead config), so this
+  exact include set is the guarantee — BackupRulesTest asserts it.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="database" path="." />
         <include domain="file" path="datastore" />
         <include domain="file" path="annotations" />
-
-        <exclude domain="file" path="books" />
-        <exclude domain="file" path="converted" />
-        <exclude domain="file" path="thumbnails" />
     </cloud-backup>
     <device-transfer>
         <include domain="database" path="." />
         <include domain="file" path="datastore" />
         <include domain="file" path="annotations" />
-
-        <exclude domain="file" path="books" />
-        <exclude domain="file" path="converted" />
-        <exclude domain="file" path="thumbnails" />
     </device-transfer>
 </data-extraction-rules>
