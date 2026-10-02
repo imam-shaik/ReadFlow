@@ -28,29 +28,59 @@ internal object PdfOutlineParser {
      *
      * @param bytes the raw PDF file bytes.
      * @param pageCount used to validate destination pages into range.
+     * @param maxObjects RP-076: objects the single pass may register before it
+     * stops — a crafted file with millions of `obj`/`endobj` pairs must not be
+     * allowed to fill the heap with bookkeeping.
+     * @param maxBytes RP-076: input refused *before* decoding. Decoding turns
+     * every byte into a UTF-16 char, so the pass costs ~2x the file size up
+     * front; this is the second line of defence behind the caller's read cap.
      */
-    fun parse(bytes: ByteArray, pageCount: Int): Result {
+    fun parse(
+        bytes: ByteArray,
+        pageCount: Int,
+        maxObjects: Int = MAX_PARSE_OBJECTS,
+        maxBytes: Int = MAX_PARSE_BYTES,
+    ): Result {
+        if (bytes.size > maxBytes) return Result(emptyList(), false)
         val latin = decodeLatin(bytes)
         val modernTrailer = latin.contains("/Type/XRef") || latin.contains("/Type /XRef")
 
         // ---- 1. one pass over all objects: bodies + page order ---------------
-        // Body per object number; the 0-based order of /Page objects is the page
-        // index the platform renderer uses (document order).
-        val bodies = HashMap<String, String>()
-        val pageOrder = HashMap<String, Int>()
+        // Retains each object's *range* rather than its text: keeping every
+        // body duplicated the whole file on top of `latin` (RP-076). Body text
+        // is materialised transiently for page/catalog detection and sliced
+        // again on demand while walking the outline chain.
+        val bodies = HashMap<Int, IntRange>()
+        val pageOrder = HashMap<Int, Int>()
         var pageIndex = 0
-        OBJECT_PATTERN.findAll(latin).forEach { match ->
-            val num = match.groupValues[OBJECT_GROUP_NUM]
+        var objects = 0
+        var catalogSeen = false
+        var outlinesRef: String? = null
+        val matches = OBJECT_PATTERN.findAll(latin).iterator()
+        while (matches.hasNext() && objects < maxObjects) {
+            val match = matches.next()
+            objects++
+            val num = match.groupValues[OBJECT_GROUP_NUM].toIntOrNull() ?: continue
             val body = match.groupValues[OBJECT_GROUP_BODY]
-            bodies[num] = body
+            match.groups[OBJECT_GROUP_BODY]?.range?.let { bodies[num] = it }
             if (body.contains("/Page") && !body.contains("/Pages")) {
                 pageOrder[num] = pageIndex++
             }
+            // RP-076: /Outlines is defined on the catalog and nowhere else, so
+            // the search is scoped to the first catalog object — a stray
+            // "/Outlines N 0 R" anywhere in the byte stream (metadata, a stream
+            // comment, a binary run) used to send the walk off into a random
+            // object.
+            if (!catalogSeen && CATALOG_PATTERN.containsMatchIn(body)) {
+                catalogSeen = true
+                outlinesRef = findRef(body, "/Outlines")
+            }
         }
 
-        // ---- 2. locate the catalog's /Outlines object and its /First ----------
-        val outlinesRef = findRef(latin, "/Outlines") ?: return Result(emptyList(), modernTrailer)
-        val outlinesBody = bodies[refObjNum(outlinesRef)]
+        // ---- 2. the catalog's /Outlines object and its /First ----------------
+        val outlineObj = outlinesRef?.let { refObjNum(it) }
+            ?: return Result(emptyList(), modernTrailer)
+        val outlinesBody = bodyText(latin, bodies[outlineObj])
             ?: return Result(emptyList(), modernTrailer)
         val firstRef = findRef(outlinesBody, "/First") ?: return Result(emptyList(), modernTrailer)
 
@@ -60,16 +90,21 @@ internal object PdfOutlineParser {
         var cursorRef: String? = firstRef
         while (cursorRef != null && visited < MAX_OUTLINE_ITEMS) {
             visited++
-            val body = bodies[refObjNum(cursorRef)] ?: break
-            val title = parseTitle(body)
-            val destPage = parseDestPage(body, pageOrder, pageCount)
+            val itemBody = bodyText(latin, bodies[refObjNum(cursorRef) ?: break]) ?: break
+            val title = parseTitle(itemBody)
+            val destPage = parseDestPage(itemBody, pageOrder, pageCount)
             if (title != null && destPage != null) {
                 entries += OutlineEntry(title, destPage)
             }
-            cursorRef = findRef(body, "/Next")
+            cursorRef = findRef(itemBody, "/Next")
         }
         return Result(entries, modernTrailer)
     }
+
+    /** Object body text from [latin] for [range]; null when the object is unknown. */
+    private fun bodyText(latin: String, range: IntRange?): String? =
+        if (range == null || range.first !in 0..latin.length || range.last >= latin.length) null
+        else latin.substring(range)
 
     // ---- internals -----------------------------------------------------------
 
@@ -81,6 +116,12 @@ internal object PdfOutlineParser {
     /** `/A << … /D [12 0 R …] … >>` action destination (issue #9 form). */
     private val ACTION_DEST_PATTERN =
         Regex("/A\\s*<<[\\s\\S]{0,$MAX_ACTION_BODY_CHARS}?/D\\s*\\[?\\s*(\\d+\\s+\\d+\\s+R)")
+
+    /**
+     * `/Type /Catalog` with any spacing — the only object the spec allows to
+     * name `/Outlines` (RP-076).
+     */
+    private val CATALOG_PATTERN = Regex("/Type\\s*/Catalog")
 
     /**
      * ISO 8859-1 maps every byte to a code point, so offsets stay consistent
@@ -97,8 +138,8 @@ internal object PdfOutlineParser {
         return match.groupValues[1].replace(WHITESPACE_RUN, " ").trim()
     }
 
-    /** "12 0 R" → "12". */
-    private fun refObjNum(ref: String): String = ref.trim().split(WHITESPACE_RUN).first()
+    /** "12 0 R" → 12; null when the reference is not a plain object number. */
+    private fun refObjNum(ref: String): Int? = ref.trim().split(WHITESPACE_RUN).first().toIntOrNull()
 
     /**
      * /Title (…) — literal string with PDF escapes decoded. The pattern consumes
@@ -158,11 +199,11 @@ internal object PdfOutlineParser {
      *   such book report "no table of contents" (issue #9).
      * The reference must be a page object, validated via [pageOrder].
      */
-    private fun parseDestPage(body: String, pageOrder: Map<String, Int>, pageCount: Int): Int? {
+    private fun parseDestPage(body: String, pageOrder: Map<Int, Int>, pageCount: Int): Int? {
         val destRef = Regex("/Dest\\s*\\[?\\s*(\\d+\\s+\\d+\\s+R)").find(body)?.groupValues?.get(1)
             ?: ACTION_DEST_PATTERN.find(body)?.groupValues?.get(1)
             ?: return null
-        val pageObjNum = refObjNum(destRef)
+        val pageObjNum = refObjNum(destRef) ?: return null
         return pageOrder[pageObjNum]?.takeIf { it < pageCount }
     }
 
@@ -170,6 +211,22 @@ internal object PdfOutlineParser {
 
     /** A pathological outline must not stall the pass (10 000-entry books). */
     const val MAX_OUTLINE_ITEMS = 10_000
+
+    /**
+     * Objects the single pass may register before it stops (RP-076). Bookkeeping
+     * per object is small but unbounded without a cap, so a crafted file built
+     * from millions of `obj`/`endobj` pairs would otherwise fill the heap before
+     * any outline was found.
+     */
+    const val MAX_PARSE_OBJECTS = 200_000
+
+    /**
+     * Input refused before decoding (RP-076). `decodeLatin` turns every byte
+     * into a UTF-16 char, so one pass costs roughly twice the file size up
+     * front; this is the second line of defence behind the caller's
+     * `OUTLINE_READ_MAX_BYTES` read cap.
+     */
+    const val MAX_PARSE_BYTES = OUTLINE_READ_MAX_BYTES
 
     /** Titles longer than this are treated as corrupt rather than trusted. */
     const val MAX_TITLE_CHARS = 500

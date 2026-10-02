@@ -147,4 +147,57 @@ class PdfOutlineParserTest {
         val result = PdfOutlineParser.parse(bytes, pageCount = 1)
         assertTrue(result.entries.isEmpty())
     }
+
+    // ---- RP-076: catalog-scoped /Outlines + parse caps ----------------------
+
+    @Test
+    fun `an outlines string outside the catalog is ignored`() {
+        val bytes = pdf(
+            "<< /Type /Catalog >>", // 1 — declares no /Outlines
+            "<< /Type /Outlines /First 3 0 R >>", // 2 — orphan
+            "<< /Title (Real) /Dest 4 0 R >>", // 3
+            "<< /Type /Page >>", // 4
+            "<< /Type /Metadata /Outlines 2 0 R >>", // 5 — decoy elsewhere
+        )
+        val result = PdfOutlineParser.parse(bytes, pageCount = 1)
+        assertTrue("a stray /Outlines must not be walked", result.entries.isEmpty())
+    }
+
+    @Test
+    fun `the catalogs own outlines wins over an earlier decoy`() {
+        val bytes = pdf(
+            "<< /Type /Metadata >>", // 1
+            "<< /Outlines 3 0 R >>", // 2 — decoy, appears first in the byte stream
+            "<< /Type /Catalog /Outlines 4 0 R >>", // 3 — the real catalog
+            "<< /Type /Outlines /First 5 0 R >>", // 4 — the real outline root
+            "<< /Title (Real) /Dest 6 0 R >>", // 5
+            "<< /Type /Page >>", // 6
+        )
+        val result = PdfOutlineParser.parse(bytes, pageCount = 1)
+        assertEquals(listOf("Real"), result.entries.map { it.title })
+    }
+
+    @Test
+    fun `input above the byte cap is refused before decoding`() {
+        val result = PdfOutlineParser.parse(ByteArray(64), pageCount = 1, maxBytes = 16)
+        assertTrue(result.entries.isEmpty())
+    }
+
+    @Test
+    fun `the object pass stops at the cap`() {
+        val bytes = pdf(
+            "<< /Type /Catalog /Outlines 2 0 R >>", // 1
+            "<< /Type /Outlines /First 3 0 R >>", // 2
+            "<< /Title (One) /Dest 4 0 R >>", // 3
+            "<< /Type /Page >>", // 4
+        )
+        assertEquals(
+            listOf("One"),
+            PdfOutlineParser.parse(bytes, pageCount = 1).entries.map { it.title },
+        )
+        // Cap hit after object 1: the catalog is seen, the outline root is not.
+        assertTrue(
+            PdfOutlineParser.parse(bytes, pageCount = 1, maxObjects = 1).entries.isEmpty(),
+        )
+    }
 }
