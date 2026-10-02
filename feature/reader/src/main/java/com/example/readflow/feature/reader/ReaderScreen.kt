@@ -256,10 +256,32 @@ fun ReaderScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     var externalLinkToConfirm by remember { mutableStateOf<String?>(null) }
 
-    // D14: flush the debounced position write when the reader leaves composition.
-    DisposableEffect(Unit) {
-        onDispose { viewModel.flushPosition() }
+    // D14/RP-103: the debounced write is forced the moment the reader is
+    // backgrounded (ON_PAUSE/ON_STOP) — waiting for the next tick would lose up
+    // to PERSIST_MAX_INTERVAL_MS to process death — and the position another
+    // surface moved meanwhile (RP-105) is re-read on the way back (ON_RESUME).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP,
+                -> viewModel.flushPosition()
+
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> viewModel.onExternalPositionChanged()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.flushPosition()
+        }
     }
+
+    // RP-105 entry race: the speed screen reads the saved position as soon as it
+    // opens, so the reader's own write must be on disk before it navigates.
+    val entryScope = rememberCoroutineScope()
 
     val loadingLabel = stringResource(ReaderR.string.reader_loading)
     when (val current = state) {
@@ -284,7 +306,12 @@ fun ReaderScreen(
             onNextPage = viewModel::nextPage,
             onGoToPage = viewModel::goToPage,
             onOpenAnnotations = { onOpenAnnotations(viewModel.bookId) },
-            onSpeedRead = { onSpeedRead(viewModel.bookId) },
+            onSpeedRead = {
+                entryScope.launch {
+                    viewModel.flushPositionNow()
+                    onSpeedRead(viewModel.bookId)
+                }
+            },
             onKeyEvent = viewModel::onKeyEvent,
             onUserActivity = viewModel::onUserActivity,
             renderPage = viewModel::renderPage,

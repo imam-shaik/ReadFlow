@@ -7,10 +7,12 @@ import android.view.KeyEvent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.LocationJson
+import com.example.readflow.data.repository.SavedPosition
 import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
@@ -35,7 +37,10 @@ import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -44,6 +49,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -123,9 +129,23 @@ class ReaderViewModel @Inject constructor(
     private val sessionRecorder: SessionRecorder,
     private val settingsRepository: SettingsRepository,
     private val fileStore: com.example.readflow.data.files.FileStore,
+    /** RP-104: writes that must outlive this scope (position flush on teardown). */
+    @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
+
+    /**
+     * RP-107: every reader launch runs under this handler — a background failure
+     * is logged (never delivered to the default handler, which would crash the
+     * process) and the UI keeps the last good state instead of white-screening.
+     */
+    private val safeHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w(LOG_TAG, "reader coroutine failed", throwable)
+    }
+
+    /** RP-107: one-shot guard so a double tap on Retry can't open two sessions. */
+    private var openingJob: Job? = null
 
     private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -172,8 +192,19 @@ class ReaderViewModel @Inject constructor(
 
     private var uniqueTracker: UniquePages.Tracker = UniquePages.Tracker()
 
-    /** F6: the furthest page reached this session (persisted as max(saved, current)). */
+    /**
+     * F6: the furthest page reached — **1-based** (same base as
+     * `ProgressSnapshot.currentPage`; `ReadingLocation.Pdf.page` is 0-based and
+     * must be converted before it is compared here). Seeded from the stored
+     * value on open and never lowered (RP-106).
+     */
     private var furthestPage: Int = 0
+
+    /**
+     * RP-105: epoch millis of the last position write this session made — a
+     * returning reader adopts a saved position only when it is newer.
+     */
+    private var lastPersistAtEpochMs: Long = 0L
 
     /** F4/N6: EPUB sessions expose an engine-owned reader surface; PDF does not. */
     val readerHost: ReaderFragmentHost? get() = session?.readerFragmentHost
@@ -220,7 +251,7 @@ class ReaderViewModel @Inject constructor(
      */
     fun onPdfWordTap(page: Int, normX: Float, normY: Float) {
         val s = session ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             val coarse = runCatching { s.wordAt(page, normX, normY) }.getOrNull()
                 ?: return@launch
             // Audit gap fix: refine the anchor with glyph-accurate search bounds
@@ -258,12 +289,12 @@ class ReaderViewModel @Inject constructor(
      */
     fun onHighlightColorPicked(color: Int) {
         _lastHighlightColor.value = color
-        viewModelScope.launch { runCatching { settingsRepository.setLastHighlightColor(color) } }
+        viewModelScope.launch(context = safeHandler) { runCatching { settingsRepository.setLastHighlightColor(color) } }
     }
 
     /** Removes a highlight directly from the page overlay path (soft, undoable). */
     fun deleteHighlightById(id: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             annotationRepository.softDelete(id)
             session?.removeHighlight(id)
         }
@@ -313,7 +344,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Issue #9 (eraser): soft-deletes the drawing annotation holding [stroke]. */
     fun eraseStroke(page: Int, stroke: InkStroke) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             val target = annotationRepository.observe(bookId, AnnotationType.IMAGE).first()
                 .firstOrNull { annotation ->
                     runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
@@ -325,7 +356,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Issue #9: erase everything drawn on [page] (one-tap cleanup). */
     fun clearInkOnPage(page: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             annotationRepository.observe(bookId, AnnotationType.IMAGE).first()
                 .filter { annotation ->
                     runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
@@ -348,7 +379,7 @@ class ReaderViewModel @Inject constructor(
         if (flat.size < DRAW_MIN_POINTS) return
         val s = session ?: return
         if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             try {
                 val minX = flat.minOf { it.x }
                 val maxX = flat.maxOf { it.x }
@@ -399,7 +430,7 @@ class ReaderViewModel @Inject constructor(
     fun exportAnnotatedPdf(destination: android.net.Uri) {
         val s = session ?: return
         if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             var failed = false
             try {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -462,7 +493,7 @@ class ReaderViewModel @Inject constructor(
     fun saveAreaCrop(page: Int, rect: NormRect) {
         val s = session ?: return
         if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             try {
                 val bitmap = s.renderRegion(page, rect, CROP_RENDER_SCALE)
                 if (bitmap != null) {
@@ -503,7 +534,7 @@ class ReaderViewModel @Inject constructor(
             _captureInFlight.value = false
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             try {
                 val l = (rect.l.coerceIn(0f, 1f) * snapshot.width).toInt()
                     .coerceIn(0, (snapshot.width - 1).coerceAtLeast(0))
@@ -569,7 +600,7 @@ class ReaderViewModel @Inject constructor(
     fun attachImage(uri: android.net.Uri) {
         val s = session ?: return
         if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             try {
                 val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { decodeDownscaled(uri) }.getOrNull()
@@ -633,7 +664,7 @@ class ReaderViewModel @Inject constructor(
         val location = s.currentLocation()
         val key = anchorKeyOf(location)
         val snapshot = s.progress.value
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             val existing = bookmarks.value.firstOrNull { it.label == key }
             if (existing != null) {
                 annotationRepository.softDelete(existing.id)
@@ -658,7 +689,7 @@ class ReaderViewModel @Inject constructor(
         val s = session ?: return
         val location = s.currentLocation()
         val snapshot = s.progress.value
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             annotationRepository.create(
                 bookId = bookId,
                 type = AnnotationType.NOTE,
@@ -674,7 +705,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Re-applies every persisted highlight of this book to the fresh session. */
     private fun restoreHighlights(s: DocumentSession) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             runCatching {
                 annotationRepository.observeAllTypes(bookId).first()
                     .filter { it.type == AnnotationType.HIGHLIGHT && it.deletedAt == null }
@@ -702,7 +733,7 @@ class ReaderViewModel @Inject constructor(
      */
     fun createHighlight(color: Int) {
         val s = session ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             val wordSelection = _pdfWordSelection.value
             val location: ReadingLocation
             val anchorJson: String
@@ -736,7 +767,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Deletes a highlight: row (soft, undoable) + decoration removal. */
     fun deleteHighlight(annotation: Annotation) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             annotationRepository.softDelete(annotation.id)
             session?.removeHighlight(annotation.id)
         }
@@ -765,7 +796,7 @@ class ReaderViewModel @Inject constructor(
             _searchResults.value = emptyList()
             return
         }
-        searchJob = viewModelScope.launch {
+        searchJob = viewModelScope.launch(context = safeHandler) {
             val hits = runCatching { s.search(query) }.getOrDefault(emptyList())
             _searchResults.value = hits
             // Issue #8: land on the first hit's page so the on-page markers are
@@ -798,7 +829,7 @@ class ReaderViewModel @Inject constructor(
     /** Jump to a search hit / TOC entry — both carry a ReadingLocation. */
     fun goToLocation(location: ReadingLocation) {
         val s = session ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             s.goTo(location)
             val snapshot = s.progress.value
             furthestPage = maxOf(furthestPage, snapshot.currentPage)
@@ -826,7 +857,7 @@ class ReaderViewModel @Inject constructor(
         if (now - lastScrollPublishAt >= SCROLL_PUBLISH_MIN_INTERVAL_MS) {
             publishScrollPosition(target)
         } else {
-            scrollTrailingJob = viewModelScope.launch {
+            scrollTrailingJob = viewModelScope.launch(context = safeHandler) {
                 delay(SCROLL_PUBLISH_MIN_INTERVAL_MS - (now - lastScrollPublishAt))
                 publishScrollPosition(target)
             }
@@ -840,7 +871,7 @@ class ReaderViewModel @Inject constructor(
         if (location.yFraction == yFraction) return
         lastScrollPublishAt = SystemClock.elapsedRealtime()
         val updated = location.copy(yFraction = yFraction)
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             s.goTo(updated)
             schedulePersist(s, updated)
         }
@@ -881,7 +912,7 @@ class ReaderViewModel @Inject constructor(
     init {
         // Issue #3: the remembered highlight colour is available before open()
         // finishes so the first highlight already uses the last-picked colour.
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             runCatching { settingsRepository.settings.first() }.onSuccess { settings ->
                 _lastHighlightColor.value = settings.lastHighlightColor
             }
@@ -890,8 +921,11 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun open(password: String? = null) {
+        // RP-107: one open at a time — a retry double-tap supersedes the first
+        // attempt instead of racing it for `session`.
+        openingJob?.cancel()
         _state.value = ReaderUiState.Loading
-        viewModelScope.launch {
+        openingJob = viewModelScope.launch(context = safeHandler) {
             val book = bookRepository.get(bookId)
             if (book == null) {
                 _state.value = ReaderUiState.Error(AppError.NotFound().userMessage, retryable = false)
@@ -901,6 +935,12 @@ class ReaderViewModel @Inject constructor(
             val result = engineFactory.open(book, password = password)
             result.fold(
                 onSuccess = { s ->
+                    if (!isActive) {
+                        // Superseded while opening — close the session we just
+                        // built so the renderer/WebView never leaks (RP-107).
+                        s.close()
+                        return@launch
+                    }
                     session?.close()
                     session = s
                     // D.2: the user's typography rides with the session (reflow engines
@@ -912,12 +952,14 @@ class ReaderViewModel @Inject constructor(
                     sessionRecorder.reportWordsPerPage(book.totalWords, book.totalPages)
                     estimatedWpm = sessionRecorder.rollingWpm()
                     flushJob?.cancel()
-                    flushJob = viewModelScope.launch {
+                    flushJob = viewModelScope.launch(context = safeHandler) {
                         while (true) {
                             delay(SessionRecorder.AUTO_FLUSH_INTERVAL_MS)
                             sessionRecorder.flush()
                         }
                     }
+                    // RP-106: seed the session's monotonic max from the stored value.
+                    furthestPage = maxOf(furthestPage, bookRepository.savedFurthestPage(bookId))
                     val saved = bookRepository.savedLocation(bookId)
                     if (saved != null) {
                         runCatching { s.goTo(saved) }
@@ -932,7 +974,7 @@ class ReaderViewModel @Inject constructor(
                         }
                     }
                     progressJob?.cancel()
-                    progressJob = viewModelScope.launch {
+                    progressJob = viewModelScope.launch(context = safeHandler) {
                         s.progress.collect { snapshot ->
                             val ready = _state.value as? ReaderUiState.Ready
                             _state.value = ReaderUiState.Ready(
@@ -981,7 +1023,7 @@ class ReaderViewModel @Inject constructor(
 
     /** F6: re-samples the rolling median at the coarse [onUserActivity] cadence. */
     private fun refreshPaceEstimate() {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             estimatedWpm = sessionRecorder.rollingWpm()
             (_state.value as? ReaderUiState.Ready)?.let { ready ->
                 _state.value = ready.copy(estimatedWpm = estimatedWpm)
@@ -989,40 +1031,101 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun previousPage() = step(-1)
-
-    fun nextPage() = step(+1)
-
-    private fun step(delta: Int) {
-        val s = session ?: return
-        val location = s.currentLocation() as? ReadingLocation.Pdf ?: return
-        val target = location.page + delta
-        val totalPages = s.progress.value.totalPages
-        if (target < 0 || totalPages <= 0 || target >= totalPages) return
-        navigateTo(location.copy(page = target, yFraction = 0f))
+    fun previousPage() {
+        step(-1)
     }
 
-    /** WS-7.2 go-to-page: range validation lives here, the UI shows the dialog. */
+    fun nextPage() {
+        step(+1)
+    }
+
+    /**
+     * RP-108 (F5): format-neutral page turn — PDF pages are this renderer's own
+     * units, reflow pages are the engine's derived pages (`locationForPage`).
+     *
+     * @return true when the engine was actually asked to show another page, so
+     * volume keys only consume the press they used (a refused turn — book ends,
+     * no resolved positions — leaves the key to the system).
+     */
+    private fun step(delta: Int): Boolean {
+        val s = session ?: return false
+        val totalPages = s.progress.value.totalPages
+        return when (val current = s.currentLocation()) {
+            is ReadingLocation.Pdf -> {
+                val target = current.page + delta
+                if (target < 0 || totalPages <= 0 || target >= totalPages) {
+                    false
+                } else {
+                    navigateTo(current.copy(page = target, yFraction = 0f))
+                    true
+                }
+            }
+            is ReadingLocation.Reflow -> {
+                val target = (s.progress.value.currentPage - 1) + delta
+                if (totalPages <= 0 || target < 0 || target >= totalPages) {
+                    false
+                } else {
+                    val destination = s.locationForPage(target) ?: return false
+                    navigateTo(destination)
+                    true
+                }
+            }
+        }
+    }
+
+    /**
+     * WS-7.2 go-to-page: range validation lives here, the UI shows the dialog.
+     * Both formats are served — an EPUB jump carries a locator (RP-108), never
+     * a fabricated PDF page.
+     */
     fun goToPage(page1Based: Int) {
         val s = session ?: return
         val totalPages = s.progress.value.totalPages
-        val clamped = page1Based.coerceIn(1, totalPages.coerceAtLeast(1)) - 1
-        val location = (s.currentLocation() as? ReadingLocation.Pdf) ?: ReadingLocation.Pdf(0)
-        navigateTo(location.copy(page = clamped, yFraction = 0f))
+        val target = page1Based.coerceIn(1, totalPages.coerceAtLeast(1)) - 1
+        when (val current = s.currentLocation()) {
+            is ReadingLocation.Pdf ->
+                navigateTo(current.copy(page = target, yFraction = 0f))
+            is ReadingLocation.Reflow -> {
+                if (totalPages <= 0) return
+                val destination = s.locationForPage(target.coerceIn(0, totalPages - 1))
+                    ?: return
+                navigateTo(destination)
+            }
+        }
     }
 
-    private fun navigateTo(location: ReadingLocation.Pdf) {
+    /**
+     * Issues a page navigation in whatever units the format has. Bookkeeping
+     * that used to assume `ReadingLocation.Pdf` (furthest page, unique pages,
+     * forward/back) now runs off the derived page index, so an EPUB turn is
+     * counted and persisted exactly like a PDF turn.
+     */
+    private fun navigateTo(location: ReadingLocation) {
         val s = session ?: return
         val now = System.currentTimeMillis()
-        val forward = location.page > ((s.currentLocation() as? ReadingLocation.Pdf)?.page ?: 0)
+        val totalPages = s.progress.value.totalPages
+        val currentIndex = when (val current = s.currentLocation()) {
+            is ReadingLocation.Pdf -> current.page
+            is ReadingLocation.Reflow -> s.progress.value.currentPage - 1
+        }
+        val targetIndex = when (location) {
+            is ReadingLocation.Pdf -> location.page
+            is ReadingLocation.Reflow ->
+                if (totalPages > 0) {
+                    (location.totalProgression * totalPages).toInt().coerceIn(0, totalPages - 1)
+                } else {
+                    s.progress.value.currentPage - 1
+                }
+        }
+        val forward = targetIndex > currentIndex
         resetScrollTracking()
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             s.goTo(location)
-            furthestPage = maxOf(furthestPage, location.page + 1)
+            furthestPage = maxOf(furthestPage, targetIndex + 1)
             schedulePersist(s, location)
             sessionRecorder.pageAdvanced()
             // WS-13.7: forward navigation off a page credits it when shown long enough.
-            uniqueTracker = uniqueTracker.onPageShown(location.page, now, forward = forward)
+            uniqueTracker = uniqueTracker.onPageShown(targetIndex, now, forward = forward)
             sessionRecorder.reportUniquePages(uniqueTracker.count)
         }
     }
@@ -1035,39 +1138,73 @@ class ReaderViewModel @Inject constructor(
      */
     private fun schedulePersist(session: DocumentSession, location: ReadingLocation) {
         persistJob?.cancel()
-        persistJob = viewModelScope.launch {
+        persistJob = viewModelScope.launch(context = safeHandler) {
             val sinceLastWrite = SystemClock.elapsedRealtime() - lastPersistAt
             if (sinceLastWrite < PERSIST_MAX_INTERVAL_MS) delay(PERSIST_DEBOUNCE_MS)
-            persistLocation(session, location)
-            lastPersistAt = SystemClock.elapsedRealtime()
+            val snapshot = session.progress.value
+            persistPosition(location, snapshot.currentPage, snapshot.fraction)
         }
     }
 
-    /** Flush on lifecycle stop (D14) — called from the composable via DisposableEffect. */
-    fun flushPosition() {
+    /**
+     * D14/RP-103: flushes the debounced position write plus the session
+     * counters immediately. Awaiting form, so callers that must observe the
+     * write (lifecycle pause/stop, speed-read entry) can run it to completion;
+     * [flushPosition] is the fire-and-forget wrapper used by the UI.
+     */
+    suspend fun flushPositionNow() {
         val s = session ?: return
-        val location = s.currentLocation()
-        viewModelScope.launch {
-            persistJob?.cancel()
-            persistLocation(s, location)
-            lastPersistAt = SystemClock.elapsedRealtime()
-            // Credit the trailing page so the last read page is not lost.
-            uniqueTracker = uniqueTracker.flush(System.currentTimeMillis())
-            sessionRecorder.reportUniquePages(uniqueTracker.count)
-            sessionRecorder.flush()
+        persistJob?.cancel()
+        persistJob = null
+        val snapshot = s.progress.value
+        persistPosition(s.currentLocation(), snapshot.currentPage, snapshot.fraction)
+        // Credit the trailing page so the last read page is not lost.
+        uniqueTracker = uniqueTracker.flush(System.currentTimeMillis())
+        sessionRecorder.reportUniquePages(uniqueTracker.count)
+        sessionRecorder.flush()
+    }
+
+    /**
+     * RP-103: forced flush on lifecycle pause/stop and when the reader leaves
+     * composition — a debounced write must never wait for the next tick that
+     * process death (D14) would otherwise skip.
+     */
+    fun flushPosition() {
+        if (session == null) return
+        viewModelScope.launch(context = safeHandler) { flushPositionNow() }
+    }
+
+    /**
+     * RP-105: adopts the stored position when another surface (speed reading)
+     * wrote it after this session's own last write. Runs on ON_RESUME, so the
+     * reader lands back within ±1 sentence of where the speed run stopped
+     * instead of re-asserting its stale in-memory position.
+     */
+    fun onExternalPositionChanged() {
+        val s = session ?: return
+        viewModelScope.launch(context = safeHandler) {
+            val saved: SavedPosition = bookRepository.savedPosition(bookId) ?: return@launch
+            if (saved.updatedAt <= lastPersistAtEpochMs) return@launch
+            if (saved.location == s.currentLocation()) return@launch
+            s.goTo(saved.location)
+            resetScrollTracking()
+            val snapshot = s.progress.value
+            furthestPage = maxOf(furthestPage, snapshot.currentPage)
         }
     }
 
-    private suspend fun persistLocation(session: DocumentSession, location: ReadingLocation) {
-        val snapshot = session.progress.value
+    private suspend fun persistPosition(location: ReadingLocation, currentPage: Int, fraction: Float) {
+        val now = System.currentTimeMillis()
         bookRepository.savePosition(
             bookId = bookId,
             location = LocationJson(Mappers.locationToJson(location)),
-            currentPage = snapshot.currentPage,
-            fraction = snapshot.fraction,
-            furthestPage = maxOf(this.furthestPage, snapshot.currentPage),
-            now = System.currentTimeMillis(),
+            currentPage = currentPage,
+            fraction = fraction,
+            furthestPage = maxOf(furthestPage, currentPage),
+            now = now,
         )
+        lastPersistAt = SystemClock.elapsedRealtime()
+        lastPersistAtEpochMs = now
     }
 
     private fun snapshotProgressOf(s: DocumentSession) = s.progress.value
@@ -1088,17 +1225,18 @@ class ReaderViewModel @Inject constructor(
         return when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN ->
                 if (settings.volumeKeyTurn) {
-                    if (settings.leftHanded) nextPage() else previousPage()
-                    onUserActivity()
-                    true
+                    // RP-108: only a turn that actually happened consumes the press.
+                    val turned = if (settings.leftHanded) step(+1) else step(-1)
+                    if (turned) onUserActivity()
+                    turned
                 } else {
                     false // setting off: let the system handle volume normally
                 }
             KeyEvent.KEYCODE_VOLUME_UP ->
                 if (settings.volumeKeyTurn) {
-                    if (settings.leftHanded) previousPage() else nextPage()
-                    onUserActivity()
-                    true
+                    val turned = if (settings.leftHanded) step(-1) else step(+1)
+                    if (turned) onUserActivity()
+                    turned
                 } else {
                     false
                 }
@@ -1120,7 +1258,7 @@ class ReaderViewModel @Inject constructor(
 
     /** D.2: live typography change from the settings screen (next open / current session). */
     fun setTypography(values: com.example.readflow.document.TypographyValues) {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             val repo = settingsRepository
             repo.setTypeFontFamily(values.fontFamily)
             repo.setTypeFontSizePercent(values.fontSizePercent)
@@ -1143,18 +1281,42 @@ class ReaderViewModel @Inject constructor(
             reduceMotion = reduceMotion,
         )
 
+    /**
+     * RP-104: teardown persists the position even though [viewModelScope] is
+     * already cancelled. The values the session still owns are captured on this
+     * (main) call, the session is closed, and the write + session-row settle
+     * run on the application scope under `NonCancellable` — a back-navigation
+     * can no longer drop the last page read (D14).
+     */
     override fun onCleared() {
+        openingJob?.cancel()
         flushJob?.cancel()
         progressJob?.cancel()
         persistJob?.cancel()
         scrollTrailingJob?.cancel()
-        sessionRecorder.stopAsync()
-        session?.close()
+        val s = session
+        val location = s?.currentLocation()
+        val snapshot = s?.progress?.value
         session = null
+        s?.close()
         pageCache.clear()
+        if (location != null && snapshot != null) {
+            appScope.launch(NonCancellable + safeHandler) {
+                persistPosition(location, snapshot.currentPage, snapshot.fraction)
+                // Credit the trailing page, then settle the session row itself.
+                uniqueTracker = uniqueTracker.flush(System.currentTimeMillis())
+                sessionRecorder.reportUniquePages(uniqueTracker.count)
+                sessionRecorder.stop()
+            }
+        } else {
+            sessionRecorder.stopAsync()
+        }
     }
 
     companion object {
+        /** RP-107: log tag for reader coroutine failures (never shown to the user). */
+        private const val LOG_TAG = "ReadFlowReader"
+
         private val FULL_PAGE = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
 
         /** D14 debounce for position writes. */
