@@ -1552,9 +1552,9 @@ concurrent RP-069/071 DOCX work and are untouched by Wave B.
 
 ---
 
-## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
+## Wave D � `feature:reader` + `feature:speedread` (RP-103�144)
 
-### RP-103 � no forced flush on ON_PAUSE/ON_STOP (D14) � DONE 2026-10-02
+### RP-103 � no forced flush on ON_PAUSE/ON_STOP (D14) � DONE 2026-10-02
 
 **Finding.** The reader's ~1 s debounce and 15 s max interval lived only inside
 `viewModelScope`; nothing flushed on lifecycle stop, so up to one write window
@@ -1568,13 +1568,13 @@ debounce-cancel + immediate write; `flushPositionNow()` is the awaiting form
 used by the speed-read entry (RP-105).
 
 **Test evidence.** `ReaderPositionPersistenceTest.flushPosition_writesCurrentPageImmediately`
-� a `goToPage(42)` whose debounce is frozen on the test scheduler writes
+� a `goToPage(42)` whose debounce is frozen on the test scheduler writes
 `currentPage = 42` only after the forced flush.
 
 **Commands + results.** `.\gradlew.bat :feature:reader:testDebugUnitTest` ?
 BUILD SUCCESSFUL (19 tests / 0 failures at the end of RP-108).
 
-### RP-104 � flush cancellable, `onCleared` did not flush � DONE 2026-10-02
+### RP-104 � flush cancellable, `onCleared` did not flush � DONE 2026-10-02
 
 **Finding.** Back-navigation cancels `viewModelScope` first, so the pending
 persist (and `SessionRecorder.stopAsync()`) died with it.
@@ -1586,9 +1586,9 @@ the fire-and-forget `stopAsync()`). New `@ApplicationScope private val
 appScope: CoroutineScope` constructor dependency.
 
 **Test evidence.** `ReaderPositionPersistenceTest.onCleared_writesPendingPositionAfterScopeDeath`
-� `ViewModelStore.clear()` then a 5 s await for the row.
+� `ViewModelStore.clear()` then a 5 s await for the row.
 
-### RP-105 � speed exit-position not wired end-to-end � DONE 2026-10-02
+### RP-105 � speed exit-position not wired end-to-end � DONE 2026-10-02
 
 **Finding.** Three separate breaks: the speed screen did not flush on back,
 the reader never re-read the foreign (speed) write, and the reader's entry into
@@ -1610,7 +1610,7 @@ speed read navigated before its own write reached disk.
 * `ReaderPositionPersistenceTest.onExternalPositionChanged_adoptsANewerForeignWrite`
   / `..._ignoresAnOlderOrOwnWrite`.
 
-### RP-106 � `furthestPage` could regress; 0/1-based mix � DONE 2026-10-02
+### RP-106 � `furthestPage` could regress; 0/1-based mix � DONE 2026-10-02
 
 **Finding.** `savePosition` overwrote `furthestPage` with the incoming value, so
 a jump backwards rewrote it; page bases were mixed between call sites.
@@ -1623,23 +1623,23 @@ Documented as 1-based throughout `ReaderViewModel`.
 **Test evidence.** `ReaderPositionPersistenceTest.furthestPage_neverRegresses_belowTheStoredValue`
 (+ the repository behaviour it exercises).
 
-### RP-107 � no exception handlers on VM launches � DONE 2026-10-02
+### RP-107 � no exception handlers on VM launches � DONE 2026-10-02
 
 **Finding.** ~25 `viewModelScope.launch { }` sites with no handler: a single
 engine/Room failure reached the default handler and killed the process.
 
-**Fix.** One `safeHandler` (`CoroutineExceptionHandler` ? `Log.w(LOG_TAG, �)`)
+**Fix.** One `safeHandler` (`CoroutineExceptionHandler` ? `Log.w(LOG_TAG, �)`)
 attached to every reader launch (`launch(context = safeHandler)`), the same in
 `SpeedViewModel`, plus `openingJob` so a double-tapped Retry supersedes instead
 of stacking sessions and closes a superseded session (`s.close()` when
 `!isActive`).
 
-**Test evidence.** `ReaderFailureMatrixTest` � 6 cases: IO failure ? retryable
+**Test evidence.** `ReaderFailureMatrixTest` � 6 cases: IO failure ? retryable
 error, password failure ? prompt not retry, unknown throwable ? generic message,
 failed open ? retried to Ready with one session, double open ? first session
 closed, background `goTo` failure contained with the reader still usable.
 
-### RP-108 � PDF-only `goToPage`/volume on reflow � DONE 2026-10-02
+### RP-108 � PDF-only `goToPage`/volume on reflow � DONE 2026-10-02
 
 **Finding.** `step`, `goToPage` and the volume keys cast `currentLocation()` to
 `ReadingLocation.Pdf`. On an EPUB, `goToPage` fabricated `Pdf(0)` (silently
@@ -1647,7 +1647,7 @@ dropped by the reflow engine) while still counting a page advance and writing a
 PDF page number, and the volume key returned `true` having turned nothing.
 
 **Fix.**
-* `DocumentSession.locationForPage(pageIndex): ReadingLocation? = null` � the
+* `DocumentSession.locationForPage(pageIndex): ReadingLocation? = null` � the
   format-neutral page primitive (default keeps every engine source-compatible).
 * `EpubSession.locationForPage` ? `positionsList[pageIndex]` (Readium
   positions, the same list `ProgressMath.reflowSnapshot` derives
@@ -1657,7 +1657,7 @@ PDF page number, and the volume key returned `true` having turned nothing.
   pages, forward flag, persist) off the derived page index.
 * `onKeyEvent` consumes a volume press only when a page actually turned.
 
-**Test evidence.** `ReaderFormatNavigationTest` � 7 cases: PDF `goToPage(42)` ?
+**Test evidence.** `ReaderFormatNavigationTest` � 7 cases: PDF `goToPage(42)` ?
 `Pdf(41)` (regression), PDF refused at page 1 ? key not consumed, EPUB
 `goToPage(3)` ? position 2 with no PDF location ever sent, EPUB jump persisted
 as a reflow location (`currentPage = 3`), EPUB next/previous by one derived
@@ -1667,19 +1667,221 @@ page, EPUB volume key turns + reports consumed, EPUB with no resolved positions
 **Commands + results.** `.\gradlew.bat assembleDebug testDebugUnitTest lint`
 ? BUILD FAILED **only** on `:core:data:testDebugUnitTest`
 (`GoalRepositoryTest.edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied`
-at `GoalRepositoryTest.kt:222`) � concurrent Wave B work, untouched here � and a
+at `GoalRepositoryTest.kt:222`) � concurrent Wave B work, untouched here � and a
 transient `:document:reflow:lintAnalyzeDebug` failure that passes on its own.
 Reader/speed suites green: `:feature:reader:testDebugUnitTest` 19/19,
 `:feature:speedread:testDebugUnitTest` 4/4.
 
-**Known gaps (Wave D still open).** RP-109�141, RP-143/144 are TODO. RP-142's
+**Known gaps (Wave D still open).** RP-109�141, RP-143/144 are TODO. RP-142's
 two halves are in (format-correct speed start via `?: s.currentLocation()`, and
 the reader flush before speed-read entry) and tested by
 `SpeedExitPositionTest.opensAtTheEngineStart_whenTheBookWasNeverOpened`.
 
 **Cross-session notes.** This wave was built while a second session was editing
 `GoalEngine`/`GoalRepository` (RP-034/035) and the DOCX stack (RP-069/071) in
-the same tree. Repeated `FileSystemException: � classes.jar is being used by
+the same tree. Repeated `FileSystemException: � classes.jar is being used by
 another process` during gate runs was cleared with `.\gradlew.bat --stop`
 (daemon kept stale classpath handles); the `GoalRepositoryTest` failure above is
 theirs, not Wave D's. Nothing outside the listed files was touched.
+
+---
+
+## Wave C — `document/*` (RP-066 … RP-102)
+
+### RP-066 — outline parse borrowed the renderer descriptor by reflection — DONE 2026-10-02
+
+**Finding.** `PdfOutlineParser` reached for a `mFd` field on `PdfRenderer` via
+reflection. No supported API exposes it, so the lookup always failed — and the
+failure was swallowed by the same `runCatching` that wrapped `gotoLinkToc`, so
+the goto-link fallback was skipped exactly when the raw scan failed.
+
+**Fix.** `readOutlineToc(file, renderer)` owns its reads: `rawScanToc` goes
+through `readOutlineBytes(file)` (bounded by `OUTLINE_READ_MAX_BYTES` = 16 MB,
+RP-076's read cap), and `resolveOutlineToc(rawScan, gotoLink)` runs the two
+sources behind **independent** `runCatching`. `PfdAccess` / `getPfd` / `pfdOf`
+deleted — grep in `document/pdf` = 0 hits.
+
+**Test evidence.** `PdfOutlineTocTest` (7): raw throws → goto still consulted;
+goto throws → raw result stands; both throw → honest empty TOC; byte cap;
+empty/oversized file. pdf suite 28/28.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:pdf:lintDebug` → BUILD SUCCESSFUL. Commit `59ce69d`.
+
+### RP-067 — password errors surfaced as "file unreadable" — DONE 2026-10-02
+
+**Finding.** `PdfRenderer`/`PdfRendererPreV` report "needs a password" and
+"wrong password" as `SecurityException`. The factory mapped both to
+`AppError.Io`, so password retry was unreachable; the unsupported path also
+claimed the device "needs Android 15", which is false (the extension-13 backport
+opens passwords on API 31–34).
+
+**Fix.** `PdfCapabilities.passwordCapable()` +
+`passwordErrorFor(password, passwordCapable)` → `PasswordRequired` /
+`WrongPassword` / `Unsupported`; `PASSWORD_UNSUPPORTED_MESSAGE` is now the
+neutral "This Android version can't open password-protected PDFs.".
+`openRenderer` selects the `LoadParams` constructor on API 35+ and
+`openPreVRenderer` on the extension-13 backport (verified: `PdfRendererPreV`
+exists in the 31–37 jars, "Added in API level 35 Also in S Extensions 13").
+
+**Test evidence.** `PdfPasswordErrorTest` (4) pins the mapping and asserts the
+Android-15 claim is gone.
+
+**Commands + results.** pdf suite 28/28 + lint green. Commit `7cdad06`.
+
+### RP-068 — tap hit text lost the last character — DONE 2026-10-02
+
+**Finding.** `wordBoxAt` used `substring(first, last)` and placed the right edge
+at `last * charWidth`, so the final glyph of every word was dropped from both
+the returned text and the drawn box.
+
+**Fix.** `substring(first, last + 1)` and right edge `(last + 1) * charWidth`;
+the word/`WordBox` helpers were lifted to top-level internals
+(`wordBoxAt`, `wordRangeAt`) so they can be tested directly.
+
+**Test evidence / mutation.** New `PdfWordBoxTest` (8): inclusive bounds, word
+edges, whitespace hits, CJK run, empty text. Mutation → 6 failures; reverted →
+green.
+
+**Commands + results.** pdf suite 28/28 + lint green. Commit `79cc41b`.
+
+### RP-069 — unbounded ZIP reads and unbounded body growth in DOCX — DONE 2026-10-02
+
+**Finding.** `extract()` read whole zip entries into memory and `DocxConverter`
+grew `body` without limit, so a crafted DOCX could exhaust heap on import.
+
+**Fix.** `SafeZipReader.openEntryBounded(zip, name, runningTotal)` enforces
+64 MB/entry and 200 MB total through a `CappedEntryStream`; `extract()` deleted.
+`DocxConverter.spend()` charges every append against `MAX_BODY_CHARS` (8 MiB)
+and throws the typed `DocxConverterException(CONTENT_LIMIT_MESSAGE)`, which
+`DocxEngineFactory.convertTo()` maps to `AppError.Corrupt` (temp files use
+`TMP_SUFFIX`).
+
+**Test evidence / mutation.** The cap tests were re-targeted at the real
+production path (**RP-090**): they drive `DocxConverter` + `EpubPackager` +
+`DocxEngineFactory.convertTo`, not an internal helper. Mutation →
+`14 tests completed, 1 failed`; reverted → green.
+
+**Commands + results.** `:document:reflow:testDebugUnitTest` green. Commit
+`bdabd09`. *Note:* that commit also carries `DocumentEngine.kt` /
+`ReflowEngine.kt` edits from the concurrent Wave B session — staged with the
+directory by accident; all later commits stage explicit file paths only.
+
+### RP-070 — DOCX headings had no anchors and the EPUB nav had no links — DONE 2026-10-02
+
+**Finding.** Headings were emitted as bare `<h1>` with no `id`, and
+`EpubPackager.buildNav` emitted one flat list of escaped titles with no
+`href`. A reader tapping a nav entry went nowhere, and heading text was
+double-escaped (`stripTags` kept `&amp;`, `escape()` made it `&amp;amp;`).
+
+**Fix.** `DocxConverter.Output.headings: List<Heading(id, level, title)>` with
+`id = "sec-N"`; `rawHeadingTitle` = `unescape(stripTags(value))` (`&amp;`
+replaced last). `EpubPackager.navTree(headings)` builds a forest from the
+heading levels (stack of shallower ancestors) and emits nested
+`<ol><li><a href="chapter.xhtml#id">`. `CONVERTER_VERSION` bumped `"1"` →
+`"2"` so D5's cache cannot serve pre-anchor HTML; `CHAPTER_FILE` is a named
+constant (nav hrefs are relative to `OEBPS/nav.xhtml`).
+
+**Test evidence.** `DocxConverterTest` +5: unique anchors, raw heading title
+(`Tom & Jerry bold`), nav→anchor hrefs, nav nesting, and a **Readium TOC
+round-trip** through the production open path (`AssetRetriever` +
+`DefaultPublicationParser` + `PublicationOpener`) asserting
+`publication.tableOfContents` has 2 entries with `#sec-1`/`#sec-2` hrefs.
+Mutation: nav links replaced by plain text → 3 of 19 failed; reverted → green.
+
+**Commands + results.** `:document:reflow:testDebugUnitTest` 19/19, reflow +
+pdf lint green. Commit `e73529e`.
+
+### RP-071 — highlights restored before the navigator attached were dropped — DONE 2026-10-02
+
+**Finding.** `applyHighlight` / `removeHighlight` / `restoreHighlights` all did
+`navigator ?: return`, and `ReflowReaderFragment` called `attachNavigator`
+after `onViewCreated`. `ReaderViewModel` restores persisted highlights the
+moment the session opens, so on process death every highlight silently
+disappeared until the next change.
+
+**Fix.** `HighlightBuffer` holds the declared decorations as authoritative
+state: `attach(sink)` replays the current set then streams every later change;
+`detach()` stops the stream. `applyHighlight` resolves the locator, buffers the
+decoration and returns `true` with no navigator; `restoreHighlights` buffers;
+`close()` detaches. The decoration-tap listener is likewise stored
+(`@Volatile decorationListener`) and registered on whichever of
+listener/navigator arrives second, guarded so it is never registered twice.
+`attachNavigator` became `suspend`; the fragment launches it on
+`viewLifecycleOwner.lifecycleScope` so prefs, listener and the replay all wire
+before `onViewCreated` returns.
+
+**Test evidence / mutation.** New `ReflowHighlightRestoreTest` (6): buffer
+before attach → declared on attach; live changes stream; removal before and
+after attach; `close()` stops the push; plus a session-level case that applies,
+restores, removes and closes with no navigator ever attached. Mutation (restore
+the `navigator ?: return` early-out **and** drop the replay from `attach`) →
+`25 tests completed, 6 failed`; reverted → green.
+
+**Commands + results.** `:document:reflow:testDebugUnitTest` 25/25, reflow +
+pdf lint green. Commit `e0a6c2c`.
+
+### RP-072 — table cells were escaped twice — DONE 2026-10-02
+
+**Finding.** `emitTable` ran `escape(cell)` over cell text that `TAG_TEXT` had
+already escaped, so `&` rendered as `&amp;amp;`, `<` as `&amp;lt;` and `'` as
+`&amp;#39;`. The heading half of the same defect (escaped heading text
+re-escaped by `EpubPackager`) was fixed in RP-070.
+
+**Fix.** `emitTable` appends `cell` directly — it already carries exactly one
+escaping pass plus literal markup (`<br/>`, run formatting, internal links).
+All other `escape()` call sites audited: `EpubPackager` escapes only raw input
+(book title, raw heading titles), `DocxConverter` escapes only `TAG_TEXT` output
+and the raw `w:anchor` attribute.
+
+**Test evidence / mutation.** Red first: new `table cells are escaped exactly
+once` and `unicode survives tables and headings unchanged` both failed on the
+old code (`27 tests completed, 2 failed`) — the `<th>` assertion was the exact
+double-escaped string. After the fix → 21/21 in `DocxConverterTest`.
+
+**Commands + results.** `:document:reflow:testDebugUnitTest` 27/27,
+reflow + pdf lint green. Commit `2d538e7`.
+
+### RP-073 — zero-page PDF crashed `coerceIn(0, -1)` — DONE 2026-10-02
+
+**Finding.** `PdfSession` clamps every page access with
+`page.coerceIn(0, pageCount - 1)`. A renderer reporting 0 pages makes that an
+empty range and the stdlib throws "Cannot coerce value to an empty range", so a
+malformed/empty PDF crashed the reader instead of failing.
+
+**Fix.** New `requirePages(pageCount)` throws `AppError.Corrupt()` when
+`<= 0`; `PdfEngineFactory.open()` calls it immediately after `openRenderer`,
+before the outline scan. The throw happens inside the factory's `try`, so the
+descriptor is still closed and `recoverCatching` re-emits the typed `AppError`.
+
+**Test evidence / mutation.** New `PdfPageCountTest` (4): zero and negative
+counts rejected as `Corrupt`; positive counts pass through; `pageCountOf` on an
+unknown handle returns 0 (the value the guard eats). Red first: the test file
+did not compile (`Unresolved reference 'requirePages'`), then green.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:pdf:lintDebug` → BUILD SUCCESSFUL, pdf 32/32. Commit `bdf6456`.
+
+### RP-074 — `pageTextCache` was mutated without a lock — DONE 2026-10-02
+
+**Finding.** The cache was a bare access-ordered `LinkedHashMap`.
+`searchPage` wrote to it while holding the session's `rendererMutex`, but
+`pageText` read and wrote it from IO coroutines with no lock — and an
+access-ordered map relinks on **every** `get`, so racing readers could corrupt
+the list (a cycle hangs the reader, a torn write returns the wrong page).
+
+**Fix.** Extracted `PageTextCache`: the map plus `get`/`put`/`getOrPut`/`size`
+each behind one dedicated `synchronized` lock, keeping the LRU bound
+(`TEXT_CACHE_MAX_ENTRIES` = 64) and access ordering. `pageText` releases the
+cache lock **before** it calls `extractPageText` (which needs `rendererMutex`),
+so the two locks can never form a cycle — documented in the class KDoc.
+
+**Test evidence.** New `PdfPageTextCacheTest` (3): 8 threads × 500 iterations
+with a `CyclicBarrier` must compute each page exactly once and never store a
+foreign page's text; `put`/`get` round-trip; eviction at the bound.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:pdf:lintDebug` → BUILD SUCCESSFUL, pdf 35/35. Commit `06a52ea`.
+*Known limitation:* the red for this issue is a compile failure (the type did
+not exist yet); a live race cannot be reproduced deterministically without
+risking a hang in the Gradle daemon shared with the concurrent Wave B session.
