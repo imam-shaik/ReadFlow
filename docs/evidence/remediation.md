@@ -708,3 +708,56 @@ VM error mapping (dialog already stale by then; same pre-RP-014 loss window
 was only *masked* by the in-memory copy). `BackupPreview.settings`
 (`SettingsBackup`, ~1KB) stays inline — intentionally, it's tiny and shown in
 the dialog.
+
+### RP-015 — removeBookCompletely: N3 guard + one transaction (MED) — DONE 2026-10-01
+
+**Finding (red-verified, two defects).**
+1. **Unguarded deletes**: `java.io.File(path).delete()` followed whatever the
+   rows said — annotation `mediaPath`, `storedPath`, `coverPath`,
+   `readablePath` could point at *anything* (the user's original picked file
+   among them, N3). Red: `removeBookCompletely_neverDeletesFilesOutsideAppPrivateStorage`
+   failed with `outside stored file must survive (N3)` — the delete followed
+   a temp-dir path out of app-private storage.
+2. **No transaction**: the five row deletions (annotations, position,
+   sessions, book) ran as independent statements — a crash mid-way left
+   orphan sessions/positions behind a deleted book.
+
+**Fix**
+- `FileStore.deleteOwned(path): Boolean` — shared canonical-path guard
+  (filesDir root, same rule RP-011 established): false when the canonical
+  path escapes app-private storage. `BackupManager.deleteOwnedFiles` now
+  delegates to it (single source for the N3 deletion rule).
+- `BookRepository` injects `ReadFlowDatabase` + `FileStore`; all row
+  deletions move inside `database.withTransaction { … }` (same
+  `androidx.room.withTransaction` seam as BackupManager). Media paths are
+  collected **before** the rows go, files deleted **after** the commit — a
+  rollback can never leave surviving rows pointing at already-deleted files.
+- Construction sites updated (`BookRepositoryCollectionsTest`,
+  `GoalDetailViewModelTest`); Hilt graph picks up the two new params
+  (`app:assembleDebug` proves it).
+
+**Test evidence** (CollectionsTest, now 9 tests)
+- Guard test: book row pointing at two outside files + one owned cover;
+  outside files survive, owned cover deleted, row gone. Red pre-fix (above).
+- Atomicity test: `ThrowingSessionDao` (interface delegation + override)
+  fails `deleteForBook` → exception propagates AND book+annotation+position
+  all survive (rollback) — proves one transaction.
+- Mutations: (M1) guard line removed in `FileStore.deleteOwned` → exactly the
+  guard test fails; (M2) `database.withTransaction` → `run` (no atomicity) →
+  exactly the atomicity test fails. Both restored → 9/9.
+
+**Commands + results**
+- `--tests "*BookRepositoryCollectionsTest*"`: red `tests=8 failures=1`
+  (`outside stored file must survive (N3)`) → after fix + new test:
+  `tests=9 failures=0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=139 failures=0` (goals added because its
+  test constructs BookRepository).
+
+**Known gaps.** File deletion happens after commit; a crash between commit
+and file delete orphans files (sweepable by StorageSweeper semantics, never
+user data loss) — chosen deliberately over rows-referencing-gone-files.
+`AnnotationPurgeWorker` already guards its media delete with its own stricter
+annotationsDir-canonical check (§7.3) — untouched by this phase.

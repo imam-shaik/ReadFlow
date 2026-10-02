@@ -118,6 +118,20 @@ class FileStore @Inject constructor(
         if (file?.exists() == true) runCatching { file.delete() }
     }
 
+    /**
+     * N3 guard (shared by purge [RP-015] and REPLACE restore [RP-011]): deletes
+     * a file ONLY when its canonical path lies inside app-private filesDir —
+     * DB rows can point anywhere (the user's original picked file included),
+     * deletion must never follow them outside. Returns true if the file was
+     * inside the root and is now gone.
+     */
+    fun deleteOwned(path: String): Boolean {
+        val root = runCatching { context.filesDir.canonicalFile.path }.getOrNull() ?: return false
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return false
+        if (!file.path.startsWith(root + File.separator)) return false
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
     fun freeSpaceBytes(): Long = context.filesDir.usableSpace
 
     companion object {

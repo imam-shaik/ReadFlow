@@ -322,17 +322,12 @@ class BackupManager @Inject constructor(
 
     /**
      * RP-011: deletes files whose rows a REPLACE purge orphaned. Two guards:
-     * the set already excludes everything a restored row references, and only
-     * canonical paths inside app-private filesDir are followed (N3 — a row can
-     * point anywhere, deletion must not).
+     * the set already excludes everything a restored row references, and
+     * [FileStore.deleteOwned] only follows canonical paths inside app-private
+     * filesDir (N3 — a row can point anywhere, deletion must not).
      */
     private fun deleteOwnedFiles(paths: Collection<String>) {
-        if (paths.isEmpty()) return
-        val root = runCatching { context.filesDir.canonicalFile.path }.getOrNull() ?: return
-        paths.forEach { path ->
-            val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return@forEach
-            if (file.path.startsWith(root + File.separator)) runCatching { file.delete() }
-        }
+        paths.forEach { fileStore.deleteOwned(it) }
     }
 
     private fun appVersion(): String? =

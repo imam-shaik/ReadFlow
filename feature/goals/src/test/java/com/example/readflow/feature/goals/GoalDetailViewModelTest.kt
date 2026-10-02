@@ -124,6 +124,8 @@ class GoalDetailViewModelTest {
                 db.annotationDao(),
                 db.sessionDao(),
                 db.collectionDao(),
+                db,
+                com.example.readflow.data.files.FileStore(ApplicationProvider.getApplicationContext<Context>()),
             ),
             dailyStatDao = db.dailyStatDao(),
         )

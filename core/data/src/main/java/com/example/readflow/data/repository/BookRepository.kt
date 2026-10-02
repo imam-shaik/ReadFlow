@@ -1,11 +1,14 @@
 package com.example.readflow.data.repository
 
+import androidx.room.withTransaction
+import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.BookDao
 import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReadingPositionEntity
+import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.local.SessionDao
 import com.example.readflow.data.local.CollectionBookCrossRef
 import com.example.readflow.data.local.CollectionDao
@@ -39,6 +42,8 @@ class BookRepository @Inject constructor(
     private val annotationDao: AnnotationDao,
     private val sessionDao: SessionDao,
     private val collectionDao: CollectionDao,
+    private val database: ReadFlowDatabase,
+    private val fileStore: FileStore,
 ) {
     fun observeLibrary(): Flow<List<Book>> =
         combine(bookDao.observeAll(), positionDao.observeAll()) { books, positions ->
@@ -125,21 +130,31 @@ class BookRepository @Inject constructor(
      * annotations (and their media files) go too — "keep notes archive" leaves the
      * rows in place (they are scoped by bookId and never resurface in the UI).
      * Never touches the user's original picked file (N3).
+     *
+     * RP-015: all row deletions run in ONE Room transaction (a crash can no
+     * longer leave orphan sessions/positions behind a deleted book), and every
+     * file delete goes through [FileStore.deleteOwned] — canonical path must
+     * stay inside app-private filesDir, rows pointing elsewhere are ignored.
+     * Files are deleted only AFTER the transaction commits: a rollback must
+     * never leave surviving rows referencing files we already removed.
      */
     suspend fun removeBookCompletely(id: String, deleteNotes: Boolean, storedPath: String?, coverPath: String?, readablePath: String?) {
-        if (deleteNotes) {
-            // Media files first (paths come from the rows), then all rows at once.
-            annotationDao.forBook(id).forEach { annotation ->
-                annotation.mediaPath?.let { path -> runCatching { java.io.File(path).delete() } }
-            }
-            annotationDao.purgeForBook(id)
+        // Collect before the rows go (rows are the source of truth for what existed).
+        val mediaPaths = if (deleteNotes) {
+            annotationDao.forBook(id).mapNotNull { it.mediaPath }
+        } else {
+            emptyList()
         }
-        positionDao.delete(id)
-        sessionDao.deleteForBook(id)
-        bookDao.deleteById(id)
-        // Files last: the DB row is the source of truth for what existed.
+        database.withTransaction {
+            if (deleteNotes) annotationDao.purgeForBook(id)
+            positionDao.delete(id)
+            sessionDao.deleteForBook(id)
+            bookDao.deleteById(id)
+        }
+        // Files last, guarded (N3) — the transaction already committed.
+        mediaPaths.forEach { path -> fileStore.deleteOwned(path) }
         listOfNotNull(storedPath, coverPath, readablePath).forEach { path ->
-            runCatching { java.io.File(path).delete() }
+            fileStore.deleteOwned(path)
         }
     }
 
