@@ -205,6 +205,9 @@ class ReminderWorker @AssistedInject constructor(
             pagesReadSinceStart = GoalEngine.deltaPages(currentPage, goal.startPage),
             minutesPerPage = wordsPerPage / ReadingPace.WPM_DEFAULT,
             todayTargetMet = todayTargetMet,
+            // RP-042 (ADR-003): settled pauses moved the finish line, so the
+            // pages quoted in the body are the target a paused goal still has.
+            pausedDays = goal.pausedDays,
         )
         val dailyTarget = calculation.dailyTargetPages
         val minutes = calculation.dailyMinutes

@@ -110,6 +110,14 @@ class GoalDetailViewModel @Inject constructor(
             pagesReadSinceStart = pagesReadSinceStart,
             minutesPerPage = minutesPerPage,
             todayTargetMet = todayTargetMet,
+            // RP-042 (ADR-003): the plan must move with the pause, the same
+            // inputs GoalEngine.pace already receives on the list screen.
+            pausedDays = goal.pausedDays,
+            pausedOn = goal.pausedAt?.let { pausedAt ->
+                java.time.Instant.ofEpochMilli(pausedAt)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toLocalDate()
+            },
         )
         GoalDetailUiState(
             goal = goal,

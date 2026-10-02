@@ -213,6 +213,11 @@ object GoalEngine {
      * day no longer consumes reading-day budget (its pages are already out of
      * `remainingPages`). The plan line keeps the target that covered today, so
      * finishing today never makes the elapsed days look like a shortfall.
+     *
+     * RP-042 (ADR-003): [pausedDays] / [pausedOn] are the same pause inputs as
+     * [pace] — settled pauses shift the finish line out day-for-day and leave
+     * the elapsed plan, an active pause freezes the plan horizon at
+     * `pausedOn − 1`.
      */
     fun calculation(
         today: LocalDate,
@@ -226,10 +231,16 @@ object GoalEngine {
         pagesReadSinceStart: Int,
         minutesPerPage: Double,
         todayTargetMet: Boolean = false,
+        pausedDays: Int = 0,
+        pausedOn: LocalDate? = null,
     ): GoalCalculation {
-        val effectiveTargetDate = targetDate
-            // "Finish in N days" includes the start day: N-1 days after it.
+        val paused = pausedDays.coerceAtLeast(0)
+        // "Finish in N days" includes the start day: N-1 days after it.
+        val baseTargetDate = targetDate
             ?: startDay.plusDays((targetDays ?: 1).toLong().coerceAtLeast(1) - 1)
+        // RP-042 (ADR-003): pause shifts the finish line out day-for-day, so the
+        // daily target a paused goal started with survives the break.
+        val effectiveTargetDate = baseTargetDate.plusDays(paused.toLong())
 
         // The window always starts at today (or the start day, before it begins).
         val fromDay = if (today.isAfter(startDay)) today else startDay
@@ -265,7 +276,13 @@ object GoalEngine {
         val daysSinceStart = ChronoUnit.DAYS.between(startDay, today).toInt().coerceAtLeast(0)
 
         // Linear plan over selected days since start vs pages actually read.
-        val plannedDays = countMaskedDays(startDay, today, readingDaysMask)
+        // RP-042 (ADR-003): an active pause freezes the horizon at `pausedOn − 1`
+        // (the same rule as pace), and settled paused days leave the budget
+        // entirely — a break must not show up as "behind".
+        val planHorizon =
+            if (pausedOn != null && !pausedOn.isAfter(today)) pausedOn.minusDays(1) else today
+        val plannedDays = (countMaskedDays(startDay, planHorizon, readingDaysMask) - paused)
+            .coerceAtLeast(0)
         val plannedPages = if (readingDaysLeft <= 0) remainingPages else plannedDays * plannedDailyTarget
         val deltaPages = pagesReadSinceStart - plannedPages
         // RP-034 (F12.2): drift is judged against ONE day's target — being on the

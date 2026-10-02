@@ -629,4 +629,94 @@ class GoalEngineTest {
         val p = GoalEngine.pace(mondayBase, mondayBase.plusDays(1), days, 5, pausedOn = mondayBase.plusDays(9))
         assertEquals(2, p.expectedDays)
     }
+
+    // ---- RP-042: calculation is pause-aware (ADR-003 intent) ---------------
+
+    /**
+     * Pages the linear plan expected by now: [GoalCalculation.deltaPages] is
+     * `pagesReadSinceStart − plannedPages`, so the plan line is recoverable
+     * from the public result without a new field.
+     */
+    private fun plannedPages(calc: GoalCalculation): Int =
+        calc.pagesSinceStart - calc.deltaPages
+
+    /** 100-page, 10-day goal, every day selected, 0 pages read so far. */
+    private fun pausedCalc(
+        today: LocalDate,
+        pausedDays: Int = 0,
+        pausedOn: LocalDate? = null,
+        pagesReadSinceStart: Int = 0,
+    ): GoalCalculation = GoalEngine.calculation(
+        today = today,
+        startDay = mondayBase,
+        targetDays = 10,
+        targetDate = null,
+        readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+        currentPage = 0,
+        startPage = 0,
+        totalPages = 100,
+        pagesReadSinceStart = pagesReadSinceStart,
+        minutesPerPage = 2.0,
+        pausedDays = pausedDays,
+        pausedOn = pausedOn,
+    )
+
+    @Test
+    fun calculation_pausedDays_shiftTheFinishLineDayForDay() {
+        // Day 5 of a 10-day goal: 5 reading days are left unpaused.
+        val plain = pausedCalc(today = mondayBase.plusDays(4))
+        // ADR-003 freeze-and-shift: five paused days move the finish line out
+        // day-for-day, so five more reading days appear and the daily target
+        // falls with them (100/6 → 100/11, both ceiled).
+        val paused = pausedCalc(today = mondayBase.plusDays(4), pausedDays = 5)
+        assertEquals(6, plain.readingDaysLeft)
+        assertEquals(plain.readingDaysLeft + 5, paused.readingDaysLeft)
+        assertEquals(17, plain.dailyTargetPages)
+        assertEquals(10, paused.dailyTargetPages)
+        // The calendar clock is untouched: pause does not rewind "days since start".
+        assertEquals(4, paused.daysSinceStart)
+    }
+
+    @Test
+    fun calculation_settledPauseDays_areNotExpectedOfTheReader() {
+        // Same day, same zero pages: unpaused the reader is 5 planned days into
+        // a plan that expected 5 × 17 = 85 pages → BEHIND. With those days
+        // recorded as paused the plan expects 0 pages yet → ON_TRACK, which is
+        // the whole point of ADR-003 option 1 (a pause must not punish).
+        val plain = pausedCalc(today = mondayBase.plusDays(4))
+        val paused = pausedCalc(today = mondayBase.plusDays(4), pausedDays = 5)
+        assertEquals(85, plannedPages(plain))
+        assertEquals(GoalProgress.BEHIND, plain.progressState)
+        assertEquals(0, plannedPages(paused))
+        assertEquals(0, paused.deltaPages)
+        assertEquals(
+            "5 settled paused days are never expected of the reader (ADR-003)",
+            GoalProgress.ON_TRACK,
+            paused.progressState,
+        )
+    }
+
+    @Test
+    fun calculation_activePause_freezesThePlanHorizon() {
+        // Paused since day 5, today is day 9 and the span is not folded yet:
+        // the plan only counts reading days before the pause, exactly like
+        // GoalEngine.pace freezes its horizon at pausedOn − 1.
+        val plain = pausedCalc(today = mondayBase.plusDays(9))
+        val frozen = pausedCalc(today = mondayBase.plusDays(9), pausedOn = mondayBase.plusDays(5))
+        assertEquals(1000, plannedPages(plain)) // 10 planned days × 100/day
+        assertEquals(500, plannedPages(frozen)) // 5 planned days — day 5 onward uncounted
+        assertEquals(
+            "the finish line only moves once the pause is settled (pausedDays)",
+            plain.readingDaysLeft,
+            frozen.readingDaysLeft,
+        )
+    }
+
+    @Test
+    fun calculation_pausedOnInFuture_isIgnored() {
+        // Clock-skew guard, mirroring pace_pausedOnFutureDate_ignored.
+        val plain = pausedCalc(today = mondayBase.plusDays(4))
+        val skewed = pausedCalc(today = mondayBase.plusDays(4), pausedOn = mondayBase.plusDays(40))
+        assertEquals(plain.deltaPages, skewed.deltaPages)
+    }
 }
