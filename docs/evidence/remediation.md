@@ -1549,3 +1549,137 @@ point = 439 tests, 2 failures â€” both in `document:reflow`
 `DocxConverterTest.table cells are escaped exactly once` and
 `unicode survives tables and headings unchanged`, which belong to the
 concurrent RP-069/071 DOCX work and are untouched by Wave B.
+
+---
+
+## Wave D — `feature:reader` + `feature:speedread` (RP-103…144)
+
+### RP-103 — no forced flush on ON_PAUSE/ON_STOP (D14) — DONE 2026-10-02
+
+**Finding.** The reader's ~1 s debounce and 15 s max interval lived only inside
+`viewModelScope`; nothing flushed on lifecycle stop, so up to one write window
+of position was lost on backgrounding.
+
+**Fix.** `ReaderScreen` replaced the `DisposableEffect(Unit)` teardown with a
+`LifecycleEventObserver`: `ON_PAUSE`/`ON_STOP` call `viewModel.flushPosition()`,
+`ON_RESUME` calls `viewModel.onExternalPositionChanged()` (RP-105), and the
+observer unregisters on dispose. `ReaderViewModel.flushPosition()` runs the
+debounce-cancel + immediate write; `flushPositionNow()` is the awaiting form
+used by the speed-read entry (RP-105).
+
+**Test evidence.** `ReaderPositionPersistenceTest.flushPosition_writesCurrentPageImmediately`
+— a `goToPage(42)` whose debounce is frozen on the test scheduler writes
+`currentPage = 42` only after the forced flush.
+
+**Commands + results.** `.\gradlew.bat :feature:reader:testDebugUnitTest` ?
+BUILD SUCCESSFUL (19 tests / 0 failures at the end of RP-108).
+
+### RP-104 — flush cancellable, `onCleared` did not flush — DONE 2026-10-02
+
+**Finding.** Back-navigation cancels `viewModelScope` first, so the pending
+persist (and `SessionRecorder.stopAsync()`) died with it.
+
+**Fix.** `onCleared()` captures location/snapshot, closes the session, then
+writes on `appScope.launch(NonCancellable + safeHandler)`: `persistPosition`,
+`uniqueTracker.flush`, `reportUniquePages`, `sessionRecorder.stop()` (instead of
+the fire-and-forget `stopAsync()`). New `@ApplicationScope private val
+appScope: CoroutineScope` constructor dependency.
+
+**Test evidence.** `ReaderPositionPersistenceTest.onCleared_writesPendingPositionAfterScopeDeath`
+— `ViewModelStore.clear()` then a 5 s await for the row.
+
+### RP-105 — speed exit-position not wired end-to-end — DONE 2026-10-02
+
+**Finding.** Three separate breaks: the speed screen did not flush on back,
+the reader never re-read the foreign (speed) write, and the reader's entry into
+speed read navigated before its own write reached disk.
+
+**Fix.**
+* `SpeedReadingScreen`: `backScope` + `flushAndGoBack` await
+  `flushExitPositionNow()` before popping; `SpeedViewModel.stop()` and
+  `onCleared()` run the same flush under `NonCancellable + safeHandler`.
+* `ReaderViewModel.onExternalPositionChanged()` adopts a saved position only
+  when `saved.updatedAt > lastPersistAtEpochMs` (so its own stale row can never
+  yank the reader backwards).
+* `ReaderScreen.onSpeedRead` awaits `flushPositionNow()` before navigating.
+
+**Test evidence.**
+* `SpeedExitPositionTest.flushExitPositionNow_persistsTheMappedStopPoint`,
+  `onCleared_persistsTheStopPoint_withADeadViewModelScope`,
+  `opensAtTheSavedLocation_whenOneExists`.
+* `ReaderPositionPersistenceTest.onExternalPositionChanged_adoptsANewerForeignWrite`
+  / `..._ignoresAnOlderOrOwnWrite`.
+
+### RP-106 — `furthestPage` could regress; 0/1-based mix — DONE 2026-10-02
+
+**Finding.** `savePosition` overwrote `furthestPage` with the incoming value, so
+a jump backwards rewrote it; page bases were mixed between call sites.
+
+**Fix.** `BookRepository.savePosition` reads the stored row and writes
+`maxOf(furthestPage, currentPage, storedFurthest)`; `savedFurthestPage(bookId)`
+added for seeding on open (`furthestPage = maxOf(furthestPage, savedFurthest)`).
+Documented as 1-based throughout `ReaderViewModel`.
+
+**Test evidence.** `ReaderPositionPersistenceTest.furthestPage_neverRegresses_belowTheStoredValue`
+(+ the repository behaviour it exercises).
+
+### RP-107 — no exception handlers on VM launches — DONE 2026-10-02
+
+**Finding.** ~25 `viewModelScope.launch { }` sites with no handler: a single
+engine/Room failure reached the default handler and killed the process.
+
+**Fix.** One `safeHandler` (`CoroutineExceptionHandler` ? `Log.w(LOG_TAG, …)`)
+attached to every reader launch (`launch(context = safeHandler)`), the same in
+`SpeedViewModel`, plus `openingJob` so a double-tapped Retry supersedes instead
+of stacking sessions and closes a superseded session (`s.close()` when
+`!isActive`).
+
+**Test evidence.** `ReaderFailureMatrixTest` — 6 cases: IO failure ? retryable
+error, password failure ? prompt not retry, unknown throwable ? generic message,
+failed open ? retried to Ready with one session, double open ? first session
+closed, background `goTo` failure contained with the reader still usable.
+
+### RP-108 — PDF-only `goToPage`/volume on reflow — DONE 2026-10-02
+
+**Finding.** `step`, `goToPage` and the volume keys cast `currentLocation()` to
+`ReadingLocation.Pdf`. On an EPUB, `goToPage` fabricated `Pdf(0)` (silently
+dropped by the reflow engine) while still counting a page advance and writing a
+PDF page number, and the volume key returned `true` having turned nothing.
+
+**Fix.**
+* `DocumentSession.locationForPage(pageIndex): ReadingLocation? = null` — the
+  format-neutral page primitive (default keeps every engine source-compatible).
+* `EpubSession.locationForPage` ? `positionsList[pageIndex]` (Readium
+  positions, the same list `ProgressMath.reflowSnapshot` derives
+  `progress.currentPage` from, so the jump lands where the counter says).
+* `ReaderViewModel.step`/`goToPage` branch on location type; `navigateTo` now
+  takes a `ReadingLocation` and does all bookkeeping (furthest page, unique
+  pages, forward flag, persist) off the derived page index.
+* `onKeyEvent` consumes a volume press only when a page actually turned.
+
+**Test evidence.** `ReaderFormatNavigationTest` — 7 cases: PDF `goToPage(42)` ?
+`Pdf(41)` (regression), PDF refused at page 1 ? key not consumed, EPUB
+`goToPage(3)` ? position 2 with no PDF location ever sent, EPUB jump persisted
+as a reflow location (`currentPage = 3`), EPUB next/previous by one derived
+page, EPUB volume key turns + reports consumed, EPUB with no resolved positions
+? refused turn, EPUB bookmark carries a reflow anchor.
+
+**Commands + results.** `.\gradlew.bat assembleDebug testDebugUnitTest lint`
+? BUILD FAILED **only** on `:core:data:testDebugUnitTest`
+(`GoalRepositoryTest.edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied`
+at `GoalRepositoryTest.kt:222`) — concurrent Wave B work, untouched here — and a
+transient `:document:reflow:lintAnalyzeDebug` failure that passes on its own.
+Reader/speed suites green: `:feature:reader:testDebugUnitTest` 19/19,
+`:feature:speedread:testDebugUnitTest` 4/4.
+
+**Known gaps (Wave D still open).** RP-109…141, RP-143/144 are TODO. RP-142's
+two halves are in (format-correct speed start via `?: s.currentLocation()`, and
+the reader flush before speed-read entry) and tested by
+`SpeedExitPositionTest.opensAtTheEngineStart_whenTheBookWasNeverOpened`.
+
+**Cross-session notes.** This wave was built while a second session was editing
+`GoalEngine`/`GoalRepository` (RP-034/035) and the DOCX stack (RP-069/071) in
+the same tree. Repeated `FileSystemException: … classes.jar is being used by
+another process` during gate runs was cleared with `.\gradlew.bat --stop`
+(daemon kept stale classpath handles); the `GoalRepositoryTest` failure above is
+theirs, not Wave D's. Nothing outside the listed files was touched.

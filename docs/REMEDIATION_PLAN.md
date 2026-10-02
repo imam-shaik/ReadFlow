@@ -141,12 +141,12 @@
 
 | # | Sev | Target | Fix | Verify | Status |
 |---|---|---|---|---|---|
-| RP-103 | BLOCKER | No forced flush on `ON_PAUSE`/`ON_STOP` (D14) | `LifecycleEventObserver` flush | stop ⇒ immediate write test | TODO |
-| RP-104 | BLOCKER | Flush cancellable; `onCleared` doesn't flush | `NonCancellable` flush in `onCleared()` | back-nav persistence test | TODO |
-| RP-105 | HIGH | Speed exit-position not wired end-to-end | Flush on back/stop; reader re-reads on resume; entry race fix | ±1 sentence integration test | TODO |
-| RP-106 | HIGH | `furthestPage` can regress; 0/1-based mix | Max vs **stored** value; single page base | repo + reopen tests | TODO |
-| RP-107 | HIGH | No exception handlers on VM launches | `CoroutineExceptionHandler`/typed results | failure-matrix test | TODO |
-| RP-108 | HIGH | PDF-only `goToPage`/bookmarks/volume on reflow | Format-neutral navigation | EPUB vs PDF matrix | TODO |
+| RP-103 | BLOCKER | No forced flush on `ON_PAUSE`/`ON_STOP` (D14) | `LifecycleEventObserver` flush | stop ⇒ immediate write test | DONE 2026-10-02 |
+| RP-104 | BLOCKER | Flush cancellable; `onCleared` doesn't flush | `NonCancellable` flush in `onCleared()` | back-nav persistence test | DONE 2026-10-02 |
+| RP-105 | HIGH | Speed exit-position not wired end-to-end | Flush on back/stop; reader re-reads on resume; entry race fix | ±1 sentence integration test | DONE 2026-10-02 |
+| RP-106 | HIGH | `furthestPage` can regress; 0/1-based mix | Max vs **stored** value; single page base | repo + reopen tests | DONE 2026-10-02 |
+| RP-107 | HIGH | No exception handlers on VM launches | `CoroutineExceptionHandler`/typed results | failure-matrix test | DONE 2026-10-02 |
+| RP-108 | HIGH | PDF-only `goToPage`/bookmarks/volume on reflow | Format-neutral navigation | EPUB vs PDF matrix | DONE 2026-10-02 |
 | RP-109 | HIGH | Selection toolbar lacks underline/strike/Note/Copy/Search/Share; `onDeleteHighlight` dead | Complete toolbar + mini-menu + selection dismiss | UI tests | TODO |
 | RP-110 | HIGH | Bottom-bar scrubber missing (component exists unused) | Wire `ScrubberWithPreview` + preview/commit/back-chip + tappable label | scrub-commit test | TODO |
 | RP-111 | MED | No 3-2-1 countdown | Countdown before play | timeline/UI test | TODO |
@@ -180,7 +180,7 @@
 | RP-139 | MED | Paged-mode swipe missing | Swipe page turn | gesture test | TODO |
 | RP-140 | MED | TOC flat/no active; ⋮ lacks "Appearance" | Nested TOC + active chapter + menu item | TOC test | TODO |
 | RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | TODO |
-| RP-142 | MED | Speed default location format-blind; entry race | Format-correct default; ordered entry | EPUB speed test | TODO |
+| RP-142 | MED | Speed default location format-blind; entry race | Format-correct default; ordered entry | EPUB speed test | DONE 2026-10-02 |
 | RP-143 | LOW | Gesture constants/polish (zone base, px threshold, `heightIn`, exhaustive `when`, focus order, cast, key debounce) | Fix batch | unit/UI tests | TODO |
 | RP-144 | LOW | Feedback polish (export snackbar, resume toast, "estimate" label, preset values, gesture hint) | Fix batch | string/UI checks | TODO |
 
