@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.data.repository.ReminderScheduler
 import com.example.readflow.model.GoalEngine
@@ -56,6 +57,8 @@ class ReminderRescheduleReceiverTest {
         injectedFlag.setBoolean(receiver, true)
         receiver.reminderDao = db.reminderDao()
         receiver.scheduler = ReminderScheduler(context)
+        // RP-026: exercise the real application scope (supervised + catch).
+        receiver.appScope = com.example.readflow.data.di.AppModule.provideApplicationScope()
     }
 
     @After
@@ -148,6 +151,34 @@ class ReminderRescheduleReceiverTest {
         receiver.onReceive(context, Intent(Intent.ACTION_TIMEZONE_CHANGED))
 
         assertTrue("timezone change must recompute the next slot", awaitScheduled("r1"))
+        settleReceiverCoroutine()
+    }
+
+    /**
+     * RP-026: a DAO failure inside the goAsync coroutine must reach the
+     * injected scope's catch handler — it must never escape to the default
+     * uncaught handler (process crash during a broadcast).
+     */
+    @Test
+    fun throwingDao_isCaughtByInjectedScope_notEscaping() {
+        val caught = mutableListOf<Throwable>()
+        receiver.appScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO +
+                kotlinx.coroutines.CoroutineExceptionHandler { _, t -> caught += t },
+        )
+        receiver.reminderDao = object : ReminderDao by db.reminderDao() {
+            override suspend fun enabledOnce(): List<ReminderEntity> =
+                throw IllegalStateException("dao down")
+        }
+
+        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline && caught.isEmpty()) Thread.sleep(50)
+        assertTrue(
+            "the DAO failure must reach the injected scope's catch handler",
+            caught.isNotEmpty(),
+        )
         settleReceiverCoroutine()
     }
 }

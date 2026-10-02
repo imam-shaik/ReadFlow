@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.repository.ReminderScheduler
 import com.example.readflow.model.GoalEngine
@@ -14,7 +15,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -29,10 +29,13 @@ class ReminderActionReceiver : BroadcastReceiver() {
 
     @Inject lateinit var scheduler: ReminderScheduler
 
+    /** RP-026: supervised application scope — failures are caught, never crash. */
+    @Inject @ApplicationScope lateinit var appScope: CoroutineScope
+
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: return
         val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        appScope.launch {
             try {
                 when (intent.action) {
                     ACTION_SNOOZE -> {
@@ -54,7 +57,8 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
-                pending.finish()
+                // null when invoked directly (tests); never null in production.
+                pending?.finish()
             }
         }
     }

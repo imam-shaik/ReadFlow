@@ -1206,3 +1206,58 @@ one `mkdirs()` if the directory is missing (fresh install only) — strictly
 better than four at injection; callers of getters are overwhelmingly IO.
 No measurement of main-thread disk stats in CI (needs StrictMode harness —
 out of plan scope).
+
+### RP-026 — receiver/app-scope failure handling (MED) — DONE 2026-10-02
+
+**Finding.** `ReminderRescheduleReceiver.onReceive` and
+`ReminderActionReceiver.onReceive` each launched their `goAsync()` work with
+a **bare `CoroutineScope(Dispatchers.IO)`** — no `SupervisorJob`, no
+`CoroutineExceptionHandler`. Any exception (Room failure, WM error) escaped
+to the default uncaught handler and crashed the app during a broadcast.
+`AppModule.provideApplicationScope` had `SupervisorJob()` but also **no
+catch**, so every consumer of `@ApplicationScope` (session flush, sweeper,
+settings backup) had the same crash-on-failure exposure.
+`ReminderActionReceiver` additionally called `pending.finish()` without a
+null guard (`ReminderRescheduleReceiver` had `pending?.finish()` since
+RP-007 — direct invocation in tests yields `goAsync() == null`).
+
+**Fix**
+- Receivers now inject `@Inject @ApplicationScope lateinit var appScope:
+  CoroutineScope` and launch into it — they get supervision + catch from the
+  single app scope; no per-broadcast scopes. `pending?.finish()` made
+  null-safe in `ReminderActionReceiver` (production path unchanged).
+- `AppModule` attaches `CoroutineExceptionHandler { _, t ->
+  Log.e(Background_TAG, "background coroutine failed", t) }`
+  (`BACKGROUND_TAG` named const, rule 13) to the provider.
+
+**Test evidence**
+- `AppModuleTest.applicationScope_isSupervised_andCatchesBackgroundFailures`
+  (new): structural `CoroutineExceptionHandler` presence + behavioral proof —
+  a throwing child is logged (`ShadowLog`) and does not cancel a sibling
+  (`survivorRan`) nor the scope.
+  - Red before fix: `catch handler required — background failure must not
+    kill the process (RP-026)`.
+- `ReminderRescheduleReceiverTest.throwingDao_isCaughtByInjectedScope_notEscaping`
+  (new): `ReminderDao` delegation override makes `enabledOnce()` throw;
+  recorder handler injected via `receiver.appScope`; asserts the failure
+  reaches the injected scope's handler. Compile-red before the field
+  existed (`Unresolved reference 'appScope'`).
+- `ReminderActionReceiverTest` (new, skip path): same throw-injection
+  pattern on `getById`; also exercises the `pending?.finish()` null guard.
+- Mutations: **M1** drop the `CoroutineExceptionHandler` from `AppModule`
+  → `AppModuleTest` red (`catch handler required …`); **M2** revert
+  reschedule receiver to a bare `CoroutineScope(Dispatchers.IO).launch` →
+  throw-injection test red (`the DAO failure must reach the injected
+  scope's catch handler`). Both restored → `failures=0`.
+
+**Commands + results**
+- `--tests "*AppModuleTest*|*ReminderRescheduleReceiverTest*|*ReminderActionReceiverTest*"`
+  → `BUILD SUCCESSFUL` (1/0, 4/0, 1/0).
+- Full gate → `BUILD SUCCESSFUL`, `tests=321 failures=0` (core:model 166,
+  core:data 128, settings 23, goals 4).
+
+**Known gaps.** `SettingsRepository:145` creates its own
+`CoroutineScope(SupervisorJob() + Dispatchers.Default)` (supervised, no
+catch) — out of this row's receiver scope; covered if a later plan row
+targets repository-owned scopes. The catch handler logs only (fire-and-
+forget work); no retry policy for failed background jobs.
