@@ -106,8 +106,20 @@ interface DocumentSession : AutoCloseable {
      */
     suspend fun coverBitmap(maxWidthPx: Int): Bitmap? = null
 
-    /** Apply a highlight decoration for the active engine; returns engine-specific token. */
-    suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean
+    /**
+     * Apply a text-marking decoration for the active engine; returns whether
+     * the engine actually rendered it. RP-109 (F9.2): [style] selects fill,
+     * underline or strike — reflow engines honour what Readium 3.3.0 can draw
+     * (highlight, underline) and honestly return false otherwise (ADR-006);
+     * PDF returns false too, because the app's own overlay draws every style.
+     */
+    suspend fun applyHighlight(
+        id: String,
+        location: ReadingLocation,
+        color: Int,
+        style: HighlightStyle = HighlightStyle.FILL,
+    ): Boolean
+
     suspend fun removeHighlight(id: String)
 
     /**
@@ -116,6 +128,14 @@ interface DocumentSession : AutoCloseable {
      * format cannot select text (scanned PDFs — honest null, edgecase §111).
      */
     suspend fun currentSelection(): ReadingLocation? = null
+
+    /**
+     * RP-109 (F9.2): the exact text of the current selection — what Copy,
+     * Share and selection search operate on — or null when the engine cannot
+     * report it (Readium's [org.readium.r2.navigator.Selection] carries only a
+     * locator and a rect, so EPUB may honestly have nothing to act on: ADR-006).
+     */
+    suspend fun selectedText(): String? = null
 
     /**
      * Issue #8: the word under a tap on a rendered page, or null when the point
@@ -162,6 +182,22 @@ interface DocumentSession : AutoCloseable {
         /** Full-page region constant shared by flatten/render callers. */
         val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
     }
+}
+
+/**
+ * RP-109 (F9.2): how a selection is marked. Neutral across engines (N6): PDF
+ * draws all three through the app's own overlay; reflow maps FILL/UNDERLINE to
+ * Readium's `Decoration.Style` and refuses STRIKE (ADR-006).
+ */
+enum class HighlightStyle {
+    /** Translucent colour block over the text (spec default). */
+    FILL,
+
+    /** Rule under the text. */
+    UNDERLINE,
+
+    /** Rule through the text. */
+    STRIKE,
 }
 
 /**
