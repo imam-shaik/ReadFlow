@@ -798,3 +798,53 @@ needing a transactional multi-statement method); other DAOs stay interfaces.
 A book deleted via `removeBookCompletely` leaves its `collection_books` refs —
 different defect, not covered by this plan row (would surface as a stale
 membership row; observeBookIds-filtered library views tolerate it).
+
+### RP-017 — refuse DB downgrade instead of wiping (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `DatabaseModule` configured
+`fallbackToDestructiveMigrationOnDowngrade()` — installing an older APK (or
+restoring a newer-install backup) silently **dropped every table** on first
+open. Red: `downgrade_refusesToOpen_andKeepsEveryRow` →
+`opening a newer schema must fail instead of wiping` — the production
+provider opened a bumped-`user_version` file without complaining.
+
+**Fix**
+- Fallback line **removed** — Room can no longer wipe on downgrade (also
+  clears the AGP deprecation warning it produced).
+- **Preflight in `provideDatabase`**: reads only `PRAGMA user_version`
+  (READONLY framework open) and refuses with an explicit message when the
+  on-disk schema is newer than this build —
+  `Can't downgrade: this library's database (schema 99) is newer than this
+  build (schema 4). Update ReadFlow to open it — your data has not been
+  modified.` Room alone would still refuse (empirically:
+  `A migration from 99 to 4 was required but not found`), but only at the
+  first query, where `LibraryViewModel`'s `.catch { emit(emptyList()) }`
+  would swallow it into a silent empty library — the preflight fails at DB
+  provisioning with a clear, greppable message instead.
+- `ReadFlowDatabase.SCHEMA_VERSION = 4` (named constant, documented as
+  "@Database(version) twin") — no magic number; `DowngradeTest` locks the two
+  together via raw `PRAGMA user_version` on a fresh DB.
+
+**Test evidence** (new `DowngradeTest`, drives `DatabaseModule.provideDatabase`
+so builder config can't drift from the graph): seeds a book → bumps
+`user_version` to 99 → refusal fires with `downgrade` + data-safety wording →
+raw SQL proves the book row untouched; also asserts `SCHEMA_VERSION` equals
+the on-disk version of a fresh DB. Mutations: (M1) preflight call dropped →
+exactly the message assertion fails (falls through to Room's dev-facing
+text); (M2') preflight dropped AND destructive fallback re-added (= original
+defect) → exactly `opening a newer schema must fail instead of wiping`.
+Both restored → green. (A third mutation — fallback re-added while preflight
+stays — passes, proving the preflight dominates the code path.)
+
+**Commands + results**
+- `--tests "*DowngradeTest*"`: red `tests=1 failures=1` → after fix `1/0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=141 failures=0`.
+
+**Known gaps.** The refusal still surfaces as a crash (there is no global
+uncaught-exception UI in scope for a MED phase) — but with a clear message
+and zero data loss; a dedicated downgrade screen would be an ADR-level UX
+addition. `SCHEMA_VERSION` must be bumped together with `@Database(version)`
+— enforced by the test, not the compiler.

@@ -40,7 +40,7 @@
 | RP-014 | MED | `BackupPreview` holds full DB JSON twice in UiState | Keep staged file path | preview test | DONE |
 | RP-015 | MED | `removeBookCompletely` unguarded `File.delete`, no `@Transaction` | Canonical app-private guard + transaction | guard test | DONE |
 | RP-016 | MED | `CollectionDao.delete` leaves `collection_books` orphans | Delete junction rows | DAO test | DONE |
-| RP-017 | MED | `fallbackToDestructiveMigrationOnDowngrade()` wipes on downgrade | Refuse-to-open + message | downgrade test | TODO |
+| RP-017 | MED | `fallbackToDestructiveMigrationOnDowngrade()` wipes on downgrade | Refuse-to-open + message | downgrade test | DONE |
 | RP-018 | MED | `IndexScheduler` drops `requestIndexing` while RUNNING | Loop/APPEND until no PENDING | scheduler test | TODO |
 | RP-019 | MED | `ImportWorker` no cancel; swallows `CancellationException` | Real cancel path; rethrow CE | worker cancel test | TODO |
 | RP-020 | MED | `GoalRepository` goal+reminder multi-write without transaction | `@Transaction` | failure-injection test | TODO |

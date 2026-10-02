@@ -47,6 +47,14 @@ abstract class ReadFlowDatabase : RoomDatabase() {
         const val NAME = "readflow.db"
 
         /**
+         * RP-017: must equal the `version` parameter of [@Database] — the
+         * downgrade preflight (DatabaseModule) compares the on-disk
+         * `PRAGMA user_version` against it before Room ever opens the file.
+         * `DowngradeTest` locks the two together.
+         */
+        const val SCHEMA_VERSION = 4
+
+        /**
          * v1 → v2 (WS-6.3): indexing progress columns on `books`. Additive
          * columns with defaults — no data moves, no back-fill needed.
          */
