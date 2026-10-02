@@ -153,7 +153,7 @@ class SpeedViewModel @Inject constructor(
                         warmup = warmupActive,
                     )
                 }
-                scheduledMs += chunk.sumOf { RsvpTimeline.delayMsFor(it, effectiveWpm) }
+                scheduledMs += RsvpTimeline.chunkDelayMs(chunk, effectiveWpm)
                 val remaining = anchorMs + scheduledMs - System.nanoTime() / NANOS_PER_MS
                 if (remaining > 0) delay(remaining)
                 step = chunkEnd

@@ -7,6 +7,11 @@ package com.example.readflow.model
  */
 object SpeedTiming {
 
+    /**
+     * Per-token punctuation classification (§6.1) — how strongly a token's
+     * trailing mark wants to pause. Playback strength is a separate, global
+     * concern: [RsvpTimeline.PauseSetting].
+     */
     enum class PauseLevel { NONE, SHORT, NORMAL, LONG }
 
     /** Spec F11.2: 50–3000 WPM (was capped at 1000 — spec violation, fixed WS-12.2). */
@@ -14,15 +19,10 @@ object SpeedTiming {
     const val MAX_WPM = 3000
     const val DEFAULT_WPM = 250
 
-    /** Multiplier applied to the base per-word delay for trailing punctuation. */
-    const val PAUSE_SHORT_FACTOR = 1.5f
-    const val PAUSE_NORMAL_FACTOR = 2.0f
-    const val PAUSE_LONG_FACTOR = 3.0f
-
     fun clampWpm(wpm: Int): Int = wpm.coerceIn(MIN_WPM, MAX_WPM)
 
-    /** Base milliseconds one word stays on screen at [wpm]. */
-    fun baseDelayMs(wpm: Int): Long = (60_000.0 / clampWpm(wpm)).toLong()
+    /** Base milliseconds one word stays on screen at [wpm] (§6.1). */
+    fun baseDelayMs(wpm: Int): Long = RsvpTimeline.baseDelayMs(wpm)
 
     fun pauseLevelFor(word: String, level: PauseLevel = PauseLevel.NORMAL): PauseLevel {
         if (level == PauseLevel.NONE) return PauseLevel.NONE
@@ -37,15 +37,22 @@ object SpeedTiming {
         }
     }
 
-    fun delayMsFor(word: String, wpm: Int, pauses: PauseLevel): Long {
-        val base = baseDelayMs(wpm)
-        return when (pauseLevelFor(word, pauses)) {
-            PauseLevel.SHORT -> (base * PAUSE_SHORT_FACTOR).toLong()
-            PauseLevel.NORMAL -> (base * PAUSE_NORMAL_FACTOR).toLong()
-            PauseLevel.LONG -> (base * PAUSE_LONG_FACTOR).toLong()
-            PauseLevel.NONE -> base
-        }
-    }
+    /**
+     * RP-035: delegates to the single §6.1 engine. [pauses] is the *off switch*
+     * for punctuation pauses — [PauseLevel.NONE] maps to
+     * [RsvpTimeline.PauseSetting.OFF], anything else to the spec's NORMAL
+     * factors. There is exactly one delay formula in the app.
+     */
+    fun delayMsFor(word: String, wpm: Int, pauses: PauseLevel): Long =
+        RsvpTimeline.delayMsFor(
+            token = word,
+            wpm = wpm,
+            pauseSetting = if (pauses == PauseLevel.NONE) {
+                RsvpTimeline.PauseSetting.OFF
+            } else {
+                RsvpTimeline.PauseSetting.NORMAL
+            },
+        )
 
     /** Split text into display tokens (whitespace tokens), preserving order. */
     fun tokenize(text: String): List<String> = text.split(Regex("\\s+"))

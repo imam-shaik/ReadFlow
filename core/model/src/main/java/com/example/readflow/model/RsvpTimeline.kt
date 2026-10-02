@@ -1,6 +1,7 @@
 package com.example.readflow.model
 
 import kotlin.math.max
+import kotlin.math.roundToLong
 
 /**
  * RSVP timing engine (spec F11, §6.1) — pure Kotlin, test-first.
@@ -21,6 +22,30 @@ object RsvpTimeline {
     const val MIN_DELAY_MS = 30L
     const val MAX_DELAY_MS = 2500L
 
+    /**
+     * §6.1 punctuation-pause strength — the exposed setting
+     * "Punctuation pauses: Off / Light / Normal / Strong".
+     */
+    enum class PauseSetting { OFF, LIGHT, NORMAL, STRONG }
+
+    /** §6.1 factors (named, rule 13): `, ; :` · `. ! ? …` · paragraph · quote/paren. */
+    const val PUNCT_CLAUSE_FACTOR = 1.4f
+    const val PUNCT_SENTENCE_FACTOR = 2.0f
+    const val PUNCT_PARAGRAPH_FACTOR = 2.8f
+    const val PUNCT_QUOTE_PAREN_FACTOR = 1.15f
+
+    /** §6.1 Light = half the deviation from 1.0; Strong = 1.5× it (ADR-006). */
+    const val LIGHT_PAUSE_SHARE = 0.5f
+    const val STRONG_PAUSE_GAIN = 1.5f
+
+    /** §6.1 long-word compensation: `1 + 0.04 × max(0, len − 7)`, capped ×1.6. */
+    const val LONG_WORD_BASE_CHARS = 7
+    const val LONG_WORD_SLOPE = 0.04f
+    const val LONG_WORD_FACTOR_CAP = 1.6f
+
+    /** §6.1 number/URL factor. */
+    const val NUMBER_FACTOR = 1.5f
+
     /** Tiered presets (F11.2) shown as chips in the speed screen. */
     enum class Preset(val wpm: Int) { BEGINNER(300), INTERMEDIATE(450), ADVANCED(650), EXPERT(900) }
 
@@ -29,43 +54,107 @@ object RsvpTimeline {
     const val WARMUP_DURATION_MS = 30_000L
 
     private const val BASE_WORD_MS_PER_MINUTE = 60_000.0
-    private const val LONG_WORD_THRESHOLD_CHARS = 8
-    private const val LONG_WORD_FACTOR = 1.3f
-    private const val NUMBER_FACTOR = 1.6f
-    private const val LONG_PAUSE_MS = 350L
-    private const val SHORT_PAUSE_MS = 120L
-    private const val SENTENCE_ENDERS = ".!?;:"
-    private const val CLAUSE_ENDERS = ",)—”'"
+    private const val URL_MARK = "://"
 
     fun clampWpm(wpm: Int): Int = wpm.coerceIn(MIN_WPM, MAX_WPM)
 
+    /** §6.1 `base = 60000 / wpm` for one word — before any factor is applied. */
+    fun baseDelayMs(wpm: Int): Long = baseMs(wpm).toLong()
+
+    private fun baseMs(wpm: Int): Double = BASE_WORD_MS_PER_MINUTE / clampWpm(wpm)
+
     /**
-     * Display delay for one token at [wpm] (§6.1 formula):
-     * base × long-word × number, plus a punctuation pause, clamped to
-     * [MIN_DELAY_MS]–[MAX_DELAY_MS]. Higher WPM can no longer *shorten* the
-     * punctuation pause below its fixed value (the old multiplicative pause
-     * collapsed at high WPM).
+     * §6.1 delay for **one** token at [wpm] — the single delay engine for the
+     * whole app (RP-035); [SpeedTiming] delegates here.
+     *
+     * ```
+     * base = 60000 / wpm
+     * delay = base × longWord × punctuation × number
+     * delay = clamp(delay, 30 ms, 2500 ms)
+     * ```
+     * The warm-up ramp is applied by passing [warmupWpm] as [wpm] — starting at
+     * 70 % of target is exactly `base × (1/0.7 → 1)` over 30 s.
+     *
+     * @param pauseSetting §6.1 "Off/Light/Normal/Strong" compression of the
+     * punctuation factor (normal = the spec values verbatim).
+     * @param paragraphEnd when the token closes a paragraph, its pause wins
+     * over the trailing-mark factor (§6.1: paragraph end ×2.8).
      */
-    fun delayMsFor(token: String, wpm: Int): Long {
-        val safeWpm = clampWpm(wpm)
-        val base = BASE_WORD_MS_PER_MINUTE / safeWpm
-        var factor = 1f
+    fun delayMsFor(
+        token: String,
+        wpm: Int,
+        pauseSetting: PauseSetting = PauseSetting.NORMAL,
+        paragraphEnd: Boolean = false,
+    ): Long {
         val trimmed = token.trim()
-        val letters = trimmed.count { it.isLetterOrDigit() }
-        if (letters >= LONG_WORD_THRESHOLD_CHARS) factor *= LONG_WORD_FACTOR
-        if (letters > 0 && trimmed.any { it.isDigit() }) factor *= NUMBER_FACTOR
-        val scaled = base * factor + pauseMsFor(trimmed)
-        return scaled.toLong().coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
+        val delay = baseMs(wpm) *
+            longWordFactor(countWordChars(trimmed)) *
+            punctuationFactor(trimmed, paragraphEnd, pauseSetting) *
+            numberFactor(trimmed)
+        return delay.roundToLong().coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
     }
 
-    private fun pauseMsFor(token: String): Long = when (val last = token.lastOrNull()) {
-        null -> 0L
-        in SENTENCE_ENDERS -> LONG_PAUSE_MS
-        in CLAUSE_ENDERS -> SHORT_PAUSE_MS
-        '…' -> LONG_PAUSE_MS
-        '—' -> SHORT_PAUSE_MS
-        else -> 0L
+    /**
+     * §6.1 delay for a **display chunk** of [tokens] shown as one step: the base
+     * scales with the word count, the long-word and number factors look at the
+     * whole chunk, and the punctuation factor comes from its last token (the one
+     * that carries the boundary mark). Empty chunks have no display step.
+     */
+    fun chunkDelayMs(
+        tokens: List<String>,
+        wpm: Int,
+        pauseSetting: PauseSetting = PauseSetting.NORMAL,
+        paragraphEnd: Boolean = false,
+    ): Long {
+        if (tokens.isEmpty()) return 0L
+        val trimmed = tokens.map { it.trim() }
+        val longest = trimmed.maxOf { countWordChars(it) }
+        val delay = baseMs(wpm) * tokens.size *
+            longWordFactor(longest) *
+            punctuationFactor(trimmed.last(), paragraphEnd, pauseSetting) *
+            numberFactor(trimmed.joinToString(" "))
+        return delay.roundToLong().coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
     }
+
+    /** §6.1 `1 + 0.04 × max(0, longestWordLen − 7)`, capped at ×1.6. */
+    fun longWordFactor(longestWordLen: Int): Float {
+        val growth = LONG_WORD_SLOPE.toDouble() * (longestWordLen - LONG_WORD_BASE_CHARS).coerceAtLeast(0)
+        return (1.0 + growth).coerceAtMost(LONG_WORD_FACTOR_CAP.toDouble()).toFloat()
+    }
+
+    /** §6.1 `numberFactor` — digits anywhere, or a URL (`://`), scale by ×1.5. */
+    fun numberFactor(text: String): Float =
+        if (text.any { it.isDigit() } || text.contains(URL_MARK)) NUMBER_FACTOR else 1f
+
+    /**
+     * §6.1 `punctuationFactor`, compressed by [pauseSetting]. `…` counts as a
+     * sentence end; an em/en dash is grouped with the clause marks.
+     */
+    fun punctuationFactor(
+        token: String,
+        paragraphEnd: Boolean,
+        pauseSetting: PauseSetting,
+    ): Float {
+        if (pauseSetting == PauseSetting.OFF) return 1f
+        val raw = when {
+            paragraphEnd -> PUNCT_PARAGRAPH_FACTOR
+            else -> when (token.lastOrNull()) {
+                ',', ';', ':', '—', '–' -> PUNCT_CLAUSE_FACTOR
+                '.', '!', '?', '…' -> PUNCT_SENTENCE_FACTOR
+                '"', '\'', '(', ')', '“', '”', '‘', '’' -> PUNCT_QUOTE_PAREN_FACTOR
+                else -> 1f
+            }
+        }
+        return when (pauseSetting) {
+            PauseSetting.OFF -> 1f // unreachable — guarded above, kept exhaustive
+            PauseSetting.LIGHT -> 1f + (raw - 1f) * LIGHT_PAUSE_SHARE
+            PauseSetting.NORMAL -> raw
+            PauseSetting.STRONG -> 1f + (raw - 1f) * STRONG_PAUSE_GAIN
+        }
+    }
+
+    /** Letters and digits only — punctuation around a word never lengthens it. */
+    private fun countWordChars(token: String): Int = token.count { it.isLetterOrDigit() }
 
     /**
      * Optimal recognition point (F11.3): index into the token whose letter is
