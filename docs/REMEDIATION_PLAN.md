@@ -61,7 +61,7 @@
 |---|---|---|---|---|---|
 | RP-031 | BLOCKER | `GoalEngine.qualifies` fixed 10-min threshold | `threshold = min(goalMinutes ?: 5, 5)` | counterexample test (7 min vs 10-goal) | DONE `08a2aeb` |
 | RP-032 | BLOCKER | `currentStreak` ignores reading-day mask | Add `daysMask`; unselected days skipped | weekday-mask test (10 not 0) | DONE `1074b24` |
-| RP-033 | BLOCKER | No `longestStreak` anywhere | Implement (+ wire in RP-193) | streak suite (month/DST/midnight) | DONE `e66e76d` (wire pending RP-193) |
+| RP-033 | BLOCKER | No `longestStreak` anywhere | Implement (+ wire in RP-193) | streak suite (month/DST/midnight) | DONE `e66e76d` (wired by RP-193) |
 | RP-034 | BLOCKER | `ON_TRACK` unreachable (`threshold 0`), plan-exact = AHEAD | Threshold = one day's target; `AHEAD(+n)/ON_TRACK/BEHIND(−n)` | four-state tests | DONE `6ab9384` |
 | RP-035 | BLOCKER | §6.1 delay formula wrong; two engines disagree | Single multiplicative engine; delegate/delete other | spec-value tests (576 ms case) | DONE `dfca8f6` |
 | RP-036 | HIGH | "today counts only if unmet" comment-only | `todayTargetMet` input | already-met AC test | DONE `d9cccd4` |
@@ -241,7 +241,7 @@
 | RP-190 | HIGH | Deep-link id unvalidated → nav crash (`%2F` hostile ids) | Validate + `Uri.encode` both directions | hostile-id no-crash test | DONE `d28098b` |
 | RP-191 | HIGH | Auto Backup includes book files/caches | DB+settings only; exclude books/converted/thumbnails | rules assertion test | DONE `33be964` + `d9d04dc` |
 | RP-192 | HIGH | N1 guard runs debug manifest only; no N2 code test | `assembleRelease` + release guard + N2 search test | CI run | DONE `982e3e7` (local release gate green; CI executes on push) |
-| RP-193 | HIGH | F10 dashboard shell | today/week/month/all-time, words, per-book, longest streak (033), heat-map, bar chart | engine + UI tests | TODO |
+| RP-193 | HIGH | F10 dashboard shell | today/week/month/all-time, words, per-book, longest streak (033), heat-map, bar chart | engine + UI tests | DONE `c5e08b2` (+ `c18cb8a` `995d8bc` `8f53aba`) |
 | RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | TODO |
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | TODO |
 | RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | TODO |

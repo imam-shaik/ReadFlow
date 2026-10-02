@@ -2009,7 +2009,7 @@ preset" (only `speedDefaultWpm`, written on exit as before).
 
 ---
 
-## Wave D — `feature:reader` + `feature:speedread` (RP-103—144)
+## Wave D — `feature:reader` + `feature:speedread` (RP-103…144)
 
 ### RP-103 — no forced flush on ON_PAUSE/ON_STOP (D14) — DONE 2026-10-02
 
@@ -2129,14 +2129,14 @@ transient `:document:reflow:lintAnalyzeDebug` failure that passes on its own.
 Reader/speed suites green: `:feature:reader:testDebugUnitTest` 19/19,
 `:feature:speedread:testDebugUnitTest` 4/4.
 
-**Known gaps (Wave D still open).** RP-109—141, RP-143/144 are TODO. RP-142's
+**Known gaps (Wave D still open).** RP-109…141, RP-143/144 are TODO. RP-142's
 two halves are in (format-correct speed start via `?: s.currentLocation()`, and
 the reader flush before speed-read entry) and tested by
 `SpeedExitPositionTest.opensAtTheEngineStart_whenTheBookWasNeverOpened`.
 
 **Cross-session notes.** This wave was built while a second session was editing
 `GoalEngine`/`GoalRepository` (RP-034/035) and the DOCX stack (RP-069/071) in
-the same tree. Repeated `FileSystemException: — classes.jar is being used by
+the same tree. Repeated `FileSystemException: … classes.jar is being used by
 another process` during gate runs was cleared with `.\gradlew.bat --stop`
 (daemon kept stale classpath handles); the `GoalRepositoryTest` failure above is
 theirs, not Wave D's. Nothing outside the listed files was touched.
@@ -2591,3 +2591,58 @@ WSL registration) → `Manifest guard OK`, exit 0; debug guard OK; scoped gate
 **Known gaps.** The GitHub Actions run itself executes on push (no local
 Actions runner) — the local `assembleRelease` + guard run is the evidence
 until then.
+
+### RP-193 — F10 stats dashboard: windows, words, per-book, streaks, heat (HIGH) — DONE 2026-10-03
+
+**Finding.** The stats panel was a bare trailing-week list: no
+today/week/month/all-time windows, no words, no per-book rollup, no longest
+streak (RP-033 built the engine but nothing rendered it), no heat map — none
+of F10's dashboard contract.
+
+**Fix.** Pure layer (`core/model`): `StatsEngine.windows(days, today)` →
+calendar today / ISO-Monday week / calendar month / all-time, minutes floored
+once from summed ms; `StatsEngine.heatCells(days, today, weeks)` →
+column-aligned grid starting the Monday of the week minus (weeks−1) weeks
+through today, intensity relative to the window max, never empty (guards
+`HeatMap`'s `check(rows >= 1)`); new `StatWindow`/`DashboardWindows`/
+`HeatCell` types. Data: `SessionDao.observeBookTotals()` (`GROUP BY bookId`:
+sessions, active ms, pages, words, avg wpm) + `BookSessionTotals`. VM:
+`statsFlow` combines all-history sessions (`ALL_HISTORY_FROM = "0000-01-01"` —
+also fixes the latent 7-day streak truncation), book totals, goals and books
+into `StatsUiState(streakDays, streakLongest, windows, heatCells, recent,
+perBook)`; titles/progress join via `books.associateBy` (`Book.progress`
+supplies page x of y — no position DAO needed). UI: `StatsContent(stats)`
+extracted from `StatsScreen` for Hilt-free testing — streak current/longest
+cards, four window cards, heat card, per-book card (progress, pages/words/min,
+wpm, sessions), trailing-7-day bars, empty state; the panel scrolls
+(`verticalScroll`). `HeatMap` sets `.height(gridHeight)` — a bare `Canvas` has
+no intrinsic size, so callers inherited a 0-height invisible map. Strings:
+quantity strings as `<plurals>` (`stats_days`, `stats_heat_*`,
+`stats_book_sessions`) so "1 day"/"1 session" are grammatical; the mixed-unit
+`stats_window_value_format` uses `tools:ignore="PluralsCandidate"` (three
+independent counts; same precedent as core/data `reminder_body_goal`);
+`stats_streak_format`/`stats_today_format` removed (grep: zero refs).
+
+**Commands + results.** Red first: 5 new `StatsEngineTest` cases failed
+pre-implementation → `core:model` **234/0** (`StatsEngineTest` 11/11).
+`DaoTest.observeBookTotals_aggregatesPerBook_...` green → `core:data`
+**135/0**. First `StatsContentTest` run 1/2 failed: `·` mojibake — a
+`Set-Content` ANSI round-trip had double-encoded the test file; repaired at
+byte level (`strings.xml` verified intact: `C2 B7`). After the plurals
+refactor `feature:goals` **7/0**; `:feature:goals:lintDebug` —
+PluralsCandidate warnings 7 → 2 (both pre-existing, lines 13/85), nothing
+introduced. Scoped gate `:app:assembleDebug :core:data:lintDebug
+:feature:goals:lintDebug :app:lintDebug` + `core:model`/`core:data`/
+`feature:goals`/`app` tests → BUILD SUCCESSFUL, **398 tests / 0 failures**.
+Commits `c18cb8a` (engine), `995d8bc` (DAO), `8f53aba` (HeatMap), `c5e08b2`
+(dashboard).
+
+**Known gaps / deviations.** Heat window fixed at 12 weeks
+(`GoalsViewModel.HEAT_WEEKS` — named config, no magic number); the month
+window is the calendar month in device TZ. RP-033's "wire pending RP-193" is
+now satisfied (longest streak renders; row note updated). Housekeeping:
+repaired 24 U+FFFD + `?`-arrow encoding damage in the Wave D section of this
+file (partially swept into the concurrent session's `513ad73`; the remaining
+ellipsis polish rides along in this commit). `feature/reader/build.gradle.kts`
+still carries my uncommitted preview/tooling dependencies unblocking the other
+session's `SelectionToolbar` `@Preview` — theirs to commit.
