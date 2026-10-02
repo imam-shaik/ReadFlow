@@ -50,4 +50,15 @@ dependencies {
     testImplementation(libs.room.runtime)
     testImplementation(libs.room.ktx)
     testImplementation(libs.core.testing)
+    // RP-193: StatsContentTest drives the dashboard under Robolectric Compose.
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
+}
+android {
+    testOptions {
+        unitTests {
+            // Robolectric: include dependent-module resources in the test apks.
+            isIncludeAndroidResources = true
+        }
+    }
 }

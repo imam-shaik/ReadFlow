@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="goals_title">Goals</string>
     <string name="goals_new">New goal</string>
     <string name="goals_dialog_title">Reading goal</string>
@@ -20,9 +20,33 @@
     <string name="goals_reminder_hour">Hour (0–23)</string>
     <string name="goals_reminder_minute">Minute (0–59)</string>
     <string name="stats_title">Stats</string>
-    <string name="stats_streak_format">%1$d-day streak</string>
-    <string name="stats_today_format">%1$d min today</string>
+    <string name="stats_streak_title">Streak</string>
+    <string name="stats_longest_title">Longest</string>
+    <plurals name="stats_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="stats_window_today">Today</string>
+    <string name="stats_window_week">This week</string>
+    <string name="stats_window_month">This month</string>
+    <string name="stats_window_all">All time</string>
+    <string name="stats_window_value_format" tools:ignore="PluralsCandidate">%1$d min · %2$d pages · %3$d words</string>
     <string name="stats_window_title">Last 7 days</string>
+    <plurals name="stats_heat_title">
+        <item quantity="one">Reading, last %1$d week</item>
+        <item quantity="other">Reading, last %1$d weeks</item>
+    </plurals>
+    <plurals name="stats_heat_description">
+        <item quantity="one">%1$d week of reading activity</item>
+        <item quantity="other">%1$d weeks of reading activity</item>
+    </plurals>
+    <string name="stats_per_book_title">By book</string>
+    <string name="stats_book_pages_format">Page %1$d of %2$d</string>
+    <string name="stats_book_wpm_format">%1$d WPM avg</string>
+    <plurals name="stats_book_sessions">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
     <string name="stats_empty_title">No reading data yet</string>
     <string name="stats_empty_body">Open a book and read — minutes, pages and streaks show up here.</string>
     <string name="stats_day_minutes">%1$d min</string>
