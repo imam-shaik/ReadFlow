@@ -44,6 +44,19 @@ jobs:
           ./gradlew :app:assembleDebug --console=plain --no-daemon
           bash scripts/check-manifest.sh debug
 
+      # RP-192 (N1/N2): the RELEASE manifest is what ships — R8/resource
+      # shrinking must not re-introduce a forbidden permission, and a
+      # debug-only guard never proved that. check-manifest.sh fails closed
+      # when the release manifest is absent.
+      - name: Release build + release manifest guard (N1/N2)
+        run: |
+          ./gradlew assembleRelease --console=plain --no-daemon
+          bash scripts/check-manifest.sh release
+
+      # N2 code-search test (RP-192) runs inside testDebugUnitTest above:
+      # NonNegotiableSourceTest walks every module's src/main for storage-scan
+      # APIs, so permissionless scanning is caught without a device.
+
       # §7.3: every dependency + licence must be recorded under docs/licenses/.
       - name: Licence report
         run: ./gradlew :app:dependencies --configuration debugRuntimeClasspath --console=plain > dependency-report.txt

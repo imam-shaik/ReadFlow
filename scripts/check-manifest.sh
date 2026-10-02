@@ -7,13 +7,13 @@ set -euo pipefail
 VARIANT="${1:-release}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-# AGP output layout varies across versions; search any depth under merged_manifests.
+# AGP output layout varies across versions; search any depth under merged_manifests
+# FOR THE REQUESTED VARIANT ONLY. RP-192: no cross-variant fallback — if the
+# release manifest is missing the guard must fail closed, never silently check
+# a debug manifest while claiming to have proven the shipped one.
 MANIFEST="$(find "$ROOT_DIR/app/build/intermediates/merged_manifests" -name "AndroidManifest.xml" -path "*/$VARIANT/*" 2>/dev/null | head -n 1)"
 if [ -z "$MANIFEST" ]; then
-  MANIFEST="$(find "$ROOT_DIR/app/build/intermediates/merged_manifests" -name "AndroidManifest.xml" 2>/dev/null | head -n 1)"
-fi
-if [ -z "$MANIFEST" ]; then
-  echo "ERROR: merged manifest not found — run ./gradlew :app:assemble${VARIANT^} first." >&2
+  echo "ERROR: merged $VARIANT manifest not found — run ./gradlew :app:assemble${VARIANT^} first." >&2
   exit 2
 fi
 
