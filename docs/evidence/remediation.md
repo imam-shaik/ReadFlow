@@ -1048,3 +1048,42 @@ goals 4).
 RP-028 (Dep 037) reworks that path; the pure helper lands here, which is
 also what RP-048's row asks for (dedup candidate when Wave B reaches it).
 No UI/create API yet — RP-199.
+
+### RP-022 — D10 deviation + dead preciseTime (MED ⚖ owner decision) — DONE 2026-10-02
+
+**Finding.** D10 of the spec mandates `AlarmManager` inexact scheduling
+(≥ 10-min window) plus an optional exact-alarm toggle
+(`SCHEDULE_EXACT_ALARM`, user opt-in). The implementation ships WorkManager
+one-time chains — inexact (D10's intent) but not its mechanism — and the
+`reminders.preciseTime` column can never be honored on WorkManager (no exact
+alarms there): it is written `false` everywhere and read nowhere.
+
+**Owner decision (2026-10-02, via decision prompt):**
+1. **Keep WorkManager**, document the deviation (no AlarmManager migration).
+2. **Keep `preciseTime` as a reserved field** (no schema bump; deletion
+   would need an API-35+ `DROP COLUMN` or a table-rebuild migration — a
+   data-safety risk for zero behavior gain).
+
+**Deliverable** — `docs/decisions/ADR-005-d10-reminder-scheduling-platform.md`
+(ADR-004 stays reserved for RP-045's planned D9 numbering ADR):
+- Context, three platform options with rejections, decision, consequences.
+- States plainly: reminders are inexact (may exceed D10's 10-min window
+  under Doze/OEM; K5 forbids promising exact timing), no exact-alarm
+  permission ever requested, spec's exact toggle = *deferred* (returns only
+  with a future AlarmManager ADR), `preciseTime` reserved until then.
+- Code markers: KDoc on `ReminderEntity.preciseTime` and the domain
+  `Reminder.preciseTime` pointing at ADR-005, so no future reader mistakes
+  the field for live behavior.
+
+**Commands + results**
+- Full gate `.\gradlew.bat :core:model:testDebugUnitTest
+  :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, `tests=315 failures=0`.
+- One transient `classes.jar … used by another process` lock while two
+  gradle daemons overlapped — `--stop` + rerun, no code involved.
+
+**Known gaps.** RP-045 will still add the D9 numbering ADR as ADR-004
+(numbering now has a deliberate gap: 002, 003, 005). AlarmManager migration
+remains an open future owner decision, not scheduled.

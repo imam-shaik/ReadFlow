@@ -136,6 +136,7 @@ data class ReminderEntity(
     val daysMask: Int,
     val everyNDays: Int?,
     val enabled: Boolean,
+    /** ADR-005: reserved — never read on the WorkManager platform (no exact alarms). */
     val preciseTime: Boolean,
     val snoozedUntil: Long?,
     val skipDate: String?,
