@@ -461,6 +461,85 @@ class GoalEngineTest {
         assertEquals(10, calc.dailyTargetPages)
     }
 
+    // ---- RP-036: today counts only while its own target is unmet -----------
+
+    /** Wed of a 7-day goal started Monday: 9 pages left, 6 already read. */
+    private fun midGoal(todayTargetMet: Boolean): GoalCalculation =
+        GoalEngine.calculation(
+            today = mondayBase.plusDays(2),
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 6,
+            startPage = 0,
+            totalPages = 15,
+            pagesReadSinceStart = 6,
+            minutesPerPage = 2.0,
+            todayTargetMet = todayTargetMet,
+        )
+
+    @Test
+    fun calculation_alreadyMetDayNoLongerConsumesBudget() {
+        val unmet = midGoal(todayTargetMet = false)
+        val met = midGoal(todayTargetMet = true)
+        assertEquals("unmet today still counts", 5, unmet.readingDaysLeft) // Wed..Sun
+        assertEquals("a finished day leaves the budget", 4, met.readingDaysLeft) // Thu..Sun
+        assertEquals("9 pages over 5 days", 2, unmet.dailyTargetPages)
+        assertEquals("9 pages over the 4 days that are actually left", 3, met.dailyTargetPages)
+    }
+
+    @Test
+    fun calculation_meetingTodayDoesNotReclassifyThePlanLine() {
+        // The reader did their share for Mon–Wed; re-basing the target must not
+        // make the elapsed days look like a shortfall (RP-034 stays ON_TRACK).
+        val unmet = midGoal(todayTargetMet = false)
+        val met = midGoal(todayTargetMet = true)
+        assertEquals(0, unmet.deltaPages)
+        assertEquals(GoalProgress.ON_TRACK, unmet.progressState)
+        assertEquals(unmet.deltaPages, met.deltaPages)
+        assertEquals(unmet.progressState, met.progressState)
+        assertEquals(unmet.daysSinceStart, met.daysSinceStart)
+        assertEquals(unmet.pagesSinceStart, met.pagesSinceStart)
+    }
+
+    @Test
+    fun calculation_metOnTheFinalDayLeavesNoReadingDays() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase.plusDays(6), // Sunday: the goal's last day
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 6,
+            startPage = 0,
+            totalPages = 15,
+            pagesReadSinceStart = 6,
+            minutesPerPage = 2.0,
+            todayTargetMet = true,
+        )
+        assertEquals(0, calc.readingDaysLeft)
+        assertEquals("no days left: show what remains", 9, calc.dailyTargetPages)
+    }
+
+    @Test
+    fun calculation_metBeforeTheStartDayStillCountsFromTheStart() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase.minusDays(2),
+            startDay = mondayBase,
+            targetDays = 3,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 30,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+            todayTargetMet = true,
+        )
+        assertEquals("the goal has not started; nothing is met yet", 3, calc.readingDaysLeft)
+    }
+
     // ---- F12.2 finish-by-date ↔ days conversion ----------------------------
 
     @Test

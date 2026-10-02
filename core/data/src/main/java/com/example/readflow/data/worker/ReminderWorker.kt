@@ -185,6 +185,10 @@ class ReminderWorker @AssistedInject constructor(
         val currentPage = (readingPositionDao.get(bookId)?.currentPage ?: 0).coerceIn(0, totalPages)
         val wordsPerPage = book.totalWords?.takeIf { it > 0 }?.toDouble()?.div(totalPages)
             ?: SessionRecorder.WORDS_PER_PAGE_FALLBACK
+        // RP-036: the body quotes what is left to read — a day already met has
+        // spent its budget, so it is not offered as one of the reading days.
+        val todayTargetMet =
+            dailyStatDao.getOnce(GoalEngine.dayKey(GoalEngine.today()))?.goalMet == true
         val calculation = GoalEngine.calculation(
             today = GoalEngine.today(),
             startDay = GoalEngine.parseDay(goal.startDate),
@@ -200,6 +204,7 @@ class ReminderWorker @AssistedInject constructor(
             totalPages = totalPages,
             pagesReadSinceStart = GoalEngine.deltaPages(currentPage, goal.startPage),
             minutesPerPage = wordsPerPage / ReadingPace.WPM_DEFAULT,
+            todayTargetMet = todayTargetMet,
         )
         val dailyTarget = calculation.dailyTargetPages
         val minutes = calculation.dailyMinutes

@@ -88,6 +88,10 @@ class GoalDetailViewModel @Inject constructor(
         val effectiveDays = goal.targetDays ?: goal.targetDate?.let { iso ->
             GoalEngine.targetDaysBetween(GoalEngine.parseDay(goal.startDate), GoalEngine.parseDay(iso))
         } ?: 1
+        // RP-036: a day whose share is already banked leaves the remaining-days
+        // budget — the same `goalMet` verdict the stats row and the reminder use.
+        val todayKey = GoalEngine.dayKey(GoalEngine.today())
+        val todayTargetMet = history.any { it.localDate == todayKey && it.goalMet }
         val calculation = GoalEngine.calculation(
             today = GoalEngine.today(),
             startDay = GoalEngine.parseDay(goal.startDate),
@@ -99,6 +103,7 @@ class GoalDetailViewModel @Inject constructor(
             totalPages = totalPages,
             pagesReadSinceStart = pagesReadSinceStart,
             minutesPerPage = minutesPerPage,
+            todayTargetMet = todayTargetMet,
         )
         GoalDetailUiState(
             goal = goal,

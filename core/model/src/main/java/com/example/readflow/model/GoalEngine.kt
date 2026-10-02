@@ -207,6 +207,12 @@ object GoalEngine {
      * [targetDate] wins when both targets are set (finish-by-date constrains [targetDays]).
      * [pagesSinceStart] feeds pages-read-since-start; [wordsPerPage] converts the daily
      * page target into a minutes estimate with [wpm].
+     *
+     * RP-036: [todayTargetMet] is the caller's verdict that today's share is done —
+     * today then drops out of [GoalCalculation.readingDaysLeft], because a finished
+     * day no longer consumes reading-day budget (its pages are already out of
+     * `remainingPages`). The plan line keeps the target that covered today, so
+     * finishing today never makes the elapsed days look like a shortfall.
      */
     fun calculation(
         today: LocalDate,
@@ -219,19 +225,26 @@ object GoalEngine {
         totalPages: Int,
         pagesReadSinceStart: Int,
         minutesPerPage: Double,
+        todayTargetMet: Boolean = false,
     ): GoalCalculation {
         val effectiveTargetDate = targetDate
             // "Finish in N days" includes the start day: N-1 days after it.
             ?: startDay.plusDays((targetDays ?: 1).toLong().coerceAtLeast(1) - 1)
 
-        // today counts only if today's target is not yet met — the simplest honest
-        // reading of the spec: a done day no longer consumes reading-day budget.
+        // The window always starts at today (or the start day, before it begins).
         val fromDay = if (today.isAfter(startDay)) today else startDay
+        // RP-036: a met today has no budget left to hand out.
+        val budgetFromDay =
+            if (todayTargetMet && !today.isBefore(startDay)) fromDay.plusDays(1) else fromDay
         var readingDaysLeft = 0
+        var readingDaysIncludingToday = 0
         var cursor = fromDay
         val hardStop = effectiveTargetDate
-        while (!cursor.isAfter(hardStop) && readingDaysLeft < MAX_SCAN_DAYS) {
-            if (dayMatches(readingDaysMask, cursor)) readingDaysLeft++
+        while (!cursor.isAfter(hardStop) && readingDaysIncludingToday < MAX_SCAN_DAYS) {
+            if (dayMatches(readingDaysMask, cursor)) {
+                readingDaysIncludingToday++
+                if (!cursor.isBefore(budgetFromDay)) readingDaysLeft++
+            }
             cursor = cursor.plusDays(1)
         }
 
@@ -239,6 +252,11 @@ object GoalEngine {
         val dailyTargetPages =
             if (readingDaysLeft <= 0) remainingPages // no days left: show what remains
             else (remainingPages + readingDaysLeft - 1) / readingDaysLeft // ceil div
+        // The target that covered today: it sets the plan line for days already
+        // read, whether or not today turned out to be finished (RP-036).
+        val plannedDailyTarget =
+            if (readingDaysIncludingToday <= 0) remainingPages
+            else (remainingPages + readingDaysIncludingToday - 1) / readingDaysIncludingToday
 
         val dailyMinutes =
             if (remainingPages == 0) 0
@@ -248,7 +266,7 @@ object GoalEngine {
 
         // Linear plan over selected days since start vs pages actually read.
         val plannedDays = countMaskedDays(startDay, today, readingDaysMask)
-        val plannedPages = if (readingDaysLeft <= 0) remainingPages else plannedDays * dailyTargetPages
+        val plannedPages = if (readingDaysLeft <= 0) remainingPages else plannedDays * plannedDailyTarget
         val deltaPages = pagesReadSinceStart - plannedPages
         // RP-034 (F12.2): drift is judged against ONE day's target — being on the
         // exact plan (delta == 0) is ON_TRACK, and a partial day of drift stays
