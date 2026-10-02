@@ -206,6 +206,38 @@ class DaoTest {
         assertEquals(1, db.sessionDao().observeRecent(5).first().size)
     }
 
+    /** RP-193: per-book aggregation feeding the F10 dashboard. */
+    @Test
+    fun observeBookTotals_aggregatesPerBook_timePagesWordsSessionsAndAvgWpm() = runTest {
+        fun session(id: String, bookId: String, activeMs: Long, pages: Int, words: Int, wpm: Int?) =
+            SessionEntity(
+                id = id,
+                bookId = bookId,
+                startedAt = 1L,
+                activeMs = activeMs,
+                pagesAdvanced = pages + 2,
+                uniquePagesRead = pages,
+                wordsRead = words,
+                mode = "PAGE",
+                localDate = "2026-09-25",
+                zoneId = "Europe/London",
+                avgWpm = wpm,
+            )
+        db.sessionDao().insert(session("s1", "b1", 10 * 60_000L, pages = 5, words = 500, wpm = 200))
+        db.sessionDao().insert(session("s2", "b1", 5 * 60_000L, pages = 3, words = 300, wpm = 300))
+        db.sessionDao().insert(session("s3", "b2", 2 * 60_000L, pages = 1, words = 100, wpm = null))
+
+        val totals = db.sessionDao().observeBookTotals().first().associateBy { it.bookId }
+        assertEquals(2, totals.size)
+        assertEquals(2, totals.getValue("b1").sessions)
+        assertEquals(15 * 60_000L, totals.getValue("b1").activeMs)
+        assertEquals(8, totals.getValue("b1").pages)
+        assertEquals(800, totals.getValue("b1").words)
+        assertEquals(250, totals.getValue("b1").avgWpm)
+        assertEquals(1, totals.getValue("b2").sessions)
+        assertNull("no recorded speed → null, not 0", totals.getValue("b2").avgWpm)
+    }
+
     @Test
     fun goal_upsert_and_status() = runTest {
         val goal = GoalEntity(

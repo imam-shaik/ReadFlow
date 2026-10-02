@@ -280,7 +280,30 @@ interface SessionDao {
             "ORDER BY startedAt DESC LIMIT :limit",
     )
     suspend fun recentWpms(limit: Int): List<Int>
+
+    /**
+     * RP-193 (F10 per-book stats): one aggregate row per book over its whole
+     * session history. `avgWpm` is `AVG` (nulls ignored → null when the book
+     * never recorded a speed) cast to an integer WPM.
+     */
+    @Query(
+        "SELECT bookId, COUNT(*) AS sessions, SUM(activeMs) AS activeMs, " +
+            "SUM(uniquePagesRead) AS pages, SUM(wordsRead) AS words, " +
+            "CAST(AVG(avgWpm) AS INTEGER) AS avgWpm " +
+            "FROM reading_sessions GROUP BY bookId",
+    )
+    fun observeBookTotals(): Flow<List<BookSessionTotals>>
 }
+
+/** RP-193: projection of [SessionDao.observeBookTotals] — one row per book. */
+data class BookSessionTotals(
+    val bookId: String,
+    val sessions: Int,
+    val activeMs: Long,
+    val pages: Int,
+    val words: Int,
+    val avgWpm: Int?,
+)
 
 @Dao
 interface DailyStatDao {
