@@ -99,18 +99,18 @@
 
 | # | Sev | Target | Fix | Verify | Status |
 |---|---|---|---|---|---|
-| RP-066 | BLOCKER | `PdfEngine` reflection `mFd` non-existent; fallback unreachable | Own `ParcelFileDescriptor` for outline; independent try/catch for `gotoLinkToc` | `open().toc.isNotEmpty()` fixture | TODO |
-| RP-067 | BLOCKER | PDF password unreachable (`SecurityException`→Io; PreV branch rejects) | Map `SecurityException`→`PasswordRequired`/`WrongPassword`; use `PdfRendererPreV(pfd, LoadParams)`; delete false message | no-pw/wrong/right fixtures | TODO |
-| RP-068 | HIGH | Word off-by-one (`substring(first,last)`) | `last+1`; rect edge fix | `wordAt` tests | TODO |
-| RP-069 | HIGH | DOCX conversion bypasses ZIP caps → OOM | Bounded read + char budget on real path; wire/delete `extract()` | zip-bomb → typed error | TODO |
-| RP-070 | HIGH | `nav.xhtml` no `<a href>`/ids → TOC empty | Heading ids + href links; raw heading text | nav parse + Readium TOC test | TODO |
-| RP-071 | HIGH | Highlight restore races navigator attach | Buffer + apply on attach; call `restoreHighlights`; wire listener | both attach orders | TODO |
-| RP-072 | HIGH | DOCX double-escaping cells/headings | Single escape; unicode fixtures | `&`/`<` tests | TODO |
-| RP-073 | HIGH | Zero-page PDF `coerceIn(0,-1)` crash | `pageCount<=0` → `AppError.Corrupt` from `open()`; wrap callers | zero-page fixture | TODO |
-| RP-074 | MED | `pageTextCache` unsynchronised | Dedicated lock | concurrency test | TODO |
-| RP-075 | MED | Link fallback opens every page | Bounded window + cache | large-book note | TODO |
-| RP-076 | MED | Outline parser memory spike + fragile detection | Caps; catalog-scoped `/Outlines` | malformed fixtures | TODO |
-| RP-077 | MED | TOC flattened; progress resets after TOC jump | `children` + correct progress | nested-TOC fixture | TODO |
+| RP-066 | BLOCKER | `PdfEngine` reflection `mFd` non-existent; fallback unreachable | Own `ParcelFileDescriptor` for outline; independent try/catch for `gotoLinkToc` | `open().toc.isNotEmpty()` fixture | DONE `59ce69d` |
+| RP-067 | BLOCKER | PDF password unreachable (`SecurityException`→Io; PreV branch rejects) | Map `SecurityException`→`PasswordRequired`/`WrongPassword`; use `PdfRendererPreV(pfd, LoadParams)`; delete false message | no-pw/wrong/right fixtures | DONE `7cdad06` |
+| RP-068 | HIGH | Word off-by-one (`substring(first,last)`) | `last+1`; rect edge fix | `wordAt` tests | DONE `79cc41b` |
+| RP-069 | HIGH | DOCX conversion bypasses ZIP caps → OOM | Bounded read + char budget on real path; wire/delete `extract()` | zip-bomb → typed error | DONE `bdabd09` |
+| RP-070 | HIGH | `nav.xhtml` no `<a href>`/ids → TOC empty | Heading ids + href links; raw heading text | nav parse + Readium TOC test | DONE `e73529e` |
+| RP-071 | HIGH | Highlight restore races navigator attach | Buffer + apply on attach; call `restoreHighlights`; wire listener | both attach orders | DONE `e0a6c2c` |
+| RP-072 | HIGH | DOCX double-escaping cells/headings | Single escape; unicode fixtures | `&`/`<` tests | DONE `2d538e7` |
+| RP-073 | HIGH | Zero-page PDF `coerceIn(0,-1)` crash | `pageCount<=0` → `AppError.Corrupt` from `open()`; wrap callers | zero-page fixture | DONE `bdf6456` |
+| RP-074 | MED | `pageTextCache` unsynchronised | Dedicated lock | concurrency test | DONE `06a52ea` |
+| RP-075 | MED | Link fallback opens every page | Bounded window + cache | large-book note | DONE `d1c08d4` |
+| RP-076 | MED | Outline parser memory spike + fragile detection | Caps; catalog-scoped `/Outlines` | malformed fixtures | DONE `2c301a0` |
+| RP-077 | MED | TOC flattened; progress resets after TOC jump | `children` + correct progress | nested-TOC fixture | DONE `6af260f` |
 | RP-078 | MED | `textWindow` boundary dup/tail-skip | Correct `next` semantics both engines | window-continuity tests | TODO |
 | RP-079 | MED | Final token lacks location; trailing-newline token mismatch | Align `tokenPageLocations` + tokenizer | `locationAfterTokens` tests | TODO |
 | RP-080 | MED | Reflow fragment never uninstalled → leak | `uninstall()` on dispose; safe commit | 100× open/close note | TODO |

@@ -2203,6 +2203,104 @@ foreign page's text; `put`/`get` round-trip; eviction at the bound.
 not exist yet); a live race cannot be reproduced deterministically without
 risking a hang in the Gradle daemon shared with the concurrent Wave B session.
 
+### RP-075 — goto-link TOC fallback opened every page of the book — DONE 2026-10-02
+
+**Finding.** When the raw `/Outlines` scan found nothing, `gotoLinkToc`
+called `renderer.openPage(i)` once per page for the whole book — a 2 000-page
+PDF paid 2 000 page opens (each a full re-render of the page tree) before the
+reader appeared, and the whole result was recomputed per read.
+
+**Fix.** `scanGotoTargets(pageCount, maxScanPages, targetsOnPage)` — a pure,
+named-cap policy (`GOTO_TOC_SCAN_MAX_PAGES = 512`): a **prefix window** over
+pages, `LinkedHashSet` de-duplication so a target linked from a thousand pages
+is still published once, and a range filter that drops destinations outside
+`0 until pageCount`. The caller keeps the API-level guard and the `openPage`
+call; the policy is what the test drives.
+
+**Test evidence.** New `PdfGotoTocTest` (5): window is the only thing opened
+(`targetsOnPage` is called for `0 until min(pageCount, 512)`), duplicates
+collapse, out-of-range targets drop, empty result at 0 pages, and every
+destination inside the window survives. *Red:* compile failure — the function
+did not exist.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:pdf:lintDebug` → BUILD SUCCESSFUL, pdf 40/40. Commit `d1c08d4`.
+
+### RP-077 — TOC flattened; progress resets after a TOC jump — DONE 2026-10-03
+
+**Finding.** Three defects, one issue.
+(1) `PdfOutlineParser` walked only the `/First → /Next` **sibling** chain at
+depth 0, so every nested outline (Part → Chapter → Section) was flattened into
+one list of siblings and the book's own structure was lost.
+(2) `EpubSession.toc` mapped `publication.tableOfContents` one level at a time
+and dropped `Link.children` — the nesting Readium had already parsed out of the
+EPUB nav was thrown away.
+(3) `goTo` published `ProgressMath.reflowSnapshot(null, null, N)` for a
+position-less table-of-contents locator, so the bar visibly jumped to 0 % on
+**every** TOC navigation until the navigator's own `onLocatorChanged` report
+arrived.
+
+**Fix.**
+- `PdfOutlineParser.OutlineEntry(title, pageIndex, depth)`; the walk is now an
+  explicit-stack depth-first pre-order traversal — the sibling is pushed before
+  the child so the child pops first — still bounded by `MAX_OUTLINE_ITEMS`.
+- `outlineTocFromBytes` rebuilds the tree with a mutable ancestor stack
+  (`OutlineNode`): an entry attaches to the last open node shallower than it,
+  and an entry whose parent was dropped (no title / no valid destination)
+  simply becomes a root. Never a crash, never a fabricated node.
+- `EpubSession.buildToc(links)` recurses through `Link.children`.
+- `EpubSession.goTo` publishes **only** when the parsed locator carries
+  `locations.position` or `locations.totalProgression`; otherwise the last
+  known snapshot stays on screen and the navigator's report — which always
+  carries a position — updates it the moment the jump lands.
+
+**Test evidence.** All four assertions below fail on the *unmodified* code
+(behavioural red, not a compile failure):
+`PdfOutlineTocTest` +2 — `nested outline entries become toc children` and
+`a three level outline keeps every level`; new `ReflowTocTest` (3) —
+`nested headings become nested toc entries` (real `EpubPackager.convertTo` →
+`EpubSession.prepare()` production path), `a toc jump never zeroes the progress
+bar` (a located target must publish, a position-less TOC target must not),
+`the toc entries still carry jumpable locations`.
+
+**Commands + results.** Red: `46 tests completed, 2 failed` (pdf),
+`30 tests completed, 3 failed` (reflow). Green:
+`.\gradlew.bat :document:pdf:testDebugUnitTest :document:reflow:testDebugUnitTest`
+→ BUILD SUCCESSFUL (76 tests); `.\gradlew.bat assembleDebug
+:document:pdf:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in
+1m 52s (467 tasks). Commit `6af260f`.
+
+**Note (working-tree collision).** A concurrent session had uncommitted
+RP-109 edits in `ReflowEngine.kt`/`PdfEngine.kt`; `git commit -- <paths>` takes
+the *working tree* content, so `6af260f` also carried those edits while leaving
+`document/api/DocumentEngine.kt` behind — HEAD did not compile. Repaired by
+`2ccf073 fix(document): declare the selection session API the engines already
+override [RP-109]`, which commits only that interface file. Lesson recorded:
+stage the intended hunks into the index, then `git commit` **without** pathspecs.
+
+### RP-076 — `/Outlines` resolved from anywhere in the file — DONE 2026-10-03
+
+**Finding.** Pass 1 scanned the **entire** decoded file for `/Outlines N 0 R`,
+so a stray reference in metadata, a stream comment or a binary run sent the
+outline walk into a random object; and per-object bookkeeping was unbounded, so
+a crafted file of millions of `obj`/`endobj` pairs could fill the heap before
+any outline was found.
+
+**Fix.** Pass 1 now stores each object's **range** (not a duplicated body) and
+detects the first `/Type /Catalog` (`CATALOG_PATTERN`); `/Outlines` is read
+from the catalog body only. Added caps: `MAX_PARSE_OBJECTS = 200_000` and
+`MAX_PARSE_BYTES = OUTLINE_READ_MAX_BYTES`, the latter checked *before*
+decoding (decoding turns every byte into a UTF-16 char). Helpers `bodyText`,
+`refObjNum` and `parseDestPage(…, pageOrder, …)` keep the walk to ranges.
+
+**Test evidence.** `PdfOutlineParserTest` grew to 13 (catalog scoping + cap
+tests). *Mutation:* reverted `findRef(body, "/Outlines")` to whole-file
+`findRef(latin, "/Outlines")` → **2 failed** (both scoping tests); restored →
+green.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:pdf:lintDebug` → BUILD SUCCESSFUL, pdf 44/44. Commit `2c301a0`.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
