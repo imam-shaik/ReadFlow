@@ -274,6 +274,66 @@ internal fun scanGotoTargets(
 }
 
 /**
+ * RP-078: one `textWindow` result, cut on **page** boundaries.
+ *
+ * @property text whole pages joined by [PdfSession.TEXT_BLOCK_SEPARATOR]. A
+ *   page is never split, because a [ReadingLocation.Pdf] can only resume at a
+ *   page start — splitting one would lose or repeat its tail on the next call.
+ * @property nextPage the first page *not* in [text]; equal to `pageCount` when
+ *   the document is exhausted, which is what makes `next` null exactly at the end.
+ * @property pageStartOffsets char offset of each delivered page's text inside
+ *   [text] — the input `tokenPageLocations` maps tokens back through.
+ */
+internal data class TextWindowPlan(
+    val text: String,
+    val nextPage: Int,
+    val pageStartOffsets: List<Pair<Int, Int>> = emptyList(),
+)
+
+/**
+ * RP-078: assembles one window without losing or repeating a character.
+ *
+ * The old loop appended pages until the builder reached `maxChars` and then cut
+ * the builder at `maxChars`, while `next` pointed at the page *after* the last
+ * appended one — so the tail of that page was delivered to no window at all.
+ * Here a page joins the window only when it fits **whole** (the first one
+ * always does, so the walk always makes progress), and `next` is precisely the
+ * first page left out. Concatenating successive windows therefore reproduces
+ * the document text byte for byte.
+ *
+ * A page that yields no text is passed over: resuming a caller on a page that
+ * will never yield text would loop forever, and there is nothing to lose.
+ *
+ * `inline` so the caller can hand in a suspend page reader.
+ */
+internal inline fun buildTextWindow(
+    startPage: Int,
+    pageCount: Int,
+    maxChars: Int,
+    textOf: (Int) -> String?,
+): TextWindowPlan {
+    val builder = StringBuilder()
+    val pageStartOffsets = mutableListOf<Pair<Int, Int>>()
+    var page = startPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+    while (page < pageCount) {
+        val text = textOf(page)
+        if (text.isNullOrEmpty()) {
+            page++
+            continue
+        }
+        if (builder.isNotEmpty() &&
+            builder.length + text.length + PdfSession.TEXT_BLOCK_SEPARATOR.length > maxChars
+        ) {
+            break
+        }
+        pageStartOffsets += page to builder.length
+        builder.append(text).append(PdfSession.TEXT_BLOCK_SEPARATOR)
+        page++
+    }
+    return TextWindowPlan(builder.toString(), page, pageStartOffsets)
+}
+
+/**
  * RP-066: both outline sources are guarded **independently**. The previous
  * single `runCatching` around the whole chain meant a throw in the raw scan
  * skipped the goto-link fallback entirely — the fallback was unreachable
@@ -628,25 +688,14 @@ internal class PdfSession(
         if (textLayerAbsent) {
             return TextWindow(text = "", from = from, next = null)
         }
-        val builder = StringBuilder()
-        val pageStartOffsets = mutableListOf<Pair<Int, Int>>() // page -> char offset in builder
-        var page = startPage.coerceIn(0, pageCount - 1)
-        var next: ReadingLocation? = null
-        while (page < pageCount && builder.length < maxChars) {
-            val text = pageText(page)
-            if (text == null) break // platform without text APIs — honest empty window
-            if (builder.isNotEmpty() && text.isNotEmpty()) builder.append(TEXT_BLOCK_SEPARATOR)
-            if (text.isNotEmpty()) pageStartOffsets += page to builder.length
-            builder.append(text)
-            page++
-        }
-        if (page < pageCount) next = ReadingLocation.Pdf(page = page)
-        val windowText = builder.take(minOf(maxChars, builder.length)).toString()
+        // RP-078: the plan is cut on page boundaries, so `next` resumes exactly
+        // where this window stopped — no duplicated and no skipped text.
+        val plan = buildTextWindow(startPage, pageCount, maxChars) { pageText(it) }
         return TextWindow(
-            text = windowText,
+            text = plan.text,
             from = from,
-            next = next,
-            tokenLocations = tokenPageLocations(windowText, pageStartOffsets),
+            next = if (plan.nextPage < pageCount) ReadingLocation.Pdf(plan.nextPage) else null,
+            tokenLocations = tokenPageLocations(plan.text, plan.pageStartOffsets),
         )
     }
 

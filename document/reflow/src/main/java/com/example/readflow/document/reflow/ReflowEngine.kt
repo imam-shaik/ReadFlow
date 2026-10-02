@@ -233,18 +233,26 @@ internal class EpubSession(
                 start ?: Locator(href = publication.url(publication.readingOrder.first()), mediaType = MediaType.XHTML),
             ) ?: return@withContext TextWindow("", from, null)
             val builder = StringBuilder()
-            var lastLocator: Locator? = null
+            // RP-078: `next` is the first element *not* delivered. `content(start)`
+            // is inclusive, so pointing it at the last delivered element — as this
+            // used to — re-emitted that element on every resume (boundary
+            // duplicate), while the builder was then cut at `maxChars` and the
+            // rest of that element dropped (tail-skip). Each element now joins
+            // the window only when it fits whole, and `next` stays null until
+            // the book is genuinely exhausted.
+            var next: ReadingLocation? = null
             for (element in content) {
                 val text = (element as? Content.TextualElement)?.text ?: continue
+                if (text.isEmpty()) continue
+                if (builder.isNotEmpty() &&
+                    builder.length + text.length + TEXT_BLOCK_SEPARATOR.length > maxChars
+                ) {
+                    next = element.locator.toReadingLocation()
+                    break
+                }
                 builder.append(text).append(TEXT_BLOCK_SEPARATOR)
-                lastLocator = element.locator
-                if (builder.length >= maxChars) break
             }
-            TextWindow(
-                text = builder.take(minOf(maxChars, builder.length)).toString(),
-                from = from,
-                next = lastLocator?.toReadingLocation(),
-            )
+            TextWindow(text = builder.toString(), from = from, next = next)
         }
 
     override suspend fun locationAfterTokens(from: ReadingLocation, tokensRead: Int): ReadingLocation? =
