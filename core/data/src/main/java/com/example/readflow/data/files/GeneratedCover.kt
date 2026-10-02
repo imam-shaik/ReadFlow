@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import androidx.core.graphics.createBitmap
 import kotlin.math.absoluteValue
 
 /**
@@ -31,7 +32,7 @@ object GeneratedCover {
      */
     fun render(title: String, author: String?, width: Int, height: Int): Bitmap {
         val palette = PALETTES[title.hashCode().absoluteValue % PALETTES.size]
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val background = Paint().apply { color = palette.first }
         canvas.drawRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), background)

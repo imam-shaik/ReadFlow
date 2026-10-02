@@ -1,5 +1,7 @@
 package com.example.readflow.data
 
+import androidx.core.net.toUri
+
 /**
  * Deep-link surface (E.1, F12.4): notification taps land on the book the
  * reminder is about. Single source for the worker's content intent, the
@@ -16,5 +18,5 @@ object DeepLinks {
     /** Navigation pattern for `navDeepLink` (NavArgument `bookId`). */
     const val BOOK_PATTERN = "$SCHEME://$BOOK_HOST/{bookId}"
 
-    fun bookUri(bookId: String) = android.net.Uri.parse("$SCHEME://$BOOK_HOST/$bookId")
+    fun bookUri(bookId: String) = "$SCHEME://$BOOK_HOST/$bookId".toUri()
 }

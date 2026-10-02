@@ -1352,3 +1352,54 @@ created in the JVM env); probe test deleted after verifying. The PDF write
 is therefore only covered by manual/instrumented runs; the clamp math that
 decides the drawn rect is unit-pinned. The call-site wiring (constants
 passed to `imageFitSize`) is compile-checked but not behavioural-tested.
+
+### RP-030 — lint warnings in core:data (LOW) — DONE 2026-10-02
+
+**Finding.** `:core:data:lintDebug` reported 5 warnings: `UsableSpace`
+(`FileStore.freeSpaceBytes` = `filesDir.usableSpace`), `UseKtx` ×3
+(`DeepLinks.bookUri` + `ImportWorker` `Uri.parse`, `GeneratedCover`
+`Bitmap.createBitmap`), and `PluralsCandidate` on `reminder_body_goal` —
+the last one introduced by RP-005 itself (rule 6: fix warnings you
+introduce), so this row fixed 5, not the planned 4.
+
+**Fix**
+- `UseKtx` ×3: `androidx.core.net.toUri()` in `DeepLinks`/`ImportWorker`
+  (removed the now-unused `android.net.Uri` import),
+  `androidx.core.graphics.createBitmap` in `GeneratedCover`
+  (`libs.core.ktx` was already a declared dependency — no new deps).
+- `UsableSpace`: `freeSpaceBytes()` now uses
+  `StorageManager.getUuidForPath(filesDir)` +
+  `getAllocatableBytes(uuid)` — the cache-aware API lint recommends (and
+  the more honest "how much can I actually write" figure). Robolectric
+  exposes a framework NPE inside `getUuidForPath` (volume list null in the
+  JVM env), and this metric must always answer, so the fallback is
+  `catch (_: Exception) → usableSpace`, annotated
+  `@SuppressLint("UsableSpace")` on the fallback line only, documented in
+  KDoc.
+- `PluralsCandidate`: false positive — `%2$d→%3$d` are page indices in a
+  fixed range label; `%4$d` is minutes ("min" works for 1 and N). Added
+  `tools:ignore="PluralsCandidate"` with an explanatory XML comment
+  (`xmlns:tools` added to `<resources>`); edited via the edit tool only
+  (file contains non-ASCII text — no PowerShell writes).
+
+**Test evidence / mutation**
+- `:core:data:testDebugUnitTest` → `tests=132 failures=0` (the
+  StorageManager change initially broke 4 tests via the NPE — caught,
+  broadened the fallback, re-green).
+- Mutation: revert `DeepLinks` to `android.net.Uri.parse` → lint reports
+  `Warning | UseKtx` again; restored → 0 issues.
+- Verify (row acceptance): `:core:data:lintDebug` → **0 issues**.
+
+**Commands + results**
+- Full gate → `BUILD SUCCESSFUL`, `tests=325 failures=0` (core:model 166,
+  core:data 132, settings 23, goals 4); `core/data` lint issues=0.
+
+**Known gaps (other modules, out of this row's scope).**
+`feature:settings` lint = 2× `PluralsCandidate` (strings.xml:77, 103);
+`app` lint = 3 (`GradleDependency` fragment-ktx notice — deliberately not
+auto-bumping deps, `UnusedResources` `onboarding_route` — tracked by
+RP-184-family rows, `UseKtx` `CoverGenerator.kt:115` `Bitmap.scale`). The
+plan has rows RP-183/RP-184/RP-209 for the cleanup families; the two
+settings plurals warnings + app `UseKtx` are recorded here as candidates
+for a follow-up row. **Wave A status:** RP-001…027, 029, 030 DONE;
+RP-028 blocked on RP-037 (DST engine work in Wave B).

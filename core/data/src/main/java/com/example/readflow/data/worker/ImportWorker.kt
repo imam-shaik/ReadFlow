@@ -1,7 +1,7 @@
 package com.example.readflow.data.worker
 
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -49,7 +49,7 @@ class ImportWorker @AssistedInject constructor(
                     .putInt(KEY_TOTAL, total)
                     .build(),
             )
-            val uri = Uri.parse(raw)
+            val uri = raw.toUri()
             importer.import(uri).fold(
                 onSuccess = { outcome ->
                     when (outcome) {

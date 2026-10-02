@@ -53,7 +53,7 @@
 | RP-027 | LOW | `markFired` set even when nothing posted | Only when posted | permission-denied test | DONE |
 | RP-028 | LOW Dep 037 | `ReminderScheduler` uses DST-unsafe `minutesUntilNext` | Switch to `nextOccurrenceAfter` | DST test | TODO |
 | RP-029 | LOW | `AnnotationPdfExporter.ensureRoom` may clip tall images | Clamp to content box | exporter test | DONE |
-| RP-030 | LOW | 4 lint warnings (`UsableSpace`, `UseKtx` ×3) | Fix | `lintDebug` clean | TODO |
+| RP-030 | LOW | 4 lint warnings (`UsableSpace`, `UseKtx` ×3) | Fix | `lintDebug` clean | DONE |
 
 ## WAVE B — `core:model` (RP-031…065) — pure logic, test-first
 

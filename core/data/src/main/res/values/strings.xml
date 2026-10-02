@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="reminder_title">Reading time</string>
     <string name="reminder_body">Time for today\'s reading.</string>
     <string name="reminder_body_book">Time to read “%1$s”.</string>
-    <string name="reminder_body_goal">%1$s · pages %2$d → %3$d today (≈%4$d min)</string>
+    <!-- False positive (RP-030): %2$d→%3$d are page indices in a fixed range
+         label and %4$d is minutes ("min" works for 1 and N) — no count noun
+         needs plural inflection. -->
+    <string name="reminder_body_goal" tools:ignore="PluralsCandidate">%1$s · pages %2$d → %3$d today (≈%4$d min)</string>
     <string name="reminder_read_now">Read now</string>
     <string name="reminder_snooze_30">Snooze 30 min</string>
     <string name="reminder_snooze_60">Snooze 1 h</string>

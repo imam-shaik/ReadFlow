@@ -1,5 +1,6 @@
 package com.example.readflow.data.files
 
+import android.annotation.SuppressLint
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
@@ -9,6 +10,7 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import android.content.Context
+import android.os.storage.StorageManager
 
 /**
  * App-private file store (spec §5, D6): books/, thumbnails/, annotations/, converted/.
@@ -134,7 +136,23 @@ class FileStore @Inject constructor(
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
-    fun freeSpaceBytes(): Long = context.filesDir.usableSpace
+    /**
+     * Bytes still writable on the volume holding [Context.getFilesDir].
+     * RP-030: `StorageManager.getAllocatableBytes` is the cache-aware API
+     * (considers data the system may clear on our behalf). This is a
+     * best-effort metric that must always answer: any volume-lookup failure
+     * (documented `IOException`; the platform also surfaces NPEs when the
+     * volume list is unavailable) falls back to the plain usable-space figure.
+     */
+    @SuppressLint("UsableSpace") // applies to the fallback line only
+    fun freeSpaceBytes(): Long {
+        val storage = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
+        return try {
+            storage.getAllocatableBytes(storage.getUuidForPath(context.filesDir))
+        } catch (_: Exception) {
+            context.filesDir.usableSpace
+        }
+    }
 
     companion object {
         const val BOOK_SUBDIR = "books"
