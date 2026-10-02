@@ -8,8 +8,6 @@ import androidx.work.workDataOf
 import com.example.readflow.data.worker.ReminderWorker
 import com.example.readflow.model.ReminderEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.time.LocalDate
-import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,18 +26,18 @@ class ReminderScheduler @Inject constructor(
      * the weekday-mask path unchanged.
      */
     fun schedule(timeMinutesOfDay: Int, daysMask: Int, reminderId: String, everyNDays: Int? = null) {
-        val nowMinutes = LocalTime.now().toSecondOfDay() / 60
+        // RP-037: one clock read for both the date and the delay — two reads can
+        // straddle midnight, and the engine measures real elapsed time (DST-safe).
+        val nowMs = System.currentTimeMillis()
         val delayMinutes = if (everyNDays != null) {
             ReminderEngine.minutesUntilNextEveryNDays(
-                today = LocalDate.now(),
-                nowMinutesOfDay = nowMinutes,
+                nowMs = nowMs,
                 timeMinutesOfDay = timeMinutesOfDay,
                 everyNDays = everyNDays,
             )
         } else {
             ReminderEngine.minutesUntilNext(
-                today = LocalDate.now(),
-                nowMinutesOfDay = nowMinutes,
+                nowMs = nowMs,
                 timeMinutesOfDay = timeMinutesOfDay,
                 daysMask = daysMask,
             )

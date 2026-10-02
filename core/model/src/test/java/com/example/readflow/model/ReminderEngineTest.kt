@@ -67,6 +67,78 @@ class ReminderEngineTest {
         assertEquals(ReminderEngine.MINUTES_PER_DAY.toLong(), minutes)
     }
 
+    // ---- RP-037: real elapsed time across a DST transition -----------------
+
+    private val newYork = java.time.ZoneId.of("America/New_York")
+
+    /** 2026-03-08 is the US spring-forward day (2nd Sunday in March): 23 hours. */
+    @Test
+    fun minutesUntilNext_springForwardDayIs23HoursNot24() {
+        val minutes = ReminderEngine.minutesUntilNext(
+            today = LocalDate.of(2026, 3, 7),
+            nowMinutesOfDay = 20 * 60,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = everyDay,
+            zone = newYork,
+        )
+        assertEquals(
+            "the old offset×1440 arithmetic promised a day that does not exist",
+            23 * 60L,
+            minutes,
+        )
+    }
+
+    /** 2026-11-01 is the US fall-back day (1st Sunday in November): 25 hours. */
+    @Test
+    fun minutesUntilNext_fallBackDayIs25HoursNot24() {
+        val minutes = ReminderEngine.minutesUntilNext(
+            today = LocalDate.of(2026, 10, 31),
+            nowMinutesOfDay = 20 * 60,
+            timeMinutesOfDay = 20 * 60,
+            daysMask = everyDay,
+            zone = newYork,
+        )
+        assertEquals(25 * 60L, minutes)
+    }
+
+    @Test
+    fun minutesUntilNext_takesAnInjectedClock() {
+        val utc = java.time.ZoneId.of("UTC")
+        val nowMs = java.time.ZonedDateTime.of(2026, 9, 21, 9, 0, 0, 0, utc)
+            .toInstant().toEpochMilli()
+        assertEquals(
+            11 * 60L,
+            ReminderEngine.minutesUntilNext(
+                nowMs = nowMs,
+                timeMinutesOfDay = 20 * 60,
+                daysMask = everyDay,
+                zone = utc,
+            ),
+        )
+        assertEquals(
+            ReminderEngine.FALLBACK_DELAY_MINUTES,
+            ReminderEngine.minutesUntilNext(
+                nowMs = nowMs,
+                timeMinutesOfDay = 20 * 60,
+                daysMask = 0,
+                zone = utc,
+            ),
+        )
+    }
+
+    @Test
+    fun minutesUntilNextEveryNDays_springForwardCountsRealElapsedMinutes() {
+        // N = 1 aligns every day, so the slot rolls from Sat 20:00 to Sun 20:00.
+        val minutes = ReminderEngine.minutesUntilNextEveryNDays(
+            today = LocalDate.of(2026, 3, 7),
+            nowMinutesOfDay = 20 * 60,
+            timeMinutesOfDay = 20 * 60,
+            everyNDays = 1,
+            zone = newYork,
+        )
+        assertEquals(23 * 60L, minutes)
+    }
+
     @Test
     fun shouldNotifyToday_checksMask() {
         assertTrue(ReminderEngine.shouldNotifyToday(monday, everyDay))

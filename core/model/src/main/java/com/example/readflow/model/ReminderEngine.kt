@@ -1,6 +1,10 @@
 package com.example.readflow.model
 
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
 /**
  * Pure reminder scheduling math (spec F11) — no Android imports, test-first (rule 7).
@@ -31,26 +35,58 @@ object ReminderEngine {
     const val EVERY_N_DAYS_MIN = 1
 
     /**
-     * Minutes from now until the next firing time, scanning 8 days ahead.
-     * Always positive — a passed time today rolls to the next matching weekday.
+     * RP-037: how far ahead the slot search looks. Any weekday mask selects a
+     * day inside eight consecutive dates even across a skipped holiday, and the
+     * old literal `0..7` was an unnamed magic number (rule 13).
      */
+    const val SCAN_DAYS = 8
+
+    /**
+     * Minutes from now until the next firing time, scanning [SCAN_DAYS] days ahead.
+     * Always positive — a passed time today rolls to the next matching weekday.
+     *
+     * The clock is injected as [nowMs] so callers read it exactly once (a
+     * separate `LocalDate.now()` and `LocalTime.now()` can straddle midnight),
+     * and the delay is measured as **real elapsed time** between two instants in
+     * [zone] — a 23-hour or 25-hour DST day is therefore counted honestly,
+     * where the old `offset × 1440` arithmetic was always off by an hour.
+     */
+    fun minutesUntilNext(
+        nowMs: Long,
+        timeMinutesOfDay: Int,
+        daysMask: Int,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long {
+        if (daysMask == 0) return FALLBACK_DELAY_MINUTES
+        val now = Instant.ofEpochMilli(nowMs)
+        val slot = slotAt(timeMinutesOfDay)
+        var cursor = now.atZone(zone).toLocalDate()
+        repeat(SCAN_DAYS) {
+            if (GoalEngine.dayMatches(daysMask, cursor)) {
+                val occurrence = cursor.atTime(slot).atZone(zone).toInstant()
+                if (occurrence.isAfter(now)) {
+                    return maxOf(Duration.between(now, occurrence).toMinutes(), 1L)
+                }
+            }
+            cursor = cursor.plusDays(1)
+        }
+        return FALLBACK_DELAY_MINUTES
+    }
+
+    /** Convenience overload: build [nowMs] from a wall-clock date and minute. */
     fun minutesUntilNext(
         today: LocalDate,
         nowMinutesOfDay: Int,
         timeMinutesOfDay: Int,
         daysMask: Int,
-    ): Long {
-        if (daysMask == 0) return FALLBACK_DELAY_MINUTES
-        val clampedTime = timeMinutesOfDay.coerceIn(0, MINUTES_PER_DAY - 1)
-        val clampedNow = nowMinutesOfDay.coerceIn(0, MINUTES_PER_DAY - 1)
-        for (offset in 0..7) {
-            val day = today.plusDays(offset.toLong())
-            if (!GoalEngine.dayMatches(daysMask, day)) continue
-            val diff = offset * MINUTES_PER_DAY + clampedTime - clampedNow
-            if (diff > 0) return diff.toLong()
-        }
-        return FALLBACK_DELAY_MINUTES
-    }
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long = minutesUntilNext(
+        nowMs = today.atTime(slotAt(nowMinutesOfDay))
+            .atZone(zone).toInstant().toEpochMilli(),
+        timeMinutesOfDay = timeMinutesOfDay,
+        daysMask = daysMask,
+        zone = zone,
+    )
 
     /** True when the reminder should actually notify on [today]. */
     fun shouldNotifyToday(today: LocalDate, daysMask: Int): Boolean =
@@ -73,28 +109,53 @@ object ReminderEngine {
      * epoch-day % N == 0 whose slot is still ahead of now (bounded by N+1
      * iterations; any N consecutive days contain exactly one aligned day).
      * Null or N < [EVERY_N_DAYS_MIN] returns [FALLBACK_DELAY_MINUTES].
+     *
+     * RP-037: the delay is real elapsed time in [zone], like the mask path.
      */
+    fun minutesUntilNextEveryNDays(
+        nowMs: Long,
+        timeMinutesOfDay: Int,
+        everyNDays: Int?,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long {
+        if (everyNDays == null || everyNDays < EVERY_N_DAYS_MIN) return FALLBACK_DELAY_MINUTES
+        val now = Instant.ofEpochMilli(nowMs)
+        val slot = slotAt(timeMinutesOfDay)
+        var cursor = now.atZone(zone).toLocalDate()
+        repeat(everyNDays + 1) {
+            if (isEveryNDaysOccurrence(cursor, everyNDays)) {
+                val occurrence = cursor.atTime(slot).atZone(zone).toInstant()
+                if (occurrence.isAfter(now)) {
+                    return maxOf(Duration.between(now, occurrence).toMinutes(), 1L)
+                }
+            }
+            cursor = cursor.plusDays(1)
+        }
+        return FALLBACK_DELAY_MINUTES
+    }
+
+    /** Convenience overload: build [nowMs] from a wall-clock date and minute. */
     fun minutesUntilNextEveryNDays(
         today: LocalDate,
         nowMinutesOfDay: Int,
         timeMinutesOfDay: Int,
         everyNDays: Int?,
-    ): Long {
-        if (everyNDays == null || everyNDays < EVERY_N_DAYS_MIN) return FALLBACK_DELAY_MINUTES
-        val clampedTime = timeMinutesOfDay.coerceIn(0, MINUTES_PER_DAY - 1)
-        val clampedNow = nowMinutesOfDay.coerceIn(0, MINUTES_PER_DAY - 1)
-        for (offset in 0..everyNDays.toLong()) {
-            val day = today.plusDays(offset)
-            if (!isEveryNDaysOccurrence(day, everyNDays)) continue
-            val diff = offset * MINUTES_PER_DAY + clampedTime - clampedNow
-            if (diff > 0) return diff
-        }
-        return FALLBACK_DELAY_MINUTES
-    }
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long = minutesUntilNextEveryNDays(
+        nowMs = today.atTime(slotAt(nowMinutesOfDay))
+            .atZone(zone).toInstant().toEpochMilli(),
+        timeMinutesOfDay = timeMinutesOfDay,
+        everyNDays = everyNDays,
+        zone = zone,
+    )
 
     /** Epoch-day modulo rule; invalid N never matches (mask path owns it). */
     private fun isEveryNDaysOccurrence(today: LocalDate, everyNDays: Int): Boolean =
         everyNDays >= EVERY_N_DAYS_MIN && today.toEpochDay() % everyNDays == 0L
+
+    /** The firing slot as a local time, clamped inside the day (rule 13). */
+    private fun slotAt(minutesOfDay: Int): LocalTime =
+        LocalTime.ofSecondOfDay(minutesOfDay.coerceIn(0, MINUTES_PER_DAY - 1) * 60L)
 
     /**
      * E.3 reminder health: the exact instant of the next occurrence AFTER
