@@ -761,3 +761,40 @@ and file delete orphans files (sweepable by StorageSweeper semantics, never
 user data loss) — chosen deliberately over rows-referencing-gone-files.
 `AnnotationPurgeWorker` already guards its media delete with its own stricter
 annotationsDir-canonical check (§7.3) — untouched by this phase.
+
+### RP-016 — CollectionDao.delete removes junction rows (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `CollectionDao.delete` ran only
+`DELETE FROM collections WHERE id = :id`; `collection_books` rows for that
+collection were orphaned (no FK cascade in the schema — BackupDao's KDoc even
+notes cleanup is manual "so the cleanup stays FK-safe if foreign keys are
+ever added"). Red: `collection_delete_removesJunctionRows` →
+`junction rows must not be orphaned (RP-016)` — `BackupDao.allCollectionBooks()`
+still held the ref (read through the junction table directly, since the
+per-collection `observeBookIds` query can't see orphans).
+
+**Fix** (official pattern — androidx.room.Transaction KDoc: "non-abstract
+method of an abstract Dao class"):
+- `CollectionDao` `interface` → `abstract class`; public API surface
+  unchanged (`delete(id)` signature kept; Hilt provider and
+  `ReadFlowDatabase.collectionDao()` untouched — no call-site changes).
+- New `deleteRefs(collectionId)` + `deleteCollectionRow(id)` abstract
+  queries; `delete(id)` becomes `@Transaction open suspend fun` calling both
+  — junction + collection rows commit together.
+
+**Test evidence** — new `collection_delete_removesJunctionRows` (DaoTest, now
+20 tests). Mutation: `deleteRefs(id)` dropped from `delete` → exactly that
+test fails (`tests=20 failures=1`); restored → 20/0.
+
+**Commands + results**
+- `--tests "*DaoTest*"`: red `tests=20 failures=1` → after fix `20 failures=0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=140 failures=0`.
+
+**Known gaps.** The conversion is scoped to `CollectionDao` only (the one
+needing a transactional multi-statement method); other DAOs stay interfaces.
+A book deleted via `removeBookCompletely` leaves its `collection_books` refs —
+different defect, not covered by this plan row (would surface as a stale
+membership row; observeBookIds-filtered library views tolerate it).

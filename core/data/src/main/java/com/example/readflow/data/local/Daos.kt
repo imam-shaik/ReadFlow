@@ -297,25 +297,44 @@ interface DailyStatDao {
     suspend fun getOnce(date: String): DailyStatEntity?
 }
 
+/**
+ * F1.4 collections.
+ *
+ * RP-016: [delete] must not leave `collection_books` orphans — the schema has
+ * no FK cascade, so the junction rows are removed in the SAME transaction as
+ * the collection row. Abstract class (not interface) so [@Transaction] can
+ * wrap the two statements — the pattern the androidx.room.Transaction KDoc
+ * documents ("non-abstract method of an abstract Dao class").
+ */
 @Dao
-interface CollectionDao {
+abstract class CollectionDao {
     @Query("SELECT * FROM collections ORDER BY sortKey, name")
-    fun observeAll(): Flow<List<CollectionEntity>>
+    abstract fun observeAll(): Flow<List<CollectionEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insert(collection: CollectionEntity)
-
-    @Query("DELETE FROM collections WHERE id = :id")
-    suspend fun delete(id: String)
+    abstract suspend fun insert(collection: CollectionEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addBook(ref: CollectionBookCrossRef)
+    abstract suspend fun addBook(ref: CollectionBookCrossRef)
 
     @Query("DELETE FROM collection_books WHERE collectionId = :collectionId AND bookId = :bookId")
-    suspend fun removeBook(collectionId: String, bookId: String)
+    abstract suspend fun removeBook(collectionId: String, bookId: String)
+
+    @Query("DELETE FROM collection_books WHERE collectionId = :collectionId")
+    abstract suspend fun deleteRefs(collectionId: String)
+
+    @Query("DELETE FROM collections WHERE id = :id")
+    abstract suspend fun deleteCollectionRow(id: String)
 
     @Query("SELECT bookId FROM collection_books WHERE collectionId = :collectionId")
-    fun observeBookIds(collectionId: String): Flow<List<String>>
+    abstract fun observeBookIds(collectionId: String): Flow<List<String>>
+
+    /** RP-016: junction cleanup + collection delete commit together. */
+    @Transaction
+    open suspend fun delete(id: String) {
+        deleteRefs(id)
+        deleteCollectionRow(id)
+    }
 }
 
 /**

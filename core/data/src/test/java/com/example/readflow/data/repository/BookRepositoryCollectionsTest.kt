@@ -168,7 +168,7 @@ class BookRepositoryCollectionsTest {
         val outsideStored = outsideFile(".pdf")
         val outsideMedia = outsideFile(".png")
         val ownedCover = java.io.File(context.filesDir, "thumbnails/b1.png").apply {
-            parentFile.mkdirs()
+            parentFile?.mkdirs()
             writeText("owned")
         }
         db.bookDao().insert(book("b1").copy(storedPath = outsideStored.absolutePath, coverPath = ownedCover.absolutePath))

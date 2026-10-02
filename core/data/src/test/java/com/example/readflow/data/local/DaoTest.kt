@@ -279,6 +279,21 @@ class DaoTest {
     }
 
     @Test
+    fun collection_delete_removesJunctionRows() = runTest {
+        db.bookDao().insert(book("b1"))
+        db.collectionDao().insert(CollectionEntity(id = "c1", name = "Summer", createdAt = 1L, sortKey = 0))
+        db.collectionDao().addBook(CollectionBookCrossRef(collectionId = "c1", bookId = "b1", addedAt = 1L))
+
+        db.collectionDao().delete("c1")
+
+        assertTrue("collection row gone", db.collectionDao().observeAll().first().isEmpty())
+        assertTrue(
+            "junction rows must not be orphaned (RP-016)",
+            db.backupDao().allCollectionBooks().isEmpty(),
+        )
+    }
+
+    @Test
     fun book_index_progress_columns() = runTest {
         db.bookDao().insert(book("b1"))
         db.bookDao().setIndexProgress("b1", position = 2, total = 5)
