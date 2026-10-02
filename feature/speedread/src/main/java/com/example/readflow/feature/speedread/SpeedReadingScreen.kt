@@ -37,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +57,7 @@ import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.SpeedTiming
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.speedread.R as SpeedR
+import kotlinx.coroutines.launch
 
 /** WPM step per swipe-up/down (F11.6: ±25 WPM). */
 private const val SWIPE_WPM_STEP = 25
@@ -67,12 +69,21 @@ fun SpeedReadingScreen(
     viewModel: SpeedViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // RP-105: the exit position must be on disk before the reader below (or
+    // above) us reads it, so Back awaits the flush instead of racing it.
+    val backScope = rememberCoroutineScope()
+    val flushAndGoBack: () -> Unit = {
+        backScope.launch {
+            viewModel.flushExitPositionNow()
+            onBack()
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = flushAndGoBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(SpeedR.string.speed_back),

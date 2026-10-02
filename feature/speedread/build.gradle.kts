@@ -41,4 +41,11 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // RP-105/RP-142 exit-position tests run the real repository stack on
+    // Robolectric Room with a fake DocumentSession (N6 boundary).
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.room.ktx)
+    testImplementation(libs.core.testing)
 }

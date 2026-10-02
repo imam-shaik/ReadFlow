@@ -3,6 +3,7 @@ package com.example.readflow.feature.speedread
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.LocationJson
@@ -15,8 +16,11 @@ import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.SpeedTiming
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,9 +58,19 @@ class SpeedViewModel @Inject constructor(
     private val bookRepository: BookRepository,
     private val settingsRepository: SettingsRepository,
     private val engineFactory: DocumentEngineFactory,
+    /** RP-105: exit-position writes that must outlive [viewModelScope]. */
+    @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
+
+    /**
+     * RP-107: no speed-reading launch may reach the default uncaught handler —
+     * a failure is logged and the UI keeps its last state instead of crashing.
+     */
+    private val safeHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w(LOG_TAG, "speed-read coroutine failed", throwable)
+    }
 
     private val _state = MutableStateFlow(SpeedUiState())
     val state: StateFlow<SpeedUiState> = _state.asStateFlow()
@@ -75,7 +89,7 @@ class SpeedViewModel @Inject constructor(
     }
 
     private fun loadText() {
-        viewModelScope.launch {
+        viewModelScope.launch(context = safeHandler) {
             _state.update { it.copy(loading = true, message = null) }
             val settings = settingsRepository.settings.first()
             val baseWpm = RsvpTimeline.clampWpm(settings.speedDefaultWpm)
@@ -89,8 +103,15 @@ class SpeedViewModel @Inject constructor(
             val opened = engineFactory.open(book, password = null)
             opened.fold(
                 onSuccess = { s ->
+                    if (!isActive) {
+                        // RP-107: superseded open must not leak the session.
+                        s.close()
+                        return@launch
+                    }
                     session = s
-                    val from = bookRepository.savedLocation(bookId) ?: ReadingLocation.Pdf(0)
+                    // RP-142: the engine's own start position is the format-correct
+                    // default — a PDF gets page 0, a reflowable book its own locator.
+                    val from = bookRepository.savedLocation(bookId) ?: s.currentLocation()
                     val window = s.textWindow(from, SPEED_WINDOW_CHARS)
                     // §7.4: tokenizing a full window is CPU work — never on Main.
                     val words = withContext(Dispatchers.Default) { SpeedTiming.tokenize(window.text) }
@@ -129,7 +150,7 @@ class SpeedViewModel @Inject constructor(
         val snapshot = _state.value
         if (snapshot.loading || snapshot.words.isEmpty()) return
         _state.update { it.copy(playing = true, done = false) }
-        playbackJob = viewModelScope.launch {
+        playbackJob = viewModelScope.launch(context = safeHandler) {
             val words = _state.value.words
             val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
             val anchorMs = System.nanoTime() / NANOS_PER_MS
@@ -172,41 +193,57 @@ class SpeedViewModel @Inject constructor(
     }
 
     /**
-     * F11 exit mapping: persist the reader location for the token on screen, so the
-     * normal reader resumes within ±1 sentence of the stop point. Engines that
-     * cannot map tokens return null and the previously saved position stands.
-     * Also persists the last WPM as the new default (F11.5 user preference).
+     * F11 exit mapping (RP-105): persist the reader location for the token on
+     * screen, so the normal reader resumes within ±1 sentence of the stop point.
+     * Engines that cannot map tokens return null and the previously saved
+     * position stands. Also persists the last WPM as the new default (F11.5).
+     * Awaiting form: [pause]/[stop] call it through the wrapper, back-navigation
+     * and teardown run it under `NonCancellable`.
      */
-    private fun flushExitPosition() {
-        val snapshot = _state.value
+    suspend fun flushExitPositionNow(tokenIndex: Int, session: DocumentSession?) {
         val from = windowStartLocation ?: return
+        val s = session ?: return
+        val snapshot = _state.value
         if (snapshot.words.isEmpty()) return
-        val session = session ?: return
-        val tokenIndex = snapshot.index.coerceIn(0, snapshot.words.lastIndex)
-        if (tokenIndex == persistedIndex) return
-        viewModelScope.launch {
-            val mapped = session.locationAfterTokens(from, tokenIndex)
+        val index = tokenIndex.coerceIn(0, snapshot.words.lastIndex)
+        if (index != persistedIndex) {
+            val mapped = s.locationAfterTokens(from, index)
             if (mapped != null) {
-                val progress = session.progress.value
+                val progress = s.progress.value
+                val page1Based = (mapped as? ReadingLocation.Pdf)?.page?.plus(1) ?: progress.currentPage
                 bookRepository.savePosition(
                     bookId = bookId,
                     location = LocationJson(Mappers.locationToJson(mapped)),
-                    currentPage = (mapped as? ReadingLocation.Pdf)?.page?.plus(1)
-                        ?: progress.currentPage,
+                    currentPage = page1Based,
                     fraction = progress.fraction,
-                    furthestPage = (mapped as? ReadingLocation.Pdf)?.page?.plus(1)
-                        ?: progress.currentPage,
+                    // RP-106: the repository keeps the stored maximum, so this can
+                    // never lower what the reader already reached.
+                    furthestPage = page1Based,
                     now = System.currentTimeMillis(),
                 )
-                persistedIndex = tokenIndex
+                persistedIndex = index
             }
-            settingsRepository.setDefaultWpm(snapshot.wpm)
         }
+        settingsRepository.setDefaultWpm(snapshot.wpm)
+    }
+
+    /** RP-105: fire-and-forget flush behind pause(). */
+    private fun flushExitPosition() {
+        val index = _state.value.index
+        viewModelScope.launch(context = safeHandler) { flushExitPositionNow(index, session) }
+    }
+
+    /** RP-105: awaiting flush — the back handler completes it before navigating. */
+    suspend fun flushExitPositionNow() {
+        flushExitPositionNow(_state.value.index, session)
     }
 
     fun stop() {
         playbackJob?.cancel()
         playbackJob = null
+        // RP-105: Stop is an exit too — capture the cursor before it resets.
+        val stopIndex = _state.value.index
+        viewModelScope.launch(context = safeHandler) { flushExitPositionNow(stopIndex, session) }
         _state.update { it.copy(playing = false, index = 0, done = false, warmup = false) }
     }
 
@@ -234,13 +271,30 @@ class SpeedViewModel @Inject constructor(
         _state.update { it.copy(grouping = RsvpTimeline.chunkSize(size)) }
     }
 
+    /**
+     * RP-105: leaving speed reading lands the exit position even though
+     * [viewModelScope] is already cancelled — the write runs under
+     * `NonCancellable` on the application scope, and the session is closed only
+     * after that write finished using it.
+     */
     override fun onCleared() {
         playbackJob?.cancel()
-        session?.close()
+        val s = session
         session = null
+        val lastIndex = _state.value.index
+        appScope.launch(NonCancellable + safeHandler) {
+            try {
+                flushExitPositionNow(lastIndex, s)
+            } finally {
+                s?.close()
+            }
+        }
     }
 
     companion object {
+        /** RP-107: log tag for speed-read coroutine failures (never user-facing). */
+        private const val LOG_TAG = "ReadFlowSpeed"
+
         /** One import window keeps memory bounded (spec: unbounded memory is forbidden). */
         const val SPEED_WINDOW_CHARS = 20_000
         const val NO_TEXT_MESSAGE = "This document has no extractable text for speed reading yet."
