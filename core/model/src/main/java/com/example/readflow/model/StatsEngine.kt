@@ -1,5 +1,8 @@
 package com.example.readflow.model
 
+import java.time.DayOfWeek
+import java.time.LocalDate
+
 /**
  * Pure stats accumulation (spec F12) — test-first (AGENTS rule 7).
  * Merges session deltas into a day bucket; days are device-local yyyy-MM-dd (D10).
@@ -39,4 +42,91 @@ object StatsEngine {
     }
 
     fun minutesOf(activeMs: Long): Int = (activeMs / GoalEngine.MS_PER_MINUTE).toInt()
+
+    /**
+     * RP-193 (F10): aggregate [days] into the four dashboard windows for the
+     * calendar day [today] — today / this week (ISO, Monday start) / this
+     * month (calendar) / all time. Minutes are floored from the window's
+     * total milliseconds once (never summed from pre-rounded day values).
+     */
+    fun windows(days: List<DailyStat>, today: LocalDate): DashboardWindows {
+        val weekStart = today.with(DayOfWeek.MONDAY)
+        val monthStart = today.withDayOfMonth(1)
+        fun window(from: LocalDate?): StatWindow {
+            var ms = 0L
+            var pages = 0
+            var words = 0
+            for (day in days) {
+                val date = GoalEngine.parseDay(day.localDate)
+                if (from != null && date.isBefore(from)) continue
+                if (date.isAfter(today)) continue
+                ms += day.activeMs
+                pages += day.pages
+                words += day.words
+            }
+            return StatWindow(minutes = minutesOf(ms), pages = pages, words = words)
+        }
+        return DashboardWindows(
+            today = window(today),
+            week = window(weekStart),
+            month = window(monthStart),
+            allTime = window(from = null),
+        )
+    }
+
+    /**
+     * RP-193 (F10 calendar heat-map): cells from the Monday of the week
+     * [weeks - 1] weeks before [today]'s week through [today] inclusive —
+     * columns line up with weekdays (the list starts on a Monday) and future
+     * days are never emitted. Intensity is the day's minutes relative to the
+     * window's own maximum (0 when nothing was read), so an empty history
+     * still yields a full run of hollow cells — the UI can never receive an
+     * empty list (guards the HeatMap draw, cf. RP-175).
+     */
+    fun heatCells(days: List<DailyStat>, today: LocalDate, weeks: Int): List<HeatCell> {
+        val start = today.with(DayOfWeek.MONDAY).minusWeeks((weeks.coerceAtLeast(1) - 1).toLong())
+        val byDate = days.associateBy { it.localDate }
+        val dates = generateSequence(start) { it.plusDays(1) }
+            .takeWhile { !it.isAfter(today) }
+            .toList()
+        val maxMinutes = dates.maxOfOrNull { date ->
+            minutesOf(byDate[GoalEngine.dayKey(date)]?.activeMs ?: 0L)
+        } ?: 0
+        return dates.map { date ->
+            val minutes = minutesOf(byDate[GoalEngine.dayKey(date)]?.activeMs ?: 0L)
+            HeatCell(
+                localDate = GoalEngine.dayKey(date),
+                intensity = if (maxMinutes <= 0) 0f else (minutes.toFloat() / maxMinutes).coerceIn(0f, 1f),
+            )
+        }
+    }
 }
+
+/** RP-193 (F10): one dashboard window's totals (minutes floored, whole pages/words). */
+data class StatWindow(
+    val minutes: Int,
+    val pages: Int,
+    val words: Int,
+) {
+    companion object {
+        val ZERO = StatWindow(0, 0, 0)
+    }
+}
+
+/** RP-193 (F10): today / this week / this month / all time, calendar-based. */
+data class DashboardWindows(
+    val today: StatWindow,
+    val week: StatWindow,
+    val month: StatWindow,
+    val allTime: StatWindow,
+) {
+    companion object {
+        val ZERO = DashboardWindows(StatWindow.ZERO, StatWindow.ZERO, StatWindow.ZERO, StatWindow.ZERO)
+    }
+}
+
+/** RP-193: one heat-map cell — yyyy-MM-dd plus intensity 0f..1f. */
+data class HeatCell(
+    val localDate: String,
+    val intensity: Float,
+)

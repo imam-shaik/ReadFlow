@@ -81,4 +81,87 @@ class StatsEngineTest {
         assertEquals(0, StatsEngine.minutesOf(59_999))
         assertEquals(10, StatsEngine.minutesOf(10 * GoalEngine.MS_PER_MINUTE))
     }
+
+    // ---- RP-193 (F10 dashboard): windows + heat-map, written first (red) ----
+
+    private fun stat(date: String, minutes: Int, pages: Int = 0, words: Int = 0) = DailyStat(
+        localDate = date,
+        activeMs = minutes * GoalEngine.MS_PER_MINUTE,
+        pages = pages,
+        words = words,
+        sessions = 1,
+        goalMet = false,
+    )
+
+    /** 2026-10-07 is a Wednesday; its Monday is 2026-10-05. */
+    private val wednesday = GoalEngine.parseDay("2026-10-07")
+
+    @Test
+    fun windows_splitTodayWeekMonthAllTime_byCalendarBoundaries() {
+        val days = listOf(
+            stat("2026-10-07", minutes = 10, pages = 2, words = 100), // today (Wed)
+            stat("2026-10-05", minutes = 5, pages = 1, words = 50), // this week's Monday
+            stat("2026-10-04", minutes = 60, pages = 9, words = 900), // last Sunday: NOT this week
+            stat("2026-09-15", minutes = 30, pages = 4, words = 400), // last month
+            stat("2025-12-31", minutes = 120, pages = 12, words = 1200), // all-time only
+        )
+        val w = StatsEngine.windows(days, wednesday)
+
+        assertEquals(StatWindow(minutes = 10, pages = 2, words = 100), w.today)
+        assertEquals(
+            "week = Monday..today only (calendar week, Monday start)",
+            StatWindow(minutes = 15, pages = 3, words = 150),
+            w.week,
+        )
+        assertEquals(
+            "month = current calendar month",
+            StatWindow(minutes = 75, pages = 12, words = 1050),
+            w.month,
+        )
+        assertEquals(
+            "allTime = every row",
+            StatWindow(minutes = 225, pages = 28, words = 2650),
+            w.allTime,
+        )
+    }
+
+    @Test
+    fun windows_emptyHistory_isAllZero() {
+        val w = StatsEngine.windows(emptyList(), wednesday)
+        assertEquals(StatWindow(0, 0, 0), w.today)
+        assertEquals(StatWindow(0, 0, 0), w.week)
+        assertEquals(StatWindow(0, 0, 0), w.month)
+        assertEquals(StatWindow(0, 0, 0), w.allTime)
+    }
+
+    @Test
+    fun heatCells_spanMondayToToday_alignedAndStopsAtToday() {
+        val cells = StatsEngine.heatCells(emptyList(), wednesday, weeks = 2)
+        // Two calendar weeks back to Monday, ending at today (Wednesday) — no
+        // future cells: 7 days of last week + Mon/Tue/Wed of this week.
+        assertEquals(10, cells.size)
+        assertEquals("2026-09-28", cells.first().localDate) // a Monday
+        assertEquals("2026-10-07", cells.last().localDate) // today
+    }
+
+    @Test
+    fun heatCells_intensityScalesAgainstTheWindowMax() {
+        val days = listOf(
+            stat("2026-10-06", minutes = 10),
+            stat("2026-10-05", minutes = 5),
+        )
+        val cells = StatsEngine.heatCells(days, wednesday, weeks = 2).associateBy { it.localDate }
+        assertEquals(1f, cells.getValue("2026-10-06").intensity, 0.0001f)
+        assertEquals(0.5f, cells.getValue("2026-10-05").intensity, 0.0001f)
+        assertEquals(0f, cells.getValue("2026-10-01").intensity, 0.0001f)
+        assertEquals(0f, cells.getValue("2026-09-28").intensity, 0.0001f)
+    }
+
+    @Test
+    fun heatCells_emptyHistory_returnsHollowCells_neverEmpty() {
+        // A HeatMap draw with zero cells would divide by zero upstream (RP-175).
+        val cells = StatsEngine.heatCells(emptyList(), wednesday, weeks = 4)
+        assertEquals(3 * 7 + 3, cells.size)
+        assertTrue(cells.all { it.intensity == 0f })
+    }
 }
