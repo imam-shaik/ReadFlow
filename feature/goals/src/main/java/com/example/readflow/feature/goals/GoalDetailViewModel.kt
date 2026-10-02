@@ -70,8 +70,9 @@ class GoalDetailViewModel @Inject constructor(
             return@combine GoalDetailUiState(missing = true, completedSummary = completedSummary)
         }
         val book = books.firstOrNull { it.id == goal.bookId }
+        // RP-031: this goal's own minutes set the qualifying bar (min(goal, 5)).
         val daysRead = history
-            .filter { GoalEngine.qualifies(it.activeMs, it.pages) }
+            .filter { GoalEngine.qualifies(it.activeMs, it.pages, goal.minutesPerDay) }
             .map { GoalEngine.parseDay(it.localDate) }
             .toSet()
         val totalPages = book?.totalPages ?: 0

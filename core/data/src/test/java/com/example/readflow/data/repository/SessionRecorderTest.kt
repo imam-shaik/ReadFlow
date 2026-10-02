@@ -45,6 +45,7 @@ class SessionRecorderTest {
         recorder = SessionRecorder(
             sessionDao = db.sessionDao(),
             dailyStatDao = db.dailyStatDao(),
+            goalDao = db.goalDao(),
             appScope = CoroutineScope(Dispatchers.Unconfined),
         )
     }
@@ -104,5 +105,38 @@ class SessionRecorderTest {
         assertTrue(rows[0].activeMs >= 60L)
         val stat = db.dailyStatDao().getOnce(todayKey())
         assertEquals(2, stat!!.sessions)
+    }
+
+    /**
+     * RP-031 plumbing witness: the flush must forward the ACTIVE GOAL's
+     * `minutesPerDay` into `StatsEngine.merge`. A 0-minute goal has a zero
+     * bar, so any real session flips `goalMet` — without the wiring (null →
+     * default 5-minute bar) this stays false at 120 ms of reading.
+     */
+    @Test
+    fun flush_passesActiveGoalMinutes_intoGoalMet() = runTest {
+        db.goalDao().upsert(
+            com.example.readflow.data.local.GoalEntity(
+                id = "g1",
+                bookId = "b1",
+                startDate = GoalEngine.today().minusDays(1).toString(),
+                targetDate = null,
+                targetDays = 10,
+                readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+                startPage = 1,
+                minutesPerDay = 0,
+                status = "ACTIVE",
+                createdAt = 1L,
+            ),
+        )
+        recorder.start("b1")
+        Thread.sleep(readForMs)
+        recorder.flush()
+
+        val stat = db.dailyStatDao().getOnce(todayKey())
+        assertTrue(
+            "the active goal's minutes must reach the qualify bar (RP-031)",
+            stat!!.goalMet,
+        )
     }
 }

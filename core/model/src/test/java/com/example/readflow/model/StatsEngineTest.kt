@@ -17,7 +17,8 @@ class StatsEngineTest {
         assertEquals(5 * GoalEngine.MS_PER_MINUTE, merged.activeMs)
         assertEquals(2, merged.pages)
         assertEquals(1, merged.sessions)
-        assertFalse(merged.goalMet)
+        // RP-031: the default bar is 5 minutes — exactly 5 qualifies (was: fixed 10).
+        assertTrue(merged.goalMet)
     }
 
     @Test
@@ -36,8 +37,34 @@ class StatsEngineTest {
         assertFalse(quiet.goalMet)
         val pages = StatsEngine.merge(quiet, day, 0, GoalEngine.MIN_QUALIFYING_PAGES, 0, 0)
         assertTrue(pages.goalMet)
-        val minutes = StatsEngine.merge(quiet, day, GoalEngine.MIN_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE, 0, 0, 0)
+        val minutes = StatsEngine.merge(quiet, day, GoalEngine.DEFAULT_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE, 0, 0, 0)
         assertTrue(minutes.goalMet)
+    }
+
+    /** RP-031: merge forwards the goal's minutes into the qualify bar. */
+    @Test
+    fun merge_goalMet_usesGoalMinutesThreshold() {
+        val merged = StatsEngine.merge(
+            null,
+            day,
+            addActiveMs = 7 * GoalEngine.MS_PER_MINUTE,
+            addPages = 0,
+            addWords = 0,
+            addSessions = 1,
+            goalMinutes = 10,
+        )
+        assertTrue("7 min against a 10-min goal qualifies (RP-031)", merged.goalMet)
+        // Same session without a goal keeps the default 5-minute bar (qualifies too)…
+        val noGoal = StatsEngine.merge(
+            null,
+            day,
+            addActiveMs = 4 * GoalEngine.MS_PER_MINUTE,
+            addPages = 0,
+            addWords = 0,
+            addSessions = 1,
+            goalMinutes = null,
+        )
+        assertFalse("4 min with no goal is under the 5-minute default", noGoal.goalMet)
     }
 
     @Test

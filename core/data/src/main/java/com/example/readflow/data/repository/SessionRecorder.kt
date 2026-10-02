@@ -2,6 +2,7 @@ package com.example.readflow.data.repository
 
 import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.DailyStatDao
+import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.SessionDao
 import com.example.readflow.data.local.SessionEntity
 import com.example.readflow.model.ActiveTimeLedger
@@ -33,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 class SessionRecorder @Inject constructor(
     private val sessionDao: SessionDao,
     private val dailyStatDao: DailyStatDao,
+    private val goalDao: GoalDao,
     @ApplicationScope private val appScope: CoroutineScope,
 ) {
     private class ActiveSession(
@@ -84,7 +86,14 @@ class SessionRecorder @Inject constructor(
             wordsTotal = 0,
         )
         // One session counted for today as soon as reading starts.
-        upsertDayLocked(session.localDate, addActiveMs = 0, addPages = 0, addWords = 0, addSessions = 1)
+        upsertDayLocked(
+            session.bookId,
+            session.localDate,
+            addActiveMs = 0,
+            addPages = 0,
+            addWords = 0,
+            addSessions = 1,
+        )
         uniquePagesRead.set(0)
         active = session
     }
@@ -190,6 +199,7 @@ class SessionRecorder @Inject constructor(
         session.wordsSinceFlush = 0
         if (deltaMs == 0L && pages == 0 && words == 0) return Written(session.accumulatedMs, 0)
         upsertDayLocked(
+            session.bookId,
             session.localDate,
             addActiveMs = deltaMs,
             addPages = pages,
@@ -200,6 +210,7 @@ class SessionRecorder @Inject constructor(
     }
 
     private suspend fun upsertDayLocked(
+        bookId: String,
         localDate: String,
         addActiveMs: Long,
         addPages: Int,
@@ -207,6 +218,9 @@ class SessionRecorder @Inject constructor(
         addSessions: Int,
     ) {
         val previous = dailyStatDao.getOnce(localDate)?.toDomain()
+        // RP-031: the active goal's own minutes feed the qualify bar — a 7-minute
+        // session against a 10-minute goal counts (goalMet = genuine reading done).
+        val goalMinutes = goalDao.activeForBookOnce(bookId)?.minutesPerDay
         val merged = StatsEngine.merge(
             previous,
             localDate,
@@ -214,6 +228,7 @@ class SessionRecorder @Inject constructor(
             addPages,
             addWords = addWords,
             addSessions = addSessions,
+            goalMinutes = goalMinutes,
         )
         dailyStatDao.upsert(merged.toEntity())
     }

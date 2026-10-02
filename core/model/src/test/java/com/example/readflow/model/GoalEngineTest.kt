@@ -12,9 +12,27 @@ class GoalEngineTest {
     private val monday = LocalDate.of(2026, 9, 21) // a Monday
 
     @Test
-    fun qualifies_byMinutes() {
-        assertTrue(GoalEngine.qualifies(GoalEngine.MIN_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE, 0))
-        assertFalse(GoalEngine.qualifies(GoalEngine.MIN_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE - 1, 0))
+    fun qualifies_byMinutes_defaultThreshold() {
+        assertTrue(GoalEngine.qualifies(GoalEngine.DEFAULT_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE, 0))
+        assertFalse(GoalEngine.qualifies(GoalEngine.DEFAULT_QUALIFYING_MINUTES * GoalEngine.MS_PER_MINUTE - 1, 0))
+    }
+
+    /** RP-031 counterexample: 7 minutes against a 10-minute goal must qualify. */
+    @Test
+    fun qualifies_sevenMinutesAgainstTenMinuteGoal_qualifies() {
+        assertTrue(
+            "7 min vs a 10-goal qualifies — threshold is min(goal, default) (RP-031)",
+            GoalEngine.qualifies(7 * GoalEngine.MS_PER_MINUTE, 0, goalMinutes = 10),
+        )
+    }
+
+    @Test
+    fun qualifies_goalMinutesBelowDefault_lowersTheBar_onlyUpToDefault() {
+        // A 3-minute goal qualifies at its own bar…
+        assertTrue(GoalEngine.qualifies(3 * GoalEngine.MS_PER_MINUTE, 0, goalMinutes = 3))
+        assertFalse(GoalEngine.qualifies(3 * GoalEngine.MS_PER_MINUTE - 1, 0, goalMinutes = 3))
+        // …but goals at or above the default keep the default bar (4 min vs 10-goal: no).
+        assertFalse(GoalEngine.qualifies(4 * GoalEngine.MS_PER_MINUTE, 0, goalMinutes = 10))
     }
 
     @Test

@@ -13,8 +13,9 @@ object GoalEngine {
     const val MS_PER_MINUTE = 60_000L
     const val MS_PER_HOUR = 60 * MS_PER_MINUTE
 
-    /** Named thresholds (rule 13): a day qualifies at >=10 active minutes OR >=5 pages. */
-    const val MIN_QUALIFYING_MINUTES = 10
+    /** Named thresholds (rule 13): a day qualifies at >=5 active minutes (or the
+     *  goal's own minutes when smaller) OR >=5 pages (RP-031). */
+    const val DEFAULT_QUALIFYING_MINUTES = 5
     const val MIN_QUALIFYING_PAGES = 5
 
     /** Scan guard for masked-day loops (rule 13): months of days, never unbounded. */
@@ -30,8 +31,17 @@ object GoalEngine {
     /** Today in device-local time — single source for all day bucketing (D10). */
     fun today(): LocalDate = LocalDate.now()
 
-    fun qualifies(activeMs: Long, pages: Int): Boolean =
-        activeMs >= MIN_QUALIFYING_MINUTES * MS_PER_MINUTE || pages >= MIN_QUALIFYING_PAGES
+    /**
+     * RP-031: minutes bar = `min(goalMinutes ?: DEFAULT, DEFAULT)` — a session
+     * that reaches the goal's own daily minutes (never requiring more than the
+     * default) counts. Counterexample: 7 minutes against a 10-minute goal
+     * qualifies (the old fixed 10-minute bar said no). [goalMinutes] is the
+     * active goal's `minutesPerDay`; null when there is none.
+     */
+    fun qualifies(activeMs: Long, pages: Int, goalMinutes: Int? = null): Boolean {
+        val thresholdMinutes = minOf(goalMinutes ?: DEFAULT_QUALIFYING_MINUTES, DEFAULT_QUALIFYING_MINUTES)
+        return activeMs >= thresholdMinutes * MS_PER_MINUTE || pages >= MIN_QUALIFYING_PAGES
+    }
 
     fun goalStatus(achievedDays: Int, goalDays: Int): GoalStatus =
         if (goalDays > 0 && achievedDays >= goalDays) GoalStatus.DONE else GoalStatus.ACTIVE

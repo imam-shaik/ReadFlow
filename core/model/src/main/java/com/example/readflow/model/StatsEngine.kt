@@ -13,6 +13,8 @@ object StatsEngine {
         addPages: Int,
         addWords: Int,
         addSessions: Int,
+        /** RP-031: the active goal's `minutesPerDay` feeding the qualify bar (null = no goal). */
+        goalMinutes: Int? = null,
     ): DailyStat {
         val base = previous ?: DailyStat(
             localDate = localDate,
@@ -32,7 +34,7 @@ object StatsEngine {
             pages = pages,
             words = words,
             sessions = sessions,
-            goalMet = GoalEngine.qualifies(activeMs, pages),
+            goalMet = GoalEngine.qualifies(activeMs, pages, goalMinutes),
         )
     }
 

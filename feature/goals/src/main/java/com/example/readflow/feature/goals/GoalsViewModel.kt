@@ -57,11 +57,12 @@ class GoalsViewModel @Inject constructor(
             ) { goals, books, history ->
                 val titleById = books.associate { it.id to it.title }
                 val today = GoalEngine.today()
-                val qualifyingDays = history
-                    .filter { GoalEngine.qualifies(it.activeMs, it.pages) }
-                    .map { GoalEngine.parseDay(it.localDate) }
-                    .toSet()
                 val items = goals.map { goal ->
+                    // RP-031: the qualifying bar is per goal — min(minutesPerDay, 5).
+                    val qualifyingDays = history
+                        .filter { GoalEngine.qualifies(it.activeMs, it.pages, goal.minutesPerDay) }
+                        .map { GoalEngine.parseDay(it.localDate) }
+                        .toSet()
                     GoalListItem(
                         goal = goal,
                         bookTitle = titleById[goal.bookId] ?: "",
