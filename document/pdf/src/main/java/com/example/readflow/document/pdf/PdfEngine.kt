@@ -297,6 +297,42 @@ internal fun passwordErrorFor(password: String?, passwordCapable: Boolean): AppE
     else -> PdfCapabilities.passwordUnsupportedError()
 }
 
+/** The word under a tap inside one line box: text plus its proportional edges. */
+internal data class WordBox(val word: String, val left: Float, val right: Float)
+
+/**
+ * RP-068: word text and 0..1-agnostic rect edges for [x] inside a line box of
+ * width [rectWidth] starting at [rectLeft].
+ *
+ * The range from [wordRangeAt] is half-open `[first, last]` where `last` is the
+ * index BEFORE the end, so both consumers must add 1: the substring end bound
+ * (`substring(first, last + 1)`) and the right edge (`(last + 1) * charWidth`).
+ * The previous code used `last` for both, dropping the final glyph from the
+ * word and drawing the highlight one character narrow.
+ */
+internal fun wordBoxAt(lineText: String, x: Float, rectLeft: Float, rectWidth: Float): WordBox? {
+    if (lineText.isEmpty()) return null
+    val charWidth = rectWidth / lineText.length.coerceAtLeast(1)
+    val index = (((x - rectLeft) / charWidth).toInt()).coerceIn(0, lineText.length - 1)
+    val range = wordRangeAt(lineText, index) ?: return null
+    return WordBox(
+        word = lineText.substring(range.first, range.last + 1),
+        left = rectLeft + range.first * charWidth,
+        right = rectLeft + (range.last + 1) * charWidth,
+    )
+}
+
+/** [start, end) char range of the word containing [index]; null on whitespace. */
+internal fun wordRangeAt(text: String, index: Int): IntRange? {
+    if (index !in text.indices) return null
+    if (text[index].isWhitespace()) return null
+    var start = index
+    while (start > 0 && !text[start - 1].isWhitespace()) start--
+    var end = index + 1
+    while (end < text.length && !text[end].isWhitespace()) end++
+    return start until end
+}
+
 internal class PdfSession(
     override val bookId: String,
     /** `PdfRenderer` (API 35+) or `PdfRendererPreV` (API 31–34, extension 13). */
@@ -664,18 +700,13 @@ internal class PdfSession(
                     }
                 for ((lineText, rect) in lineRects) {
                     if (lineText.isBlank() || !rect.contains(x, y)) continue
-                    val charWidth = rect.width() / lineText.length.coerceAtLeast(1)
-                    val index = (((x - rect.left) / charWidth).toInt())
-                        .coerceIn(0, lineText.length - 1)
-                    val range = wordRangeAt(lineText, index) ?: continue
-                    val wordRect = android.graphics.RectF(
-                        rect.left + range.first * charWidth,
-                        rect.top,
-                        rect.left + range.last * charWidth,
-                        rect.bottom,
-                    )
+                    // RP-068: slicing and edges come from the same [start, end)
+                    // range — `substring(first, last)` dropped the final glyph and
+                    // `left + last * charWidth` stopped one character short.
+                    val box = wordBoxAt(lineText, x, rect.left, rect.width()) ?: continue
+                    val wordRect = android.graphics.RectF(box.left, rect.top, box.right, rect.bottom)
                     return@withTextPage PdfTextHit(
-                        word = lineText.substring(range.first, range.last),
+                        word = box.word,
                         rect = NormRect(
                             l = (wordRect.left / pageW).coerceIn(0f, 1f),
                             t = (wordRect.top / pageH).coerceIn(0f, 1f),
@@ -693,17 +724,6 @@ internal class PdfSession(
             }
             null // tap landed on whitespace/margins — no word there
         }
-    }
-
-    /** [start, end) char range of the word containing [index]; null on whitespace. */
-    private fun wordRangeAt(text: String, index: Int): IntRange? {
-        if (index !in text.indices) return null
-        if (text[index].isWhitespace()) return null
-        var start = index
-        while (start > 0 && !text[start - 1].isWhitespace()) start--
-        var end = index + 1
-        while (end < text.length && !text[end].isWhitespace()) end++
-        return start until end
     }
 
     /**
