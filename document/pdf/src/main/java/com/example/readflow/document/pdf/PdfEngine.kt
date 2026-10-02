@@ -68,7 +68,7 @@ class PdfEngineFactory : DocumentEngineFactory {
                     val renderer = openRenderer(pfd, password)
                     // Issue #6/#9: outline parsed once, off the main thread, while
                     // the factory still runs on IO; the session hands it out as-is.
-                    val toc = readOutlineToc(renderer)
+                    val toc = readOutlineToc(file, renderer)
                     PdfSession(book.id, renderer, toc, pfd)
                 } catch (e: Throwable) {
                     runCatching { pfd.close() }
@@ -126,50 +126,40 @@ class PdfEngineFactory : DocumentEngineFactory {
         PdfRendererPreV(pfd)
 
     /**
-     * Issue #9 (TOC always "empty"): two outline sources, tried in order.
+     * Issue #9 (TOC always "empty"): two outline sources, tried in order, each
+     * guarded **independently** so a failure of the raw scan still leaves the
+     * goto-link fallback reachable (the previous single `runCatching` swallowed
+     * the fallback whenever the first source threw).
      *
-     * 1. The raw-bytes [PdfOutlineParser] scan. It now decodes BOTH destination
-     *    forms real outlines use — the bare `/Dest [pageRef …]` array AND the
-     *    `/A << /S /GoTo /D … >>` action — which is why ordinary books used to
-     *    show "This book has no table of contents".
+     * 1. The raw-bytes [PdfOutlineParser] scan, reading through a descriptor the
+     *    scan opens itself — no reflection into the renderer's private fields
+     *    (RP-066: `mFd` does not exist on the shipping classes). It decodes BOTH
+     *    destination forms real outlines use — the bare `/Dest [pageRef …]`
+     *    array AND the `/A << /S /GoTo /D … >>` action — which is why ordinary
+     *    books used to show "This book has no table of contents".
      * 2. `PdfPageGotoLinkContent` from the platform text APIs (API 35+) when the
      *    raw scan finds nothing — real destinations recovered from goto links,
      *    labelled by target page, never fabricated titles (N7).
      *
      * Any surprise degrades to an empty TOC and the honest empty state (N7).
      */
-    private fun readOutlineToc(renderer: Any): List<TocItem> = runCatching {
-        val entries = rawScanToc(renderer)
-        if (entries.isNotEmpty()) return@runCatching entries
-        if (renderer is PdfRenderer && PdfCapabilities.textOnPlatformRenderer()) {
-            gotoLinkToc(renderer)
-        } else {
-            emptyList()
-        }
-    }.getOrDefault(emptyList())
+    private fun readOutlineToc(file: File, renderer: Any): List<TocItem> = resolveOutlineToc(
+        rawScan = { rawScanToc(file, renderer) },
+        gotoLink = {
+            if (renderer is PdfRenderer && PdfCapabilities.textOnPlatformRenderer()) {
+                gotoLinkToc(renderer)
+            } else {
+                emptyList()
+            }
+        },
+    )
 
     /** Outline entries from the raw-bytes parser (plain + action destinations). */
-    private fun rawScanToc(renderer: Any): List<TocItem> {
-        // Descriptor is the same field on both renderer classes and version-free
-        // to access — reach it without touching version-sensitive types.
-        val pfd = PfdAccess.descriptorOf(renderer)
-        val pageCount = when {
-            renderer is PdfRenderer -> renderer.pageCount
-            PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
-            else -> 0
-        }
-
+    private fun rawScanToc(file: File, renderer: Any): List<TocItem> {
+        val pageCount = pageCountOf(renderer)
         if (pageCount <= 0) return emptyList()
-        val size = pfd.statSize
-        if (size <= 0 || size > OUTLINE_READ_MAX_BYTES) return emptyList()
-        val bytes = ByteArray(size.toInt())
-        android.system.Os.pread(pfd.fileDescriptor, bytes, 0, bytes.size, 0L)
-        return PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
-            TocItem(
-                title = entry.title,
-                location = ReadingLocation.Pdf(page = entry.pageIndex),
-            )
-        }
+        val bytes = readOutlineBytes(file) ?: return emptyList()
+        return outlineTocFromBytes(bytes, pageCount)
     }
 
     /**
@@ -200,41 +190,68 @@ class PdfEngineFactory : DocumentEngineFactory {
         return seen.values.toList()
     }
 
-    /**
-     * The platform renderer classes do not expose their backing descriptor; the
-     * factory owns it and hands it to [PdfSession], which closes it. To parse
-     * the outline the factory re-reads the file it just opened — the descriptor
-     * it holds IS that file, so the parse reads through it via `pread` (which
-     * does not move the renderer's shared offset).
-     */
-    private fun getPfd(renderer: PdfRenderer): ParcelFileDescriptor = pfdOf(renderer)
-    private fun getPfd(renderer: PdfRendererPreV): ParcelFileDescriptor = pfdOf(renderer)
-
-    private fun pfdOf(renderer: Any): ParcelFileDescriptor =
-        PfdAccess.descriptorOf(renderer)
-
     private companion object {
-
-        /** Outline parsing reads at most this many bytes (rule 13; 16 MB cap). */
-        const val OUTLINE_READ_MAX_BYTES = 16 * 1024 * 1024
-
         /** Label prefix for goto-link-derived TOC entries (issue #9 fallback). */
         const val PAGE_LABEL_PREFIX = "Page "
     }
 }
 
 /**
- * Reflection-free access to the renderers' private `mFd` descriptor. The
- * platform classes do not publish it; the outline parser needs a descriptor to
- * `pread` the raw bytes. Deliberate, documented, single point of failure — any
- * surprise degrades to an empty TOC (callers wrap in runCatching).
+ * Outline parsing reads at most this many bytes (rule 13; 16 MB cap) — a 500 MB
+ * "PDF" must never be materialised just to look for bookmarks (RP-076/RP-066).
  */
-private object PfdAccess {
-    fun descriptorOf(renderer: Any): ParcelFileDescriptor {
-        val field = renderer.javaClass.getDeclaredField("mFd")
-        field.isAccessible = true
-        return field.get(renderer) as ParcelFileDescriptor
+internal const val OUTLINE_READ_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * RP-066: both outline sources are guarded **independently**. The previous
+ * single `runCatching` around the whole chain meant a throw in the raw scan
+ * skipped the goto-link fallback entirely — the fallback was unreachable
+ * exactly when it was needed.
+ */
+internal fun resolveOutlineToc(
+    rawScan: () -> List<TocItem>,
+    gotoLink: () -> List<TocItem>,
+): List<TocItem> {
+    val entries = runCatching { rawScan() }.getOrElse { emptyList() }
+    if (entries.isNotEmpty()) return entries
+    return runCatching { gotoLink() }.getOrElse { emptyList() }
+}
+
+/**
+ * RP-066: reads the raw outline bytes through a stream this parse owns — the
+ * renderer's descriptor is never borrowed (no reflection, no shared offset).
+ * Returns null when the file is empty or exceeds [OUTLINE_READ_MAX_BYTES].
+ */
+internal fun readOutlineBytes(file: File): ByteArray? {
+    val size = file.length()
+    if (size <= 0 || size > OUTLINE_READ_MAX_BYTES) return null
+    val buffer = ByteArray(size.toInt())
+    file.inputStream().use { input ->
+        var offset = 0
+        while (offset < buffer.size) {
+            val read = input.read(buffer, offset, buffer.size - offset)
+            if (read < 0) break
+            offset += read
+        }
+        if (offset <= 0) return null
+        return if (offset == buffer.size) buffer else buffer.copyOf(offset)
     }
+}
+
+/** Maps parser entries onto the public [TocItem] shape (pure, unit-testable). */
+internal fun outlineTocFromBytes(bytes: ByteArray, pageCount: Int): List<TocItem> =
+    PdfOutlineParser.parse(bytes, pageCount).entries.map { entry ->
+        TocItem(
+            title = entry.title,
+            location = ReadingLocation.Pdf(page = entry.pageIndex),
+        )
+    }
+
+/** Page count from whichever renderer handle backs a factory/session (RP-073 guard input). */
+internal fun pageCountOf(renderer: Any): Int = when {
+    renderer is PdfRenderer -> renderer.pageCount
+    PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
+    else -> 0
 }
 
 internal class PdfSession(
@@ -251,11 +268,7 @@ internal class PdfSession(
 
     private val rendererMutex = Mutex()
 
-    private val pageCount: Int = when {
-        renderer is PdfRenderer -> renderer.pageCount
-        PdfCapabilities.textOnPreVRenderer() -> (renderer as PdfRendererPreV).pageCount
-        else -> 0
-    }
+    private val pageCount: Int = pageCountOf(renderer)
 
     private val _progress = MutableStateFlow(ProgressSnapshot(0, pageCount, 0f))
 
