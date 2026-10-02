@@ -41,7 +41,7 @@
 | RP-015 | MED | `removeBookCompletely` unguarded `File.delete`, no `@Transaction` | Canonical app-private guard + transaction | guard test | DONE |
 | RP-016 | MED | `CollectionDao.delete` leaves `collection_books` orphans | Delete junction rows | DAO test | DONE |
 | RP-017 | MED | `fallbackToDestructiveMigrationOnDowngrade()` wipes on downgrade | Refuse-to-open + message | downgrade test | DONE |
-| RP-018 | MED | `IndexScheduler` drops `requestIndexing` while RUNNING | Loop/APPEND until no PENDING | scheduler test | TODO |
+| RP-018 | MED | `IndexScheduler` drops `requestIndexing` while RUNNING | Loop/APPEND until no PENDING | scheduler test | DONE |
 | RP-019 | MED | `ImportWorker` no cancel; swallows `CancellationException` | Real cancel path; rethrow CE | worker cancel test | TODO |
 | RP-020 | MED | `GoalRepository` goal+reminder multi-write without transaction | `@Transaction` | failure-injection test | TODO |
 | RP-021 | MED | `everyNDays` stored but never consumed | Scheduling consumes it | engine+worker tests | TODO |

@@ -848,3 +848,51 @@ uncaught-exception UI in scope for a MED phase) — but with a clear message
 and zero data loss; a dedicated downgrade screen would be an ADR-level UX
 addition. `SCHEMA_VERSION` must be bumped together with `@Database(version)`
 — enforced by the test, not the compiler.
+
+### RP-018 — IndexScheduler never drops a request while a pass is live (MED) — DONE 2026-10-01
+
+**Finding (red-verified).** `requestIndexing()` enqueued with
+`ExistingWorkPolicy.KEEP` — a request arriving while the unique work was
+ENQUEUED/RUNNING (import finishing mid-run; cold start overlapping an import)
+was **silently discarded**. Books marked PENDING after the running pass had
+snapshotted its work list were never indexed until some later cold start.
+Red: `requestIndexing_whilePassIsLive_appendsFollowUpPass` →
+`expected:<2> but was:<1>` (the second request produced no follow-up pass).
+
+**Fix** (`IndexScheduler.requestIndexing`) — state-aware policy resolved on a
+WorkManager future listener (callers on the main thread never block):
+- chain **live** (ENQUEUED/RUNNING) → `APPEND`: the request is honored with
+  exactly one follow-up pass that re-scans PENDING (cheap no-op when none);
+- chain **finished/failed/cancelled** → `REPLACE`: one fresh pass, no
+  unbounded unique-work history, and a poisoned `APPEND` child can never
+  inherit a failed/cancelled parent.
+
+Two naive single policies were rejected by the tests themselves:
+`APPEND_OR_REPLACE` appends even onto *succeeded* chains (history grew on
+every cold start — caught by the second test), and plain `APPEND` poisons
+children of failed chains; `KEEP` is the original defect.
+
+**Test evidence** (new `IndexSchedulerTest`, Robolectric +
+`WorkManagerTestInitHelper` + a gated `CoroutineWorker` standing in for
+`BookIndexWorker` so a pass can be held live on demand):
+- `requestIndexing_whilePassIsLive_appendsFollowUpPass` — red
+  `expected:<2> but was:<1>`; green after the fix (poll-based: the policy
+  resolves on a WorkManager thread, tests await instead of racing).
+- `requestIndexing_afterChainFinished_startsOneFreshPass` — finished chain is
+  replaced by exactly one new pass (identity-checked: no old ids remain).
+- Mutation: policy reverted to `KEEP` → exactly test 1 fails (5 s await
+  timeout); restored → 2/0.
+
+**Commands + results**
+- `--tests "*IndexSchedulerTest*"`: red `tests=2 failures=1` → `2 failures=0`.
+- Full gate `.\gradlew.bat :core:data:testDebugUnitTest :core:data:lintDebug
+  :feature:settings:testDebugUnitTest :feature:settings:lintDebug
+  :feature:goals:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  `BUILD SUCCESSFUL`, total `tests=143 failures=0`.
+
+**Known gaps.** A request can still race the listener's snapshot (it sees
+"live" a moment after the chain finished and appends one extra pass, or sees
+"finished" a moment before a new pass starts and replaces it) — both outcomes
+are cheap, correct passes over PENDING, never a dropped one. The indexer
+marks failures `FAILED` (never leaving them `PENDING`), so follow-up passes
+always terminate.

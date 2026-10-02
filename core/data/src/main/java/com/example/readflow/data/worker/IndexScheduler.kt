@@ -18,11 +18,40 @@ import kotlinx.coroutines.flow.map
 class IndexScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    /** Requests one indexing pass over every PENDING book. Idempotent. */
+    /**
+     * Requests one indexing pass over every PENDING book.
+     *
+     * RP-018: the old `ExistingWorkPolicy.KEEP` DROPPED the request whenever a
+     * pass was live — an import finishing mid-run left its books PENDING with
+     * no pass left to read them. The policy is now state-aware:
+     *  - a live chain (ENQUEUED/RUNNING) gets exactly one APPENDED follow-up
+     *    pass, so no request is ever dropped;
+     *  - a finished/failed/cancelled chain is REPLACED, so cold starts and
+     *    import bursts never grow an unbounded history (and a poisoned
+     *    APPEND child can never inherit a failed parent).
+     * The query runs through a future listener, so callers (Application on
+     * the main thread) never block on WorkManager.
+     */
     fun requestIndexing() {
         val request = OneTimeWorkRequestBuilder<BookIndexWorker>().build()
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(BookIndexWorker.UNIQUE_NAME, ExistingWorkPolicy.KEEP, request)
+        val workManager = WorkManager.getInstance(context)
+        val infos = workManager.getWorkInfosForUniqueWork(BookIndexWorker.UNIQUE_NAME)
+        infos.addListener(
+            {
+                val live = runCatching {
+                    infos.get().any {
+                        it.state == androidx.work.WorkInfo.State.ENQUEUED ||
+                            it.state == androidx.work.WorkInfo.State.RUNNING
+                    }
+                }.getOrDefault(false)
+                workManager.enqueueUniqueWork(
+                    BookIndexWorker.UNIQUE_NAME,
+                    if (live) ExistingWorkPolicy.APPEND else ExistingWorkPolicy.REPLACE,
+                    request,
+                )
+            },
+            { runnable -> runnable.run() },
+        )
     }
 
     /**
