@@ -96,13 +96,17 @@ class GoalsViewModel @Inject constructor(
     private val statsFlow = combine(
         dailyStatDao.observeRecent(STATS_WINDOW_DAYS),
         dailyStatDao.observe(GoalEngine.dayKey(GoalEngine.today())),
-    ) { recent, today ->
+        goalRepository.observeAll(),
+    ) { recent, today, goals ->
         val daysRead = recent
             .filter { GoalEngine.qualifies(it.activeMs, it.pages) }
             .map { GoalEngine.parseDay(it.localDate) }
             .toSet()
         StatsUiState(
-            streakDays = GoalEngine.currentStreak(GoalEngine.today(), daysRead),
+            // RP-032: a day counts only if some live goal selects it — unselected
+            // days neither extend nor break the streak (F10). No live goal →
+            // every day is a reading day.
+            streakDays = GoalEngine.currentStreak(GoalEngine.today(), daysRead, GoalEngine.streakMaskOf(goals)),
             todayMinutes = ((today?.activeMs ?: 0L) / GoalEngine.MS_PER_MINUTE).toInt(),
             recent = recent
                 .map {

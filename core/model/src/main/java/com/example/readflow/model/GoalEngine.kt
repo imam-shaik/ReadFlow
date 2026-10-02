@@ -92,12 +92,33 @@ object GoalEngine {
         )
     }
 
-    fun currentStreak(today: LocalDate, daysRead: Set<LocalDate>): Int {
-        var streak = 0
-        var cursor = if (daysRead.contains(today)) today else today.minusDays(1)
-        while (daysRead.contains(cursor)) {
-            streak++
+    /**
+     * RP-032 (F10): consecutive **selected** qualifying days ending at [today].
+     * Days the mask does not select neither extend nor break the streak — a
+     * weekday-only goal must not be reset by an unselected Sunday. An unfinished
+     * but *selected* today gets the usual one-day grace (it may simply not have
+     * happened yet); once the walk passes today, a selected day that was not
+     * read ends the streak. The walk is bounded by [MAX_SCAN_DAYS] (RP-043).
+     */
+    fun currentStreak(
+        today: LocalDate,
+        daysRead: Set<LocalDate>,
+        daysMask: Int = defaultDaysMask(),
+    ): Int {
+        var cursor = today
+        // Grace: today is selected but not (yet) read — look at yesterday instead.
+        if (dayMatches(daysMask, cursor) && !daysRead.contains(cursor)) {
             cursor = cursor.minusDays(1)
+        }
+        var streak = 0
+        var scanned = 0
+        while (scanned < MAX_SCAN_DAYS) {
+            if (dayMatches(daysMask, cursor)) {
+                if (!daysRead.contains(cursor)) break
+                streak++
+            }
+            cursor = cursor.minusDays(1)
+            scanned++
         }
         return streak
     }
@@ -110,10 +131,22 @@ object GoalEngine {
 
     fun defaultDaysMask(): Int = 0b0111_1111 // every day
 
+    /**
+     * RP-032 (F10): reading-day mask for the *global* streak. A day is a reading
+     * day when **any** live goal (ACTIVE or PAUSED) selects it — two goals with
+     * complementary masks must not erase each other. With no live goal every day
+     * is a reading day, so the streak degrades to plain consecutive days.
+     */
+    fun streakMaskOf(goals: List<Goal>): Int {
+        val live = goals.filter { it.status == GoalStatus.ACTIVE || it.status == GoalStatus.PAUSED }
+        if (live.isEmpty()) return defaultDaysMask()
+        return live.fold(0) { acc, goal -> acc or goal.readingDaysMask }
+    }
+
     /** Preset masks (F12.1): every day / weekdays (Mon–Fri) / weekends. */
     const val MASK_EVERY_DAY = 0b0111_1111
     const val MASK_WEEKDAYS_MON_FRI = 0b0001_1111 // Mon..Fri
-    const val MASK_WEEKENDS = 0b1100_0000 // Sat+Sun
+    const val MASK_WEEKENDS = 0b0110_0000 // Sat (bit 5) + Sun (bit 6)
 
     /** Page delta the reader has made since goal start, for progress bars. */
     fun deltaPages(currentPage: Int, startPage: Int): Int = (currentPage - startPage).coerceAtLeast(0)

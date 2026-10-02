@@ -76,11 +76,132 @@ class GoalEngineTest {
         assertEquals(0, GoalEngine.currentStreak(monday.minusDays(10), days))
     }
 
+    /**
+     * RP-032 / F10: "unselected days neither extend nor break the streak".
+     * Two clean weeks Mon–Fri with weekends unselected: the old mask-blind walk
+     * stopped at the first unread Sunday (0 from the following Monday); the
+     * masked walk skips the weekend entirely and reports all 10 days.
+     */
+    @Test
+    fun streak_unselectedDaysAreSkipped_notCountedAsMissed() {
+        val week1 = (0L..4L).map { monday.plusDays(it) } // Mon 21 → Fri 25 Sep
+        val week2 = (0L..4L).map { monday.plusDays(7 + it) } // Mon 28 → Fri 2 Oct
+        val daysRead = (week1 + week2).toSet()
+        val followingMonday = monday.plusDays(14)
+        val secondFriday = monday.plusDays(11)
+
+        assertEquals(
+            "10 weekdays with weekends unselected = 10, not 0 (RP-032)",
+            10,
+            GoalEngine.currentStreak(followingMonday, daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI),
+        )
+        // The every-day mask still breaks at the first missed weekend (5 = week 2 only).
+        assertEquals(5, GoalEngine.currentStreak(secondFriday, daysRead))
+    }
+
+    /** A selected day the reader missed really does break the streak. */
+    @Test
+    fun streak_selectedMissedDayBreaks() {
+        val daysRead = setOf(monday, monday.plusDays(1), monday.plusDays(3))
+        // Wednesday selected and unread → the walk stops there (Thursday = 1).
+        assertEquals(
+            1,
+            GoalEngine.currentStreak(monday.plusDays(3), daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI),
+        )
+    }
+
+    /** An unselected "today" is neither a read day nor a missed day. */
+    @Test
+    fun streak_unselectedToday_doesNotBreak() {
+        val daysRead = (0L..4L).map { monday.plusDays(it) }.toSet()
+        val saturday = monday.plusDays(5)
+        assertEquals(
+            5,
+            GoalEngine.currentStreak(saturday, daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI),
+        )
+    }
+
+    /** The one-day grace for an unfinished *selected* today survives the mask walk. */
+    @Test
+    fun streak_unfinishedSelectedToday_keepsPreviousStreak() {
+        // Fri 18 Sep read, weekend unselected, Mon 21 read → today (Tue) unfinished.
+        val daysRead = setOf(monday.minusDays(3), monday)
+        assertEquals(
+            2,
+            GoalEngine.currentStreak(monday.plusDays(1), daysRead, GoalEngine.MASK_WEEKDAYS_MON_FRI),
+        )
+        // Same data under the every-day mask: Sunday is selected and missed → break.
+        assertEquals(1, GoalEngine.currentStreak(monday.plusDays(1), daysRead))
+    }
+
+    /** RP-032: the global streak mask unions every live goal's selection. */
+    @Test
+    fun streakMaskOf_unionsLiveGoals_andDefaultsToEveryDay() {
+        val weekdays = testGoal(mask = GoalEngine.MASK_WEEKDAYS_MON_FRI, status = GoalStatus.ACTIVE)
+        val weekends = testGoal(mask = GoalEngine.MASK_WEEKENDS, status = GoalStatus.ACTIVE)
+        assertEquals(
+            GoalEngine.MASK_EVERY_DAY,
+            GoalEngine.streakMaskOf(listOf(weekdays, weekends)),
+        )
+        assertEquals(GoalEngine.MASK_WEEKDAYS_MON_FRI, GoalEngine.streakMaskOf(listOf(weekdays)))
+        assertEquals(GoalEngine.defaultDaysMask(), GoalEngine.streakMaskOf(emptyList()))
+        // Completed / cancelled goals no longer constrain the streak…
+        assertEquals(
+            GoalEngine.defaultDaysMask(),
+            GoalEngine.streakMaskOf(listOf(weekdays.copy(status = GoalStatus.DONE))),
+        )
+        assertEquals(
+            GoalEngine.defaultDaysMask(),
+            GoalEngine.streakMaskOf(listOf(weekdays.copy(status = GoalStatus.CANCELLED))),
+        )
+        // …but a paused one still describes the reader's days (ADR-003).
+        assertEquals(
+            GoalEngine.MASK_WEEKDAYS_MON_FRI,
+            GoalEngine.streakMaskOf(listOf(weekdays.copy(status = GoalStatus.PAUSED))),
+        )
+    }
+
+    private fun testGoal(mask: Int, status: GoalStatus): Goal = Goal(
+        id = "g",
+        bookId = "b",
+        startDate = monday.toString(),
+        targetDate = null,
+        targetDays = 7,
+        readingDaysMask = mask,
+        startPage = 1,
+        minutesPerDay = null,
+        status = status,
+        createdAt = 0L,
+    )
+
     @Test
     fun dayMask_mondayBit0() {
         assertTrue(GoalEngine.dayMatches(GoalEngine.defaultDaysMask(), monday))
         assertFalse(GoalEngine.dayMatches(0b0000001, monday.plusDays(1))) // Tuesday not set
         assertTrue(GoalEngine.dayMatches(0b0000010, monday.plusDays(1)))
+    }
+
+    /**
+     * RP-032: the weekend preset must actually select **Saturday and Sunday**.
+     * The old `0b1100_0000` set bit 7 (which does not exist) and left Saturday
+     * (bit 5) unselected, so "weekends" meant "Sundays only".
+     */
+    @Test
+    fun presetMasks_selectTheDaysTheyPromise() {
+        val week = (0L..6L).map { monday.plusDays(it) } // Mon → Sun
+        fun selected(mask: Int) = week.filter { GoalEngine.dayMatches(mask, it) }.size
+
+        assertEquals(7, selected(GoalEngine.MASK_EVERY_DAY))
+        assertEquals(5, selected(GoalEngine.MASK_WEEKDAYS_MON_FRI))
+        assertEquals(2, selected(GoalEngine.MASK_WEEKENDS))
+        assertTrue(GoalEngine.dayMatches(GoalEngine.MASK_WEEKENDS, monday.plusDays(5))) // Sat
+        assertTrue(GoalEngine.dayMatches(GoalEngine.MASK_WEEKENDS, monday.plusDays(6))) // Sun
+        assertFalse(GoalEngine.dayMatches(GoalEngine.MASK_WEEKENDS, monday)) // Mon
+        // Bit i = dayOfWeek − 1 for every day of the week.
+        week.forEachIndexed { index, date ->
+            assertEquals(1 shl index, 1 shl (date.dayOfWeek.value - 1))
+            assertTrue(GoalEngine.dayMatches(1 shl (date.dayOfWeek.value - 1), date))
+        }
     }
 
     @Test
