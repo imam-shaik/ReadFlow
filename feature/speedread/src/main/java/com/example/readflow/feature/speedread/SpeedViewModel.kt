@@ -134,6 +134,13 @@ class SpeedViewModel @Inject constructor(
     /** F11 exit mapping: the location the current speed window started from. */
     private var windowStartLocation: ReadingLocation? = null
 
+    /**
+     * RP-119 (D11): where the *next* import window starts, straight from the
+     * engine. Null once the loaded window is the last one, which is how
+     * playback tells the end of a window apart from the end of the book.
+     */
+    private var windowNext: ReadingLocation? = null
+
     /** Last token index already persisted — avoids re-writing the same stop position. */
     private var persistedIndex: Int = -1
 
@@ -199,6 +206,10 @@ class SpeedViewModel @Inject constructor(
                         _state.update { it.copy(loading = false, message = NO_TEXT_MESSAGE) }
                     } else {
                         windowStartLocation = from
+                        // RP-119: the slide target. The engine already hands
+                        // back where the following slice begins; dropping it
+                        // here is what used to end playback at 20 000 chars.
+                        windowNext = window.next
                         persistedIndex = -1
                         tokens = structured
                         // RP-111: a freshly loaded window is a fresh start, so
@@ -279,18 +290,30 @@ class SpeedViewModel @Inject constructor(
         playbackStarted = true
         _state.update { it.copy(playing = true, done = false, countdown = 0) }
         playbackJob = viewModelScope.launch(context = safeHandler) {
-            val words = _state.value.words
+            // Re-taken whenever the window slides (RP-119): the tokens and the
+            // chunk table below belong to the window the cursor is in.
+            var words = _state.value.words
             val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
             // RP-118 (F11.4): the chunk each cursor position falls in comes
             // from the pure, boundary-aware grouping, so a chunk stops at a
             // sentence, clause or paragraph instead of running through it.
             // [tokens] and [words] are set together when the window loads.
-            val chunkEnds = SpeedTiming.chunkEnds(tokens, grouping)
+            var chunkEnds = SpeedTiming.chunkEnds(tokens, grouping)
             val anchorMs = System.nanoTime() / NANOS_PER_MS
             val warmupStartMs = anchorMs
             var scheduledMs = 0L
             var step = _state.value.index
-            while (isActive && step < words.size) {
+            while (isActive) {
+                if (step >= words.size) {
+                    // RP-119 (D11): this window is spent. Slide to the next
+                    // slice and keep the deadline schedule running, or stop
+                    // when the book itself is over.
+                    if (!slideToNextWindow()) break
+                    words = _state.value.words
+                    chunkEnds = SpeedTiming.chunkEnds(tokens, grouping)
+                    step = 0
+                    continue
+                }
                 val chunkEnd = chunkEnds[step]
                 val chunk = words.subList(step, chunkEnd)
                 val nowMs = System.nanoTime() / NANOS_PER_MS
@@ -312,10 +335,52 @@ class SpeedViewModel @Inject constructor(
                 if (remaining > 0) delay(remaining)
                 step = chunkEnd
             }
-            if (words.isNotEmpty()) {
-                _state.update { it.copy(playing = false, done = true, index = words.lastIndex, warmup = false) }
+            // `isActive`: a pause landing between two suspension points must
+            // not be reported as "the book is finished".
+            if (isActive && _state.value.words.isNotEmpty()) {
+                _state.update {
+                    it.copy(playing = false, done = true, index = it.words.lastIndex, warmup = false)
+                }
             }
         }
+    }
+
+    /**
+     * RP-119 (D11 lazy windows): the cursor reached the end of the loaded
+     * window, so the window slides - the engine's `next` locator fetches the
+     * following slice, its tokens become the new cursor space, and the exit
+     * position base ([windowStartLocation]) moves with it so a stop inside the
+     * new window maps back to a reader position inside that window.
+     *
+     * False when there is nowhere to slide: no `next` (the book really is
+     * over), no session, or a slice without a single readable token - an
+     * engine that kept handing back blank slices would otherwise spin this
+     * loop forever. The boundary schedule itself is untouched: [startPlayback]
+     * keeps its anchor, so the slide costs no deadline and no drift.
+     */
+    private suspend fun CoroutineScope.slideToNextWindow(): Boolean {
+        val s = session ?: return false
+        val to = windowNext ?: return false
+        val window = s.textWindow(to, SPEED_WINDOW_CHARS)
+        if (!isActive) return false
+        val structured = withContext(Dispatchers.Default) {
+            SpeedTiming.tokenizeStructured(window.text)
+        }
+        if (!isActive || structured.isEmpty()) return false
+        windowStartLocation = window.from
+        windowNext = window.next
+        // The same index means a different word in a different window, so the
+        // "already persisted" marker must not survive the slide.
+        persistedIndex = -1
+        tokens = structured
+        _state.update {
+            it.copy(
+                words = structured.map { token -> token.text },
+                index = 0,
+                orpIndex = RsvpTimeline.orpIndex(structured.first().text),
+            )
+        }
+        return true
     }
 
     /**
@@ -616,8 +681,18 @@ class SpeedViewModel @Inject constructor(
         /** RP-107: log tag for speed-read coroutine failures (never user-facing). */
         private const val LOG_TAG = "ReadFlowSpeed"
 
-        /** One import window keeps memory bounded (spec: unbounded memory is forbidden). */
-        const val SPEED_WINDOW_CHARS = 20_000
+        /**
+         * RP-119 (D11): one import window is budgeted in *tokens*, not in an
+         * arbitrary character count - about [SPEED_WINDOW_TOKENS] words is
+         * what the reader gets per slice, converted to the characters the
+         * engine's `textWindow` asks for at [AVG_CHARS_PER_TOKEN] (an average
+         * word plus its separator). Playback slides to the next slice instead
+         * of stopping here (see [slideToNextWindow]), and only one slice is
+         * ever resident: memory stays bounded (unbounded memory is forbidden).
+         */
+        const val SPEED_WINDOW_TOKENS = 2_000
+        const val AVG_CHARS_PER_TOKEN = 6
+        const val SPEED_WINDOW_CHARS = SPEED_WINDOW_TOKENS * AVG_CHARS_PER_TOKEN
         const val NO_TEXT_MESSAGE = "This document has no extractable text for speed reading yet."
         const val GENERIC_OPEN_FAILURE = "Couldn't open this book."
 
