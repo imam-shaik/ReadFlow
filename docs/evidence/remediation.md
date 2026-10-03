@@ -3225,3 +3225,58 @@ readability preset still pauses playback (RP-051's note), so a preset cannot be
 tried mid-sentence. The tests hardcode the spec values rather than reading the
 enums: deliberate, so a silent edit to a preset fails the screen test instead of
 tracking it.
+
+---
+
+## RP-117 - the swipe axes and the +/-10/25 WPM steps (F11 controls/gestures)
+
+**Status: DONE 2026-10-03.** Source: new
+`feature/speedread/src/test/.../SpeedGestureTest.kt` (4 tests).
+
+**Finding.** F11's gesture clause promises swipe left/right for a whole
+sentence and swipe up/down for the coarse step, but the screen stepped *words*
+on every axis and offered no +/-10 anywhere: the word buttons already do word
+stepping, so the swipes were duplicating them instead of doing the coarse job
+the spec lists. The swipes had never been exercised, which hid two more
+defects. The drag callbacks compare the travel of a *single* pointer event
+against the threshold, so a finger that glides in small moves never crosses it
+- the handler simply never fires. And a drag that claims nothing is still read
+as a tap by the detector above it, so a swipe that did change the speed would
+also start the 3-2-1 countdown.
+
+**Fix.**
+
+- `SpeedViewModel` gains `nextSentence()` (pairing RP-112's `previousSentence()`)
+  and `stepWpm(delta)` for one signed step. The drag handler sums the per-event
+  travel and steps exactly once per gesture when the sum crosses
+  `SWIPE_DRAG_THRESHOLD` - 24 dp, declared in dp because it is a distance, not
+  a pixel count. Horizontal motion steps a sentence (left = forward, right =
+  back), vertical motion applies the +/-25 WPM coarse step; a near-diagonal
+  drag follows whichever axis travelled furthest, so one swipe never does both.
+- The word area now holds one tap detector plus exactly one drag detector, in
+  that order. The tap detector is the *outer* node: while the finger is still,
+  the drag consumes nothing and the tap goes through; once the drag crosses the
+  touch slop it consumes the events, which is exactly what the tap detector's
+  `waitForUpOrCancellation` waits for, so the tap is cancelled. Both swipe tests
+  assert that no countdown starts behind the step.
+- The +/-10 and +/-25 buttons join the already-scrolling speed row (F11.5)
+  rather than taking a row of their own. The screen's controls were already
+  taller than a phone viewport; a new row pushed the readability presets below
+  the fold, which the RP-116 test reported the moment this landed - moving the
+  buttons into the scrolling row added no height and restored it.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **37 tests / 0
+  failures** (4 new in `SpeedGestureTest`; the other 33 unchanged, including
+  RP-116's preset tests, green again after the layout correction).
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** One step per gesture: a long slow drag still moves the speed
+once, so a reader who wants several steps swipes repeatedly or uses the buttons
+- the spec says "swipe", so that is the literal reading; if hold-and-repeat
+feels better in a device pass, record it as an ADR first. The 24 dp threshold
+is hand-tuned: it sits well above the touch slop and is pinned by the tests,
+but no accessibility study backs it. There is no haptic or visual confirmation
+that a swipe was taken at all, only the WPM label changing.
