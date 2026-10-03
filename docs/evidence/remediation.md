@@ -2154,6 +2154,20 @@ broke compilation or an assertion message would fail these.
 - `docs/evidence/phase-9.md` still says "RP-054 crop", a stale ID from an
   earlier plan numbering; left alone (different row, different wave).
 
+**Follow-up sweep `31aace2` (same day).** The grep pattern above only matched
+*dotted* IDs. Bare section labels were audited next and had the same defect
+class, so 11 files / 12 lines were corrected in a second commit: goal and
+reminder logic cited **F11** (speed reading) where the spec says **F12**
+(`GoalEngine`, `GoalEngineTest`, `ReminderEngine`, `ReminderEngineTest`,
+`GoalRepository`, `ReminderRepository`, `ReminderWorker`), stats cited **F12**
+where it means **F10** (`StatsEngine`, `StatsEngineTest`), the speed-timing
+suite cited **F10** where it means **F11** (`SpeedTimingTest`), and one test
+name carried the non-existent `F11_5` → renamed `F11_Controls`
+(`RsvpTimelineTest`). Commands: `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` `:app:assembleDebug` `:app:lintDebug` → EXIT 0,
+core:model **247 / 0**, core:data **137 / 0**. Remaining known gap is unchanged
+(`SpeedTiming.kt`, blocked by the concurrent RP-118 edit).
+
 
 
 ---
