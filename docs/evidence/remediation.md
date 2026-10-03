@@ -2858,3 +2858,72 @@ the label/TOC to return). Dragging is `ScrubberWithPreview`'s own behaviour and
 is exercised in `core:ui`, not re-tested here; a device pass should confirm the
 preview follows the thumb on a real PDF. EPUB previews are label-only until a
 reflow page renderer exists (F4 scope).
+
+---
+
+## RP-111 - 3-2-1 countdown before play (F11)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`,
+`SpeedReadingScreen.kt`, `res/values/strings.xml`, new `SpeedCountdownTest.kt`.
+
+**Finding.** Spec F11 lists a 3-2-1 countdown among the playback controls
+(BUILD_PLAN:333). RP-040 landed the pure clock - `SpeedTiming.countdownTick`
+returning 3 -> 2 -> 1 -> 0 with `COUNTDOWN_TICKS/TICK_MS/TOTAL_MS` - and its
+evidence said plainly "UI wiring belongs to RP-111/112/113". Nothing called it:
+`play()` started the deadline loop on the first press, so a fresh session began
+moving words immediately with no lead-in.
+
+**Fix.**
+
+- `SpeedUiState.countdown: Int` - 3/2/1 while the gate runs, 0 when idle (0 is
+  both "not counting" and "go", exactly what the pure clock returns).
+- `SpeedViewModel`
+  - `play()` now dispatches: a **fresh** start (never played since load or
+    Stop) runs `startCountdown()`, a resume after pause runs `startPlayback()`.
+    Counting again on every pause would make Pause unusable, so the single bit
+    `playbackStarted` separates the two.
+  - `startCountdown()` reads `SpeedTiming.countdownTick(clockMs() - startedAt)`
+    once per tick and `delay(COUNTDOWN_TICK_MS)` between them. It is bounded by
+    `COUNTDOWN_TICKS` repeats, so a stalled clock can never spin the job, and
+    cancellation raises out of `delay`, so pause/stop/skip cannot reach
+    `startPlayback()`.
+  - `togglePlay()` during the gate **skips** it (the press asked for playback,
+    not for the countdown to finish); `pause()`/`stop()`/`onCleared()` cancel
+    it; `stop()` also clears `playbackStarted` so the next start counts again.
+    `play()` refuses a second press while playing/counting, so two playback
+    loops can never compete for the cursor.
+  - `internal var clockMs` - the countdown's millisecond source (production =
+    monotonic nanos). The test points it at the virtual scheduler, which is what
+    makes 3 -> 2 -> 1 -> 0 assertable without sleeping three seconds.
+- UI: the countdown takes the RSVP stage in place of the word (displayLarge,
+  primary ink), announced per tick through `contentDescription = speed_countdown`
+  with `liveRegion = Polite`, so a screen reader follows it without a focus
+  hunt.
+- Strings: `speed_countdown` ("Starting in %1$d").
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **10 tests / 0
+  failures** (4 pre-existing `SpeedExitPositionTest` + 6 new
+  `SpeedCountdownTest`): gate opens on 3 and moves no word; sequence
+  3 -> 2 -> 1 -> 0 with playback starting only at 0; play during the gate skips
+  it; pause during the gate cancels it and never fires playback later; a resume
+  after pause plays immediately; Stop -> Play counts again.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Harness note (this cost real debugging time - kept for the next timeline
+test).** Virtual time *does* reach `viewModelScope` delays, but
+`TestCoroutineScheduler.advanceTimeBy(n)` runs everything due **strictly
+before** the new clock: a task registered exactly on the boundary (which every
+`delay(TICK_MS)` on a round boundary is) is skipped, the gate then looks frozen,
+and `Thread.sleep` cannot help because the delay was never real. Step with
+`advanceTimeBy(TICK_MS)` **+ `runCurrent()`**, wrapped here as
+`advanceOneTick()` / `finishCountdown()`; the wrapper's KDoc documents the trap.
+
+**Known gaps.** The countdown is a fixed 3 s - no settings toggle (RP-122's
+speed appearance options is the natural home for one) and no cancel outside the
+play button. The warm-up ramp still starts at the playback anchor rather than
+after the gate; that is correct (the gate is not reading time) but deserves a
+device pass. `playbackStarted` is in-memory, so leaving and re-entering speed
+reading counts down again - deliberate, since each visit is a fresh window.
