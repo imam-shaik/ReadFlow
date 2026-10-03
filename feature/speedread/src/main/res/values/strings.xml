@@ -29,5 +29,13 @@
     <string name="speed_preset_expert">Expert</string>
     <string name="speed_warmup">Warm-up</string>
     <string name="speed_too_fast_notice">Above %1$d wpm comprehension drops — check yourself regularly.</string>
+    <string name="speed_comprehension_unrated">Comprehension not rated</string>
+    <string name="speed_comprehension_format">Comprehension %1$d%%</string>
+    <string name="speed_effective_wpm_format">Effective %1$d wpm</string>
+    <string name="speed_comprehension_rate">Rate comprehension</string>
+    <string name="speed_comprehension_title">How much did you follow?</string>
+    <string name="speed_comprehension_slider_desc">Comprehension percent</string>
+    <string name="speed_comprehension_save">Save rating</string>
+    <string name="speed_comprehension_cancel">Cancel</string>
     <string name="speed_gesture_hint">Tap centre to play/pause · swipe up/down for speed · left/right for words</string>
 </resources>

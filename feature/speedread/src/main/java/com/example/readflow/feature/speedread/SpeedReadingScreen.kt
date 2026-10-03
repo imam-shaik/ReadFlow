@@ -44,7 +44,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -90,6 +93,13 @@ private val SWIPE_DRAG_THRESHOLD = 24.dp
 
 /** RP-113: stable handle on the gesture surface for the UI test. */
 internal const val WORD_AREA_TAG = "speed_word_area"
+
+/**
+ * RP-120 (F11 honesty): where the comprehension slider starts when nobody has
+ * rated this run yet - the reader sees it, moves it and saves what they mean;
+ * nothing is recorded until they do.
+ */
+internal const val DEFAULT_COMPREHENSION_PERCENT = 100
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,6 +157,58 @@ fun SpeedReadingScreen(
             dismissButton = {
                 TextButton(onClick = viewModel::dismissContext) {
                     Text(stringResource(SpeedR.string.speed_context_close))
+                }
+            },
+        )
+    }
+
+    // RP-120 (F11 honesty K8): optional self-rated comprehension for the
+    // reader's own book (spec 7.4 - never an auto-generated quiz). The dialog
+    // quotes the effective speed live at the value being dragged, so what the
+    // reader is about to save is exactly what the row will show.
+    var showComprehensionDialog by rememberSaveable { mutableStateOf(false) }
+    if (showComprehensionDialog) {
+        var draft by rememberSaveable { mutableIntStateOf(DEFAULT_COMPREHENSION_PERCENT) }
+        AlertDialog(
+            onDismissRequest = { showComprehensionDialog = false },
+            title = { Text(stringResource(SpeedR.string.speed_comprehension_title)) },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(SpeedR.string.speed_comprehension_format, draft),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    // Hoisted: the semantics lambda below is not composable,
+                    // so the label has to be resolved before it runs.
+                    val sliderLabel = stringResource(SpeedR.string.speed_comprehension_slider_desc)
+                    Slider(
+                        value = draft.toFloat(),
+                        onValueChange = { draft = it.toInt().coerceIn(0, 100) },
+                        valueRange = 0f..100f,
+                        modifier = Modifier.semantics { contentDescription = sliderLabel },
+                    )
+                    Text(
+                        text = stringResource(
+                            SpeedR.string.speed_effective_wpm_format,
+                            RsvpTimeline.effectiveWpm(state.wpm, draft),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setComprehension(draft)
+                        showComprehensionDialog = false
+                    },
+                ) {
+                    Text(stringResource(SpeedR.string.speed_comprehension_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showComprehensionDialog = false }) {
+                    Text(stringResource(SpeedR.string.speed_comprehension_cancel))
                 }
             },
         )
@@ -293,6 +355,23 @@ fun SpeedReadingScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
+                    // RP-120 (F11 honesty K8): the speed the reader set and the
+                    // comprehension they rated stay separate numbers, and the
+                    // effective speed appears only once the second one exists.
+                    // It rides the top of this fixed-height area instead of the
+                    // column above: the control rows below this box have no
+                    // vertical slack on a compact phone, so any added height
+                    // would push the preset chips out of touch range. The word
+                    // and the countdown stay centred below it.
+                    HonestyRow(
+                        comprehensionPercent = state.comprehensionPercent,
+                        effectiveWpm = state.effectiveWpm,
+                        onRateClick = { showComprehensionDialog = true },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
                     if (state.countdown > 0) {
                         // RP-111: the 3-2-1 gate takes the stage in place of the
                         // word; each tick is announced politely so a screen
@@ -517,5 +596,72 @@ fun SpeedReadingScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * RP-120 (F11 honesty K8): the two numbers the spec refuses to merge - the
+ * speed the reader set and the comprehension they rated - plus the effective
+ * speed that follows from both. While nobody has rated comprehension the row
+ * says so and quotes *no* effective speed: unmeasured is not 100 %.
+ */
+@Composable
+internal fun HonestyRow(
+    comprehensionPercent: Int?,
+    effectiveWpm: Int?,
+    onRateClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // Stacked, not side by side: rated + effective + button in one line is
+    // wider than a compact phone, and the rating control would scroll out of
+    // reach - the one thing a reader needs to be able to tap here.
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (comprehensionPercent != null) {
+                    stringResource(SpeedR.string.speed_comprehension_format, comprehensionPercent)
+                } else {
+                    stringResource(SpeedR.string.speed_comprehension_unrated)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (effectiveWpm != null) {
+                Spacer(Modifier.size(12.dp))
+                Text(
+                    text = stringResource(SpeedR.string.speed_effective_wpm_format, effectiveWpm),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        TextButton(
+            onClick = onRateClick,
+            modifier = Modifier.height(48.dp),
+        ) {
+            Text(stringResource(SpeedR.string.speed_comprehension_rate))
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun HonestyRowUnratedPreview() {
+    MaterialTheme {
+        HonestyRow(comprehensionPercent = null, effectiveWpm = null, onRateClick = {})
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun HonestyRowRatedPreview() {
+    MaterialTheme {
+        HonestyRow(comprehensionPercent = 80, effectiveWpm = 266, onRateClick = {})
     }
 }

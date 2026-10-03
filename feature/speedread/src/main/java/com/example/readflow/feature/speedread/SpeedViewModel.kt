@@ -70,10 +70,24 @@ data class SpeedUiState(
      * covers [currentWord], so the control can show its pressed state.
      */
     val bookmarked: Boolean = false,
+    /**
+     * RP-120 (F11 honesty K8): the reader's own comprehension rating for this
+     * run, 0..100, or null while nobody has rated it. Never assumed to be
+     * 100 %: an unrated run must not quote an effective speed at all.
+     */
+    val comprehensionPercent: Int? = null,
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
         get() = if (words.isEmpty()) 0f else (index + 1f) / words.size
+
+    /**
+     * RP-120 (F11 K8): `effective WPM = WPM x comprehension %`, from the pure
+     * [RsvpTimeline.effectiveWpm] - and only while a rating exists, because
+     * speed without comprehension is exactly the claim this metric forbids.
+     */
+    val effectiveWpm: Int?
+        get() = comprehensionPercent?.let { RsvpTimeline.effectiveWpm(wpm, it) }
 }
 
 @HiltViewModel
@@ -649,6 +663,17 @@ class SpeedViewModel @Inject constructor(
     /** F11 Controls: the spec's plain speed steps; grouping is untouched. */
     fun applyWpmPreset(preset: RsvpTimeline.WpmPreset) {
         setWpm(preset.wpm)
+    }
+
+    /**
+     * RP-120 (F11 honesty K8): the reader's own comprehension rating, in
+     * percent - spec 7.4 allows exactly this for the reader's own books
+     * (no auto-generated quiz), and it only feeds the display
+     * ([SpeedUiState.effectiveWpm]). No schedule, no position, so unlike
+     * the speed controls it never disturbs a running playback.
+     */
+    fun setComprehension(percent: Int) {
+        _state.update { it.copy(comprehensionPercent = percent.coerceIn(0, 100)) }
     }
 
     fun setGrouping(size: Int) {

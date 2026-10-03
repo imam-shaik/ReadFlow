@@ -38,6 +38,9 @@ dependencies {
     implementation(project(":document:api"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
+    // RP-120: previews for the speed screen's own components (rule: a component
+    // ships with a preview) - the same pair feature:reader/goals/settings use.
+    implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.animation)
@@ -47,6 +50,7 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.hilt.navigation.compose)
     ksp(libs.hilt.compiler)
+    debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
