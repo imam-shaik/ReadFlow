@@ -3966,3 +3966,23 @@ bounded by the flush cadence). (2) SPEED rows carry no words, pages or
 `avgWpm` until a token-level credit exists, so goals count their minutes while
 book totals and pace ignore them. (3) The page mode is `PAGE` where spec 5
 says `NORMAL`; renaming is a data migration, not a row fix (ADR-008).
+
+---
+
+## RP-122 - Speed appearance options absent | Wire settings | round-trip
+
+**Status:** DONE 2026-10-03.
+
+**Finding:** Spec F11 (BUILD_PLAN.md:335) promises font/size/weight, ORP colour, theme, guide lines on/off, chunk width and a dyslexia-friendly font option for speed reading, but only readerTheme/typeFontFamily/typeFontSizePercent crossed into SpeedUiState. The other five options existed nowhere: no settings keys, no settings UI, no backup fields, no rendering hooks.
+
+**Fix:** five new AppSettings fields with named constants and coercion (ORP colour argb default 0 = follow text, guide lines default true, chunk width clamped 50..100 default 100, weight NORMAL|MEDIUM|BOLD, dyslexia font false), five SettingsBackup mirror fields (keeps the reflection drift test green), five SettingsViewModel setters, a SpeedPane appearance section in settings (ORP colour dropdown, guide-line switch, chunk-width slider, weight dropdown, dyslexia switch, 13 new strings), a SpeedAppearance data class plus toSpeedAppearance() feeding SpeedUiState.appearance, and speedread rendering: themed MaterialTheme/Surface from the stored reader theme, ORP accent colour, word style (size percent, weight, serif/monospace, dyslexia-friendly family), chunk-width fraction on the word box, conditional centre guide tick tagged speed_guide_tick.
+
+**Commands + results:**
+- RED first: compiling against the not-yet-existing API failed with `Unresolved reference 'speedOrpColor'` / `'setSpeedFontWeight'` / `'SpeedAppearance'` / `'GUIDE_TICK_TAG'` / `'assertDoesNotExist'` (core:data SettingsBackupTest.kt:90-94, speedread SpeedAppearanceTest.kt).
+- `.\gradlew.bat :core:data:testDebugUnitTest :feature:settings:testDebugUnitTest :feature:speedread:testDebugUnitTest` -> exit=0, tests=211 failed=0 (core:data 138, settings 23, speedread 50 incl. 4 new SpeedAppearanceTest).
+- `.\gradlew.bat :core:data:lint :feature:settings:lint :feature:speedread:lint :app:assembleDebug` -> exit=0 BUILD SUCCESSFUL; lint-results: core:data "No issues found.", speedread "No issues found.", settings 2 pre-existing PluralsCandidate warnings (strings.xml:91,117 - not added here).
+- Mutation M1 `toSpeedAppearance()` -> `SpeedAppearance()` (settings ignored): 2 failures - `every stored appearance option must reach the screen's state expected:<SpeedAppearance(readerTheme=SEPIA, fontFamily=monospace, fontSizePercent=130, fontWeight=BOLD, dyslexiaFont=true, orpColor=-44462, guideLines=false, chunkWidthPercent=50)> but was:<SpeedAppearance(readerTheme=LIGHT, ...defaults)>` and `Failed: assertDoesNotExist. Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'speed_guide_tick')`.
+- Mutation M2 `if (appearance.guideLines)` -> `if (true)` (guide always drawn): 1 failure - `Failed: assertDoesNotExist. Reason: Did not expect any node but found '1' node that satisfies: (TestTag = 'speed_guide_tick')` in guideLineOffAndHalfWidthReachTheLayout.
+- Both mutations restored; final gate green (211/0, lints clean, BUILD SUCCESSFUL).
+
+**Known gaps:** settings-screen speed appearance lives in the reading-mode settings section, not as its own route (BUILD_PLAN:137); SettingsViewModel has no direct speedAppearance_roundTrips test - round-trip is covered by SettingsBackupTest (encode->decode->DataStore->read) and SpeedAppearanceTest (DataStore->repo->state->layout); ORP colour options cover TEXT/RED/ORANGE/BLUE/GREEN (all >= 3:1 contrast on white and black), no custom picker; build machine disk pressure (0.2 GB free) required clearing the Gradle build cache (regenerates itself) and a zero-byte test-results metadata file left by an interrupted run caused `Unknown type of test metadata` once - cleared `build/test-results`.
