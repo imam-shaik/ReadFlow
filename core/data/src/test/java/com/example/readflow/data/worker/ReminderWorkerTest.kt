@@ -186,8 +186,10 @@ class ReminderWorkerTest {
         val notification = posted[0]
 
         assertEquals("Reading time", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+        // RP-055: minutes are CEIL — 30 pages × (63 500 words / 254 pages) ÷ 230
+        // wpm = 32.61 min, so the body quotes 33. Truncation used to say 32.
         assertEquals(
-            "Atomic Habits · pages 107 → 137 today (≈32 min)",
+            "Atomic Habits · pages 107 → 137 today (≈33 min)",
             notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
         )
 

@@ -114,7 +114,7 @@ fun GoalDetailScreen(
                     pagesSince = calc?.pagesSinceStart ?: 0,
                     readingDaysLeft = calc?.readingDaysLeft ?: 0,
                     dailyTargetPages = calc?.dailyTargetPages ?: 0,
-                    dailyMinutes = calc?.dailyMinutes ?: 0,
+                    dailyMinutes = calc?.dailyMinutes,
                     progressState = calc?.progressState?.name ?: "",
                     totalPages = state.totalPages,
                     currentPage = state.currentPage,
@@ -182,7 +182,7 @@ private fun GoalDetailContent(
     pagesSince: Int,
     readingDaysLeft: Int,
     dailyTargetPages: Int,
-    dailyMinutes: Int,
+    dailyMinutes: Int?,
     progressState: String,
     totalPages: Int,
     currentPage: Int,
@@ -237,7 +237,12 @@ private fun GoalDetailContent(
                     DetailRow(stringResource(GoalsR.string.goal_pages_since), pagesSince.toString())
                     DetailRow(stringResource(GoalsR.string.goal_reading_days_left), readingDaysLeft.toString())
                     DetailRow(stringResource(GoalsR.string.goal_daily_pages), dailyTargetPages.toString())
-                    DetailRow(stringResource(GoalsR.string.goal_daily_minutes), dailyMinutes.toString())
+                    DetailRow(
+                        stringResource(GoalsR.string.goal_daily_minutes),
+                        // RP-055: an unknown estimate reads as unknown, never 0.
+                        dailyMinutes?.toString()
+                            ?: stringResource(GoalsR.string.goal_daily_minutes_unknown),
+                    )
                     Text(
                         text = when (progressState) {
                             "AHEAD" -> stringResource(GoalsR.string.goal_state_ahead)

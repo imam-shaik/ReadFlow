@@ -2,6 +2,7 @@ package com.example.readflow.model
 
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
 
 /**
  * Pure goal logic (spec F12) — no Android imports, test-first (AGENTS rule 7).
@@ -285,9 +286,18 @@ object GoalEngine {
             if (readingDaysIncludingToday <= 0) remainingPages
             else (remainingPages + readingDaysIncludingToday - 1) / readingDaysIncludingToday
 
+        // RP-055: a target is CEIL — truncating 4.2 min to 4 asks for less than
+        // the day needs. A pace of 0 (book size not known yet) or a non-finite
+        // one is honestly `null`, never a fabricated "1 minute"; done is 0.
+        // The clamp only guards Double -> Int overflow on pathological input.
+        val minutesNeeded = dailyTargetPages * minutesPerPage
         val dailyMinutes =
-            if (remainingPages == 0) 0
-            else (dailyTargetPages * minutesPerPage).toInt().coerceAtLeast(1)
+            when {
+                remainingPages == 0 -> 0
+                !minutesNeeded.isFinite() || minutesNeeded <= 0.0 -> null
+                else ->
+                    ceil(minutesNeeded).coerceAtMost(Int.MAX_VALUE.toDouble()).toInt()
+            }
 
         val daysSinceStart = ChronoUnit.DAYS.between(startDay, today).toInt().coerceAtLeast(0)
 

@@ -2,6 +2,7 @@ package com.example.readflow.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -380,6 +381,108 @@ class GoalEngineTest {
         )
         assertEquals(GoalProgress.DONE, calc.progressState)
         assertEquals(0, calc.dailyMinutes)
+    }
+
+    // ---- RP-055: dailyMinutes rounds up, and admits when it does not know ----
+
+    /** 21 pages / 7 days = 3 pages × 1.4 min = 4.2 min → 5, never the truncated 4. */
+    @Test
+    fun calculation_dailyMinutes_ceilsFractionalMinutes() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 21,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 1.4,
+        )
+        assertEquals(3, calc.dailyTargetPages)
+        assertEquals(5, calc.dailyMinutes)
+    }
+
+    /** A whole page is never a 0-minute target: 0.4 min rounds up to 1. */
+    @Test
+    fun calculation_dailyMinutes_neverRoundsASinglePageDownToZero() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 7,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 0.4,
+        )
+        assertEquals(1, calc.dailyTargetPages)
+        assertEquals(1, calc.dailyMinutes)
+    }
+
+    /**
+     * RP-055: `minutesPerPage = 0.0` means the pace is not known yet (book
+     * size still unknown). The honest answer is `null`, never a fabricated
+     * "1 minute".
+     */
+    @Test
+    fun calculation_dailyMinutes_isNullWhenThePaceIsUnknown() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 7,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 0.0,
+        )
+        assertEquals(1, calc.dailyTargetPages)
+        assertNull(calc.dailyMinutes)
+    }
+
+    /** Done is done: 0 minutes, even when there is no pace to compute from. */
+    @Test
+    fun calculation_dailyMinutes_isZeroWhenDone_evenWithAnUnknownPace() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 100,
+            startPage = 0,
+            totalPages = 100,
+            pagesReadSinceStart = 100,
+            minutesPerPage = 0.0,
+        )
+        assertEquals(GoalProgress.DONE, calc.progressState)
+        assertEquals(0, calc.dailyMinutes)
+    }
+
+    /** NaN / infinity cannot become an Int — they are "unknown", not 0/1/MAX. */
+    @Test
+    fun calculation_dailyMinutes_isNullForNonFinitePace() {
+        for (pace in listOf(Double.NaN, Double.POSITIVE_INFINITY)) {
+            val calc = GoalEngine.calculation(
+                today = mondayBase,
+                startDay = mondayBase,
+                targetDays = 7,
+                targetDate = null,
+                readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+                currentPage = 0,
+                startPage = 0,
+                totalPages = 7,
+                pagesReadSinceStart = 0,
+                minutesPerPage = pace,
+            )
+            assertNull("pace=$pace must be unknown", calc.dailyMinutes)
+        }
     }
 
     // ---- RP-034: ahead / on-track / behind vs the linear plan ---------------

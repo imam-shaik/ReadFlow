@@ -76,6 +76,7 @@
     <string name="goal_reading_days_left">Reading days left</string>
     <string name="goal_daily_pages">Pages per day</string>
     <string name="goal_daily_minutes">Minutes per day</string>
+    <string name="goal_daily_minutes_unknown">Minutes unknown</string>
     <string name="goal_state_ahead">Ahead of pace</string>
     <string name="goal_state_behind">Behind pace</string>
     <string name="goal_state_done">Finished</string>

@@ -31,6 +31,12 @@ data class GoalCalculation(
     val pagesSinceStart: Int,
     val remainingPages: Int,
     val dailyTargetPages: Int,
+    /**
+     * RP-055: minutes today = ceil([dailyTargetPages] × the known pace).
+     * `0` once nothing is left to read; `null` when the pace is **unknown**
+     * (book size not known yet) — callers show an honest "unknown" or fall
+     * back rather than inventing a number.
+     */
     val dailyMinutes: Int?,
     val progressState: GoalProgress,
     val deltaPages: Int,
