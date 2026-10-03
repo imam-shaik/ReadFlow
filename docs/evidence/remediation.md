@@ -2927,3 +2927,62 @@ play button. The warm-up ramp still starts at the playback anchor rather than
 after the gate; that is correct (the gate is not reading time) but deserves a
 device pass. `playbackStarted` is in-memory, so leaving and re-entering speed
 reading counts down again - deliberate, since each visit is a fresh window.
+
+---
+
+## RP-112 - sentence / paragraph back (F11 controls)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`,
+`SpeedReadingScreen.kt`, `res/values/strings.xml`, new
+`SpeedSentenceStepTest.kt`.
+
+**Finding.** RP-040 shipped `previousSentenceStartIndex`,
+`nextSentenceStartIndex`, `paragraphStartIndex` and `nextParagraphStartIndex`
+and said "UI wiring belongs to RP-111/112/113". Nothing called them: the speed
+reader's only steps were word-level, and the ViewModel kept
+`List<String>` - the sentence/paragraph boundaries that make those APIs
+usable were thrown away at load time, so F11's "sentence-back (⏮) and
+paragraph-back" controls had nothing to step *to*.
+
+**Fix.**
+
+- `SpeedViewModel`
+  - `tokens: List<SpeedTiming.Token>` - the same window, kept structured
+    alongside `SpeedUiState.words`. Load now calls `tokenizeStructured` once
+    and derives `words = tokens.map { it.text }`, which RP-041's parity test
+    guarantees is `tokenize`'s exact output, so what is displayed does not
+    change.
+  - `previousSentence()` / `previousParagraph()` -> `stepToIndex(...)`: one
+    place that pauses first (the deadline scheduler would overwrite an index on
+    its next chunk) and clamps into the loaded window. Boundary decisions stay
+    in the pure RP-040 code - the ViewModel never re-derives them (rule 12).
+  - `previousParagraph` is the F11 "paragraph-back": the start of the paragraph
+    being read, per `paragraphStartIndex`'s contract - 0 while already inside
+    the first one.
+- UI: a second control row above the existing word row with the two F11
+  controls - `Icons.AutoMirrored.Filled.Undo` (sentence-back) and
+  `Icons.Default.Replay` (paragraph-back), each a 48 dp `IconButton` with a
+  resource `contentDescription`. The existing word controls are untouched, so
+  nothing the reader already used moved (rule 12).
+- Strings: `speed_previous_sentence`, `speed_paragraph_back`.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **16 tests / 0
+  failures** (6 `SpeedCountdownTest` + 4 `SpeedExitPositionTest` + 6 new
+  `SpeedSentenceStepTest`): the displayed words are byte-for-byte what
+  `tokenize` produces (the tokenizer swap is display-neutral); sentence-back
+  walks 8 -> 3 -> 0 through two sentences one at a time; at index 0 it does not
+  move; paragraph-back lands on the paragraph's first word ("Para") and stops
+  there; inside the first paragraph it rewinds to 0; and a step taken while
+  playback is running pauses it first.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** `nextSentenceStartIndex` / `nextParagraphStartIndex` are still
+unwired - the spec's control list names only the two "back" controls, and
+forward sentence stepping belongs with RP-117 (which retargets the ←/→ gestures
+from word to sentence). No "context reveal" yet: that is RP-113 and will reuse
+the same `tokens` field. The two new controls are a separate row because the
+bottom row was already at four 48 dp targets; a device pass should confirm the
+stack still fits a small screen with the keyboard closed.
