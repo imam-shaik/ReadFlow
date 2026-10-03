@@ -2767,3 +2767,94 @@ a real tap on a device WebView still needs the device QA pass. The mini-menu's
 Delete is a direct soft delete — no attachment-confirmation (F9.6) and no Undo
 snackbar on that path (the panel's path has both). Merge/split of overlapping
 highlights (F9.2) is untouched.
+
+---
+
+## RP-110 - Bottom bar scrubber, preview, back chip (F7)
+
+**Status: DONE 2026-10-03.** Sources: `feature/reader/.../ReaderScreen.kt`,
+`ReaderViewModel.kt`, `res/values/strings.xml`,
+`ReaderPositionPersistenceTest.kt`.
+
+**Findings ("component exists unused; no tappable page label").**
+
+1. `core:ui`'s `ScrubberWithPreview` (`Pickers.kt:90`) had **no caller anywhere
+   in the app**. The bottom bar drew a `LinearProgressIndicator`, which shows
+   progress but cannot *seek* it (BUILD_PLAN:289 / F6): dragging the bar did
+   nothing, so on a 400-page PDF the only ways forward were TOC, the page
+   dialog or search.
+2. The page label was a bare `Text`. F7's "tappable label that opens Go to
+   page" existed only in the overflow menu - a multi-tap detour for the
+   most-used jump.
+3. A jump (scrub release, TOC, search hit) dropped the reader somewhere new
+   with no way back to where they were.
+
+**Fix.**
+
+- `ReaderViewModel`
+  - top-level pure `pageIndexForFraction(fraction, totalPages)`: the **single**
+    formula the preview *and* the release share, so what the reader sees while
+    dragging is exactly what the release lands on (clamped to 0..1; a book with
+    no page count reports 0 and the caller keeps its position instead of
+    guessing - rule 13, named constants).
+  - `goToFraction(fraction)` -> `locationForPage(pageIndexForFraction(...))` ->
+    `goToLocation`; a format with no page concept keeps its position (honest
+    no-op).
+  - **back chip**: `goToLocation` now captures `s.currentLocation()` and
+    `s.progress.value.fraction` around `s.goTo` (both engines publish progress
+    synchronously inside `goTo`) and, when the jump covers
+    `>= BIG_JUMP_FRACTION` (0.1), records the origin in
+    `preJumpLocation: StateFlow<ReadingLocation?>`. `restorePreJump()` jumps
+    back and **suppresses exactly one measurement** - landing back is itself a
+    big jump, so without the suppression the chip would re-arm pointing at the
+    page just left. `clearPreJump()` retires it without navigating.
+  - `renderThumbnail(page)`: preview renders at `SCRUB_THUMBNAIL_SCALE` (0.5)
+    into its **own** 8-entry `thumbnailCache`, not `pageCache` - the two run at
+    different scales, and sharing would serve a thumbnail where the reader
+    expects a full page (or evict the page being read while the thumb moves).
+    Both caches are dropped in `onCleared`.
+- `ReaderScreen`
+  - bottom bar: `LinearProgressIndicator` -> `ScrubberWithPreview` (release =
+    `onGoToFraction`), wrapped in a `MaterialTheme` whose primary/secondary are
+    the reading theme's ink, because the component takes no colours and would
+    otherwise show the one-size app primary instead of the theme under it.
+  - `preview` = `ScrubPreview`: target page thumbnail + "Page 51 of 100";
+    reflow engines have no page renderer and return null, so EPUB shows the
+    label alone - the same honest fallback the reader body uses.
+  - page label is now a `TextButton` with `heightIn(min = 48.dp)` (N7) that
+    opens Go to page; the back chip is a `TextButton` + a 48 dp `Close`
+    `IconButton` that auto-retires after `BACK_CHIP_VISIBLE_MS` (8 s) so a
+    stale offer never lingers.
+  - strings `reader_back_to_where_i_was`, `reader_dismiss_back_chip`; the now
+    unused `PROGRESS_TRACK_ALPHA` and `LinearProgressIndicator` import removed.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:reader:testDebugUnitTest` -> **40 tests / 0 failures**
+  (34 pre-existing + 6 new in `ReaderPositionPersistenceTest`):
+  `goToFraction_landsOnThePageThePreviewShowed_andArmsTheBackChip`,
+  `goToFraction_withinTheBigJumpThreshold_keepsTheChipRetired`,
+  `restorePreJump_returnsToTheOrigin_andDoesNotReArmItself`,
+  `clearPreJump_retiresTheOfferWithoutNavigating`,
+  `renderThumbnail_returnsNull_whenTheEngineHasNoPageRenderer`,
+  `pageIndexForFraction_mapsPreviewAndCommitThroughOneFormula`.
+  The fake gained `locationForPage`, i.e. the release resolves through the
+  engine exactly as production does (the interface default is `null`, so the
+  test would otherwise have silently asserted a no-op).
+- `.\gradlew.bat :feature:reader:lint` -> BUILD SUCCESSFUL; the SARIF still
+  holds only the two pre-existing findings (`PluralsCandidate`
+  `strings.xml:7`, `UseKtx` `ReaderScreen.kt:434` `Uri.parse`).
+- `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+- Repo-wide `testDebugUnitTest lint` stays red from the concurrent session's
+  in-flight work (`app/src/test/.../BackupRulesTest.kt`, `GoalRepositoryTest`)
+  - untouched here; the three commands above are this fix's gate.
+
+**Known gaps.** The chip arms from `goToLocation` jumps (scrub release, TOC,
+search hit, bookmark follow). `goToPage`/`step` go through `navigateTo`, which
+deliberately does *not* arm it: those are ±page turns, and on a short book
+(e.g. 5 pages) every single turn would cross the 10 % fraction threshold and
+spam the chip. The page dialog therefore offers no chip (the reader still has
+the label/TOC to return). Dragging is `ScrubberWithPreview`'s own behaviour and
+is exercised in `core:ui`, not re-tested here; a device pass should confirm the
+preview follows the thumb on a real PDF. EPUB previews are label-only until a
+reflow page renderer exists (F4 scope).
