@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.readflow.document.HighlightStyle
 import com.example.readflow.model.ReadingLocation
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -129,6 +131,35 @@ class ReflowHighlightRestoreTest {
                 listOf(EpubSession.HighlightRestore("h2", location, Color.BLUE)),
             )
             session.removeHighlight("h1")
+        } finally {
+            session.close()
+        }
+    }
+
+    /**
+     * RP-109 (F9.2 / ADR-006): Readium 3.3.0 ships `Highlight` and `Underline`
+     * decoration styles only, so the engine renders both and honestly refuses
+     * strike — returning false instead of drawing an underline under a
+     * strike-typed annotation. The toolbar never sends STRIKE to EPUB, but the
+     * refusal is the contract the reader relies on.
+     */
+    @Test
+    fun `fill and underline are rendered but strike is refused`(): Unit = runBlocking {
+        val session = EpubSession(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            bookId = "book",
+            file = File("unused.epub"),
+            password = null,
+        )
+        try {
+            assertTrue(session.applyHighlight("fill", location, Color.YELLOW, HighlightStyle.FILL))
+            assertTrue(
+                session.applyHighlight("line", location, Color.BLUE, HighlightStyle.UNDERLINE),
+            )
+            assertFalse(
+                "strike must be refused while Readium cannot draw it",
+                session.applyHighlight("strike", location, Color.RED, HighlightStyle.STRIKE),
+            )
         } finally {
             session.close()
         }

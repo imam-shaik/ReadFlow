@@ -52,6 +52,14 @@ interface ReaderFragmentHost {
      */
     val centreTapRequests: Flow<Unit> get() = emptyFlow()
 
+    /**
+     * RP-109 (F9.2): ids of text marks the user tapped in engine-rendered
+     * content — the entry point for the highlight mini-menu (change colour,
+     * edit note, delete). Empty for engines that render through their own
+     * surface (PDF draws its marks in Compose and hits them itself).
+     */
+    val decorationTapRequests: Flow<String> get() = emptyFlow()
+
     companion object {
         /** Required Bundle/args key for [androidx.fragment.app.FragmentFactory] restoration. */
         const val ARG_BOOK_ID = "bookId"

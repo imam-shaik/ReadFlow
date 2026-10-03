@@ -37,6 +37,16 @@ internal class ReflowReaderFragmentHost(
     private val _centreTapRequests = MutableSharedFlow<Unit>(extraBufferCapacity = CENTRE_TAP_BUFFER_SIZE)
     override val centreTapRequests: Flow<Unit> = _centreTapRequests
 
+    private val _decorationTapRequests = MutableSharedFlow<String>(extraBufferCapacity = DECORATION_TAP_BUFFER_SIZE)
+    override val decorationTapRequests: Flow<String> = _decorationTapRequests
+
+    init {
+        // RP-109 (F9.2): the engine stores this listener as soon as the host is
+        // built (it may precede the navigator) and forwards every activation in
+        // the `annotations` group — that id is what the mini-menu opens on.
+        session.addDecorationActivatedListener { id -> _decorationTapRequests.tryEmit(id) }
+    }
+
     /** Called by the navigator listener when the user activates an external link (N1). */
     fun emitExternalLink(url: String) {
         _externalLinkRequests.tryEmit(url)
@@ -48,6 +58,9 @@ internal class ReflowReaderFragmentHost(
 
         /** Centre taps arrive at most a few per second; drops are harmless. */
         const val CENTRE_TAP_BUFFER_SIZE = 4
+
+        /** Mark taps are rare (one per mini-menu); a tiny buffer is plenty. */
+        const val DECORATION_TAP_BUFFER_SIZE = 4
     }
 
     /**
