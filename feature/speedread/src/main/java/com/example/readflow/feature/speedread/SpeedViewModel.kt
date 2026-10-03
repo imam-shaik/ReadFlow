@@ -51,6 +51,11 @@ data class SpeedUiState(
      * when playback is allowed to run. 0 also means "not counting down".
      */
     val countdown: Int = 0,
+    /**
+     * RP-113 (F11 context reveal): the surrounding sentences shown while
+     * paused; null while hidden.
+     */
+    val revealedContext: String? = null,
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
@@ -341,7 +346,9 @@ class SpeedViewModel @Inject constructor(
         viewModelScope.launch(context = safeHandler) { flushExitPositionNow(stopIndex, session) }
         // RP-111: a stopped session is fresh again, so Play counts 3-2-1 anew.
         playbackStarted = false
-        _state.update { it.copy(playing = false, index = 0, done = false, warmup = false) }
+        _state.update {
+            it.copy(playing = false, index = 0, done = false, warmup = false, revealedContext = null)
+        }
     }
 
     fun nextWord() {
@@ -379,6 +386,42 @@ class SpeedViewModel @Inject constructor(
     private fun stepToIndex(target: Int) {
         pause()
         _state.update { it.copy(index = target.coerceIn(0, it.words.lastIndex.coerceAtLeast(0))) }
+    }
+
+    /**
+     * RP-113 (F11 context reveal): pause → show the sentence being read plus
+     * [SpeedTiming.CONTEXT_SENTENCES_EACH_SIDE] on each side → resume. A second
+     * press closes it, and an empty window reveals nothing instead of a blank
+     * panel.
+     */
+    fun toggleContextReveal() {
+        if (_state.value.revealedContext != null) {
+            dismissContext()
+            return
+        }
+        val reveal = SpeedTiming.contextWindow(tokens, _state.value.index)
+            .joinToString(separator = " ") { it.text }
+        if (reveal.isEmpty()) return
+        pause()
+        _state.update { it.copy(revealedContext = reveal) }
+    }
+
+    /** RP-113: hide the reveal without resuming - the reader chooses what next. */
+    fun dismissContext() {
+        if (_state.value.revealedContext != null) {
+            _state.update { it.copy(revealedContext = null) }
+        }
+    }
+
+    /**
+     * RP-113: the reveal's Resume - hide it and pick playback back up. A reveal
+     * opened *after* playing resumes straight away (RP-111 keeps the gate
+     * retired for a resume); one opened before any playback is a fresh start
+     * and is still greeted by the 3-2-1.
+     */
+    fun resumeFromContext() {
+        dismissContext()
+        play()
     }
 
     fun setWpm(wpm: Int) {

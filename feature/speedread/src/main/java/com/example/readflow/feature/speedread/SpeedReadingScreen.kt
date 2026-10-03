@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +71,9 @@ import kotlinx.coroutines.launch
 /** WPM step per swipe-up/down (F11.6: ±25 WPM). */
 private const val SWIPE_WPM_STEP = 25
 
+/** RP-113: stable handle on the gesture surface for the UI test. */
+internal const val WORD_AREA_TAG = "speed_word_area"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpeedReadingScreen(
@@ -83,6 +89,27 @@ fun SpeedReadingScreen(
             viewModel.flushExitPositionNow()
             onBack()
         }
+    }
+
+    // RP-113 (F11): pause → show the surrounding sentences → resume. It floats
+    // above whatever branch of the screen is below, so it also works over an
+    // error or a loading state that raced the reveal.
+    state.revealedContext?.let { revealed ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissContext,
+            title = { Text(stringResource(SpeedR.string.speed_context_title)) },
+            text = { Text(revealed) },
+            confirmButton = {
+                TextButton(onClick = viewModel::resumeFromContext) {
+                    Text(stringResource(SpeedR.string.speed_context_resume))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissContext) {
+                    Text(stringResource(SpeedR.string.speed_context_close))
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -171,11 +198,15 @@ fun SpeedReadingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp)
+                        .testTag(WORD_AREA_TAG)
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { viewModel.togglePlay() },
                                 onDoubleTap = { viewModel.stop() },
-                                onLongPress = { viewModel.previousWord() },
+                                // RP-113 (F11): long-press is the context reveal;
+                                // it used to step a word, which the word buttons
+                                // already do.
+                                onLongPress = { viewModel.toggleContextReveal() },
                             )
                         }
                         .pointerInput(Unit) {
