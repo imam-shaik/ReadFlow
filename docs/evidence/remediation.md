@@ -3118,3 +3118,64 @@ sentence/paragraph row rather than next to the word buttons; if a device pass
 finds it too far from the play button, move it. Bookmark presses are not
 announced to TalkBack beyond the button's own content description - a
 polite live region would be a cheap follow-up.
+
+
+---
+
+## RP-115 - auto-pause on background, keep screen on (F11)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`,
+`SpeedReadingScreen.kt`, new `SpeedLifecycleTest.kt`.
+
+**Finding.** F11 lists "auto-pause on interruptions (call, app background,
+screen off)" and "keep screen on". The speed screen implemented neither: a
+reader who switched apps - or let the screen time out - kept playing into the
+dark, and the display could sleep mid-sentence at up to 3000 WPM.
+
+**Fix.**
+
+- **Auto-pause:** `SpeedReadingScreen` observes the composition's
+  `LocalLifecycleOwner` and, on `ON_STOP` (background *and* screen-off - both
+  report it), calls the new `SpeedViewModel.onBackgrounded()`. That method
+  pauses only when something is actually running (`playing || countdown > 0`),
+  so returning to an idle reader never causes a needless position write, and it
+  routes through the ordinary `pause()` - same position flush, same behaviour as
+  the pause button. `ON_START` deliberately does **not** resume: the reader
+  decides when to start again (RP-111 keeps the 3-2-1 gate retired for that
+  resume), and the countdown is cancelled along with playback because
+  `pause()` cancels it.
+- **Keep screen on:** `DisposableEffect(state.playing)` sets the host view's
+  `keepScreenOn` flag while words stream and clears it when playback stops (and
+  on dispose). This is the same `View` flag Compose's
+  `Modifier.keepScreenOn()` drives (verified against the AOSP implementation:
+  `Owner.incrementKeepScreenOnCount()` ends in `view.keepScreenOn = count > 0`),
+  but setting it through `LocalView` keeps it observable from a test.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **30 tests / 0
+  failures** (5 new `SpeedLifecycleTest` + 4 + 5 + 6 + 4 + 6 unchanged):
+  - `backgroundingWhilePlaying_pausesPlayback` - `ON_STOP` stops playback and
+    does **not** reset the window (pause, not Stop).
+  - `backgroundingDuringTheCountdown_cancelsTheGate` - the 3-2-1 is cancelled
+    with it.
+  - `returningToTheForeground_doesNotResumeOnItsOwn` - `ON_START`/`ON_RESUME`
+    leave the reader paused.
+  - `backgroundingWhileIdle_leavesTheReaderQuiet` - an idle session is not
+    disturbed.
+  - `keepScreenOn_isHeldOnlyWhileWordsStream` - flag false before play, true
+    while playing, false again after pause. The test drives a real
+    `LifecycleRegistry` and a real `View` injected through
+    `LocalLifecycleOwner`/`LocalView`, so the wiring under test is the
+    production wiring, not a stand-in.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** The spec's "call" interruption would need telephony
+permissions, which rule 9 forbids without an ADR - `ON_STOP` covers the cases
+the app can observe for free (background, screen off, other apps taking over);
+a permissions ADR is the follow-up if a device pass shows calls matter. Nothing
+*resumes* after an interruption, by design (see above) - if a user expects
+auto-resume, that is a product decision to record in an ADR first. Rotation
+inherits the pause because the activity goes through `ON_STOP`; process death
+falls back on RP-105 exit-position flush.
