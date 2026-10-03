@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
@@ -218,6 +219,7 @@ class SpeedContextRevealTest {
                     savedStateHandle = androidx.lifecycle.SavedStateHandle(mapOf("bookId" to bookId)),
                     bookRepository = bookRepository,
                     settingsRepository = settingsRepository,
+                    annotationRepository = AnnotationRepository(db.annotationDao()),
                     engineFactory = DocumentEngineFactory { _, _ -> Result.success(fake!!) },
                     appScope = appScope,
                 ) as T

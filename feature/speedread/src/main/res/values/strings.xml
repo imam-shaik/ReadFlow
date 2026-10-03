@@ -11,6 +11,8 @@
     <string name="speed_context_title">Around this word</string>
     <string name="speed_context_close">Close</string>
     <string name="speed_context_resume">Resume</string>
+    <string name="speed_bookmark_word">Bookmark this word</string>
+    <string name="speed_bookmark_remove">Remove bookmark for this word</string>
     <string name="speed_wpm_format">%1$d wpm</string>
     <string name="speed_word_progress">Word %1$d of %2$d</string>
     <string name="speed_loading">Extracting text…</string>

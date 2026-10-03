@@ -19,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -356,7 +358,8 @@ fun SpeedReadingScreen(
 
                 // F11 boundary controls: sentence-back and paragraph-back
                 // (RP-112) sit above the word-level row so the existing
-                // controls keep their place.
+                // controls keep their place; RP-114 parks the bookmark here
+                // too - the word row is already full.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -373,6 +376,25 @@ fun SpeedReadingScreen(
                         Icon(
                             Icons.Default.Replay,
                             contentDescription = stringResource(SpeedR.string.speed_paragraph_back),
+                        )
+                    }
+                    Spacer(Modifier.size(16.dp))
+                    // RP-114 (F11): bookmark the word being read; the pressed
+                    // state comes from the repo, so it survives a recreation.
+                    IconButton(onClick = viewModel::bookmarkCurrentWord) {
+                        Icon(
+                            imageVector = if (state.bookmarked) {
+                                Icons.Default.Bookmark
+                            } else {
+                                Icons.Default.BookmarkBorder
+                            },
+                            contentDescription = stringResource(
+                                if (state.bookmarked) {
+                                    SpeedR.string.speed_bookmark_remove
+                                } else {
+                                    SpeedR.string.speed_bookmark_word
+                                },
+                            ),
                         )
                     }
                 }

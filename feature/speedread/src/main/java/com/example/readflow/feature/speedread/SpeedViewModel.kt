@@ -5,14 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.Mappers
+import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.LocationJson
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.model.AppError
+import com.example.readflow.model.Annotation
+import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.PdfAnchor
+import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.ReadingLocation
+import com.example.readflow.model.ReflowAnchor
 import com.example.readflow.model.SpeedTiming
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -22,9 +28,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -56,6 +65,11 @@ data class SpeedUiState(
      * paused; null while hidden.
      */
     val revealedContext: String? = null,
+    /**
+     * RP-114 (F11 bookmark current word): true while a bookmark already
+     * covers [currentWord], so the control can show its pressed state.
+     */
+    val bookmarked: Boolean = false,
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
@@ -67,8 +81,13 @@ class SpeedViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val bookRepository: BookRepository,
     private val settingsRepository: SettingsRepository,
+    /** RP-114 (F11): bookmark the word the reader is on — same repo as F9. */
+    private val annotationRepository: AnnotationRepository,
     private val engineFactory: DocumentEngineFactory,
-    /** RP-105: exit-position writes that must outlive [viewModelScope]. */
+    /**
+     * Session writes that must outlive [viewModelScope]: the exit position
+     * (RP-105) and bookmark presses (RP-114).
+     */
     @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
@@ -118,8 +137,32 @@ class SpeedViewModel @Inject constructor(
     /** Last token index already persisted — avoids re-writing the same stop position. */
     private var persistedIndex: Int = -1
 
+    /**
+     * RP-114 (F11): this book's live bookmarks. A cold Room flow — the toggle
+     * re-reads it on demand and the [SpeedUiState.bookmarked] watcher below
+     * subscribes for as long as this screen exists.
+     */
+    private val bookmarks: Flow<List<Annotation>> =
+        annotationRepository.observe(bookId, AnnotationType.BOOKMARK)
+
     init {
         loadText()
+        // RP-114: the pressed state depends on two things that both move — the
+        // token under the reader and the bookmark set — so answer whenever
+        // either changes instead of patching it at a handful of call sites.
+        viewModelScope.launch(context = safeHandler) {
+            combine(bookmarks, _state) { live, snapshot -> live to snapshot.index }
+                .distinctUntilChanged()
+                .collect { (live, index) ->
+                    val key = bookmarkKey()
+                    val word = tokens.getOrNull(index)?.text.orEmpty()
+                    val covered = key != null && word.isNotEmpty() &&
+                        live.any { it.label == key && it.quote == word }
+                    if (_state.value.bookmarked != covered) {
+                        _state.update { it.copy(bookmarked = covered) }
+                    }
+                }
+        }
     }
 
     private fun loadText() {
@@ -423,6 +466,75 @@ class SpeedViewModel @Inject constructor(
         dismissContext()
         play()
     }
+
+    // ---- RP-114 (F11): bookmark the word being read --------------------------
+
+    /**
+     * RP-114 (F11 "bookmark current word"): the token under the reader becomes
+     * an F9 bookmark, so it appears in the Annotation Center with the same
+     * global display number as every other mark (D9). Identity is the *word*:
+     * pressing again on a word already bookmarked removes it, while another
+     * word in the same window adds a second one. Playback is not disturbed -
+     * the write is a suspend call that does not touch the index.
+     */
+    fun bookmarkCurrentWord() {
+        val s = session ?: return
+        val location = windowStartLocation ?: return
+        val word = tokens.getOrNull(_state.value.index)?.text.orEmpty()
+        if (word.isEmpty()) return
+        val key = anchorKeyOf(location)
+        // Data safety: a bookmark press must survive the reader leaving right
+        // after it, so the write runs on the application scope (RP-105 did the
+        // same for the exit position).
+        appScope.launch(context = safeHandler) {
+            val existing = bookmarks.first().firstOrNull { it.label == key && it.quote == word }
+            if (existing != null) {
+                annotationRepository.softDelete(existing.id)
+            } else {
+                annotationRepository.create(
+                    bookId = bookId,
+                    type = AnnotationType.BOOKMARK,
+                    anchorJson = anchorJsonFor(location),
+                    sortKey = sortKeyFor(location, s.progress.value),
+                    quote = word,
+                    label = key,
+                )
+            }
+        }
+    }
+
+    /** Identity of the position the speed window opened at; null before load. */
+    private fun bookmarkKey(): String? = windowStartLocation?.let { anchorKeyOf(it) }
+
+    /**
+     * D9 anchor/key/sortKey mapping — deliberately the same three formulas
+     * `ReaderViewModel` keeps, so a word bookmarked here is indistinguishable
+     * from one made in the reader (jump target, toggle key, reading order).
+     * Within one window the sortKey is constant, so two words tied on it fall
+     * back to creation order in the global sequence.
+     */
+    private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
+        is ReadingLocation.Pdf -> "p${location.page + 1}"
+        is ReadingLocation.Reflow -> "r${location.totalProgression}".replace('.', '_')
+    }
+
+    private fun anchorJsonFor(location: ReadingLocation): String = when (location) {
+        is ReadingLocation.Pdf -> Mappers.pdfAnchorToJson(
+            PdfAnchor(page = location.page, rects = emptyList(), quote = null),
+        )
+        is ReadingLocation.Reflow -> Mappers.reflowAnchorToJson(
+            ReflowAnchor(locatorJson = location.locatorJson),
+        )
+    }
+
+    /** D9 reading-order key: PDF page + offset; reflow totalProgression (0..1). */
+    private fun sortKeyFor(location: ReadingLocation, snapshot: ProgressSnapshot): Double =
+        when (location) {
+            is ReadingLocation.Pdf -> location.page.toDouble()
+            is ReadingLocation.Reflow ->
+                if (location.totalProgression > 0.0) location.totalProgression.toDouble()
+                else snapshot.fraction.toDouble()
+        }
 
     fun setWpm(wpm: Int) {
         _state.update { it.copy(wpm = RsvpTimeline.clampWpm(wpm)) }
