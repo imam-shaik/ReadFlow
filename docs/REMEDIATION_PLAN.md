@@ -154,7 +154,7 @@
 | RP-113 | MED | Long-press mapped to previousWord, not context reveal | Context reveal | UI test | DONE 2026-10-03 |
 | RP-114 | MED | No bookmark-current-word | Map token→annotation | repo round-trip | DONE 2026-10-03 |
 | RP-115 | MED | No auto-pause/background; no keep-screen-on | Lifecycle pause + keepScreenOn | lifecycle test | DONE 2026-10-03 |
-| RP-116 | MED ⚖ | Presets wrong (Dep 051) | 7 numeric + 4 readability with grouping | UI state test | TODO |
+| RP-116 | MED ⚖ | Presets wrong (Dep 051) | 7 numeric + 4 readability with grouping | UI state test | DONE 2026-10-03 |
 | RP-117 | MED | No ±10 step; ←/→ = word not sentence | Controls fix | gesture tests | TODO |
 | RP-118 | MED | Chunks straddle sentences (`groupTokens` unused) | Sentence-safe grouping | straddle test | TODO |
 | RP-119 | MED | Playback stops at 20 000-char window | Sliding ~2 000-token window | long-book test | TODO |

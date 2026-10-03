@@ -3179,3 +3179,49 @@ a permissions ADR is the follow-up if a device pass shows calls matter. Nothing
 auto-resume, that is a product decision to record in an ADR first. Rotation
 inherits the pause because the activity goes through `ON_STOP`; process death
 falls back on RP-105 exit-position flush.
+
+
+---
+
+## RP-116 - presets at the screen level: 7 numeric + 4 readability (F11.1/F11.5)
+
+**Status: DONE 2026-10-03.** Source: new
+`feature/speedread/src/test/.../SpeedPresetUiTest.kt`.
+
+**Finding.** RP-116 existed as a dependent of RP-051 (`Presets wrong`): the
+model defect was fixed in `780f84b`, but the evidence produced there stopped at
+`:core:model` plus a compile check of `:feature:speedread`. Nothing proved the
+*chips a reader taps* - that there are exactly seven plain speed steps and four
+readability presets on screen, and that each kind does its own half of the job.
+
+**Fix.** No product code change was required: the screen already renders
+`RsvpTimeline.WpmPreset.entries` (150/250/350/500/750/1000/1500, wired to
+`applyWpmPreset` = speed only) and `RsvpTimeline.Preset.entries` (Beginner,
+Intermediate, Advanced, Expert, wired to `applyPreset` = speed **and**
+grouping). The deliverable is the missing screen-level proof:
+
+- `screenOffersTheSevenSpecSpeedStepsAndFourReadabilityPresets` - every F11.5
+  step label and every readability label exists on screen **exactly once**. The
+  session speed is parked at 333 WPM first, so no chip label is shadowed by the
+  progress label that shares `speed_wpm_format`.
+- `aPlainSpeedStep_movesTheSpeedAndLeavesGroupingAlone` - tapping *750 wpm*
+  lands WPM on 750 while grouping stays at the 3 the reader had chosen (F11.3
+  owns grouping).
+- `aReadabilityPreset_movesSpeedAndGroupingTogether` - tapping each of the four
+  readability chips lands both halves of the pair (300/1, 450/2, 650/3,
+  1100/5).
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **33 tests / 0
+  failures** (3 new + 4 + 5 + 6 + 5 + 6 unchanged across seven classes).
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** The chips show only their names - a reader cannot see that
+*Expert* will move them to 1100 WPM / 5 words-at-once until after tapping it
+(the pair lives in `RsvpTimeline.Preset`, documented in core:model). Applying a
+readability preset still pauses playback (RP-051's note), so a preset cannot be
+tried mid-sentence. The tests hardcode the spec values rather than reading the
+enums: deliberate, so a silent edit to a preset fails the screen test instead of
+tracking it.
