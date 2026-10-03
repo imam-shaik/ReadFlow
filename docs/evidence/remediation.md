@@ -1947,7 +1947,7 @@ proves the distinction). Guard restored, suite green again.
 
 **Commands + results.** `:core:model:testDebugUnitTest`
 `:core:data:testDebugUnitTest` `:core:model:lintDebug` `:core:data:lintDebug`
-`:app:assembleDebug` → BUILD SUCCESSFUL (core:model **240/0**, core:data
+`:app:assembleDebug` → BUILD SUCCESSFUL (core:model **239/0**, core:data
 green). Commit `5780226`.
 
 **Known gaps.** `lastFiredAt` is re-stamped whenever the worker marks a slot
@@ -1994,7 +1994,7 @@ one-field enum: `Unresolved reference 'grouping'` × 4 and
 **Commands + results.** `:core:model:testDebugUnitTest`
 `:feature:speedread:testDebugUnitTest` `:feature:speedread:compileDebugKotlin`
 `:app:assembleDebug` `:core:model:lintDebug` → BUILD SUCCESSFUL (core:model
-**243/0**, feature:speedread green — including the concurrent session's
+**241/0**, feature:speedread green — including the concurrent session's
 `SpeedExitPositionTest`). Commit `780f84b`.
 
 **Known gaps.** Applying a readability preset while playing now *pauses*,
@@ -2006,6 +2006,48 @@ so the F11.8 honesty notice appears when Expert is chosen — correct, but it
 means the top preset always shows a warning. The seven WPM chips scroll
 horizontally on their own row; there is no persisted "last used speed
 preset" (only `speedDefaultWpm`, written on exit as before).
+
+### RP-052 — `UniquePages` credited a page entered backwards — DONE 2026-10-03
+
+**Finding.** The spec rule is "**displayed ≥ 3 s *and reached by forward
+navigation***". `Tracker` checked the display window and the direction of
+the *exit*, but never the direction of the *entry*: flipping back from page
+5 to page 4, dwelling there 9 s, then moving forward again credited page 4 —
+exactly the "flip-back is progress" inflation the rule exists to prevent.
+`flush` had the same hole.
+
+**Fix.** `Tracker` carries a third private field, `enteredForward`, set from
+the `forward` flag of the event that made the page pending. `creditPending`
+now requires **entered forward ∧ displayed ≥ `MIN_DISPLAY_MS`**, and the
+caller's existing `if (forward)` check keeps the forward-exit requirement
+where it was. `flush` clears the flag along with the pending page. No
+call-site change was needed: `ReaderViewModel.navigateTo` already passes the
+true navigation direction, so the model reads it and remembers it.
+
+**Test evidence / mutation (genuine red run).** Three tests written first,
+against the committed implementation — 13 tests, 2 failed:
+`page entered backwards is never credited even when left forwards` →
+`expected:<0> but was:<1>`; `flush does not credit a backwards entered page`
+→ `expected:<0> but was:<1>`. A positive counterpart
+(`page entered forwards is credited when it is left forwards in time`) keeps
+the both-direction pair honest. All ten pre-existing cases — including
+`rereading the same page does not double count` and the 100-page sequential
+session — pass unchanged, so the new guard removed no legitimate credit.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:data:testDebugUnitTest` `:app:assembleDebug` `:core:model:lintDebug`
+`:core:data:lintDebug` → BUILD SUCCESSFUL (core:model **244/0**). Commit
+`39b74e3`.
+
+**Known gaps.** `:feature:reader:testDebugUnitTest` was **not** green at
+this commit for an unrelated reason: 4 failures in the concurrent session's
+own `SelectionToolbarUiTest` (Robolectric cannot resolve
+`org.robolectric.default/androidx.activity.ComponentActivity`). Nothing in
+that suite touches unique-page counting, and `ReaderViewModel` was not
+modified by this change. The first page of a session — shown before any
+navigation — still never enters the tracker, so it is credited only after
+the user turns at least once; that under-count predates this row and is
+outside its scope.
 
 ---
 
