@@ -17,6 +17,7 @@ import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.HighlightStyle
 import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TocItem
@@ -64,13 +65,39 @@ data class PdfWordSelection(
 )
 
 /**
- * Issue #8: a persisted PDF highlight's rects, drawn as an overlay while
- * reading. Rects come from the platform's glyph-accurate search bounds.
+ * RP-109: whatever the reader is currently marking — its anchor location, the
+ * anchor JSON to persist, and the quoted text (selected words / engine text).
+ * Shared by every mark the toolbar can create so highlights, strikes and notes
+ * anchor identically.
+ */
+data class SelectionPayload(
+    val location: ReadingLocation,
+    val anchorJson: String,
+    val quote: String?,
+)
+
+/**
+ * RP-109 (F9.2): persisted mark type → engine style. NOTE/BOOKMARK/IMAGE never
+ * map to a decoration (they carry no text mark), so they fall back to FILL.
+ */
+fun AnnotationType.toHighlightStyle(): HighlightStyle = when (this) {
+    AnnotationType.UNDERLINE -> HighlightStyle.UNDERLINE
+    AnnotationType.STRIKE -> HighlightStyle.STRIKE
+    else -> HighlightStyle.FILL
+}
+
+/**
+ * Issue #8 + RP-109: a persisted text mark's rects, drawn as an overlay while
+ * reading. Rects come from the platform's glyph-accurate search bounds; [style]
+ * decides how the overlay paints them (fill, underline, strike — PDF draws what
+ * Readium cannot, ADR-006).
  */
 data class PdfHighlightOverlay(
+    val annotationId: String,
     val page: Int,
     val rects: List<NormRect>,
     val colorArgb: Int,
+    val style: HighlightStyle = HighlightStyle.FILL,
 )
 
 /**
@@ -226,18 +253,24 @@ class ReaderViewModel @Inject constructor(
     /** Last-used highlight colour (observed by the UI colour bar + chips). */
     val lastHighlightColor: StateFlow<Int> = _lastHighlightColor.asStateFlow()
 
-    /** Persisted highlights with rects for the current book — drawn as overlays. */
+    /**
+     * Persisted text marks with rects for the current book — drawn as overlays.
+     * RP-109: fills, underlines and strikes all render through the same rects,
+     * so one flow feeds every style the toolbar can create.
+     */
     val pdfHighlightOverlays: StateFlow<List<PdfHighlightOverlay>> = annotationRepository
-        .observe(bookId, AnnotationType.HIGHLIGHT)
+        .observe(bookId, null)
         .map { list ->
-            list.mapNotNull { annotation ->
+            list.filter { it.type in TEXT_MARK_TYPES }.mapNotNull { annotation ->
                 runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
                     ?.takeIf { it.rects.isNotEmpty() }
                     ?.let { anchor ->
                         PdfHighlightOverlay(
+                            annotationId = annotation.id,
                             page = anchor.page,
                             rects = anchor.rects,
                             colorArgb = annotation.color ?: DEFAULT_HIGHLIGHT_COLOR,
+                            style = annotation.type.toHighlightStyle(),
                         )
                     }
             }
@@ -297,6 +330,83 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch(context = safeHandler) {
             annotationRepository.softDelete(id)
             session?.removeHighlight(id)
+        }
+        _selectedMark.value = null
+    }
+
+    // ---- RP-109: highlight mini-menu (F9.2) --------------------------------
+
+    private val _selectedMark = MutableStateFlow<Annotation?>(null)
+
+    /** The mark the mini-menu is open for (PDF page tap / EPUB decoration tap). */
+    val selectedMark: StateFlow<Annotation?> = _selectedMark.asStateFlow()
+
+    /**
+     * Opens the mini-menu for [annotationId]. Only live text marks qualify, so a
+     * decoration tapped after its row was deleted simply does nothing.
+     */
+    fun onMarkTapped(annotationId: String) {
+        viewModelScope.launch(context = safeHandler) {
+            _selectedMark.value = runCatching { annotationRepository.get(annotationId) }
+                .getOrNull()
+                ?.takeIf { it.type in TEXT_MARK_TYPES && it.deletedAt == null }
+        }
+    }
+
+    /**
+     * RP-109 (F9.2): hit-tests a tap on a rendered PDF page against the drawn
+     * mark rects (0..1 page space). Returns true when a mark was hit — the
+     * caller then skips the page-zone behaviour (chrome toggle / page turn).
+     */
+    fun onMarkTap(page: Int, normX: Float, normY: Float): Boolean {
+        val hit = pdfHighlightOverlays.value.firstOrNull { overlay ->
+            overlay.page == page &&
+                overlay.rects.any { rect ->
+                    normX in rect.l..rect.r && normY in rect.t..rect.b
+                }
+        } ?: return false
+        onMarkTapped(hit.annotationId)
+        return true
+    }
+
+    fun dismissMarkMenu() {
+        _selectedMark.value = null
+    }
+
+    /**
+     * RP-109: recolours an existing mark — the row is updated (the overlay flow
+     * repaints PDF from it) and reflowable books get the decoration re-applied
+     * in the new tint.
+     */
+    fun recolorMark(annotation: Annotation, color: Int) {
+        _selectedMark.value = annotation.copy(color = color)
+        viewModelScope.launch(context = safeHandler) {
+            runCatching {
+                annotationRepository.update(annotation.copy(color = color))
+                val location = locationOfAnchor(annotation)
+                if (location != null) {
+                    session?.applyHighlight(
+                        annotation.id,
+                        location,
+                        color,
+                        annotation.type.toHighlightStyle(),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * RP-109 (F9.3): attaches or replaces the note on an existing mark — the
+     * mini-menu's "note" annotates the tapped mark rather than creating a
+     * second standalone note.
+     */
+    fun saveMarkNote(annotation: Annotation, text: String) {
+        val note = text.trim().takeIf { it.isNotEmpty() && it.length <= MAX_NOTE_CHARS }
+            ?: return
+        _selectedMark.value = annotation.copy(noteText = note)
+        viewModelScope.launch(context = safeHandler) {
+            runCatching { annotationRepository.update(annotation.copy(noteText = note)) }
         }
     }
 
@@ -681,43 +791,49 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** F9.3: save a standalone note pinned at the current position. */
+    /**
+     * F9.3: save a standalone note pinned at the current position. RP-109: a
+     * note written from the selection toolbar pins to that selection instead
+     * (with its quote), so "Note" in the toolbar annotates exactly the marked
+     * text rather than wherever the reader happens to be.
+     */
     fun saveNote(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         if (trimmed.length > MAX_NOTE_CHARS) return
         val s = session ?: return
-        val location = s.currentLocation()
-        val snapshot = s.progress.value
         viewModelScope.launch(context = safeHandler) {
+            val payload = resolveSelection(s)
             annotationRepository.create(
                 bookId = bookId,
                 type = AnnotationType.NOTE,
-                anchorJson = anchorJsonFor(location),
-                sortKey = sortKeyFor(location, snapshot),
-                quote = null,
+                anchorJson = payload.anchorJson,
+                sortKey = sortKeyFor(payload.location, s.progress.value),
+                quote = payload.quote,
                 noteText = trimmed,
             )
+            s.clearSelection()
+            _pdfWordSelection.value = null
         }
     }
 
     // ---- F9.2: highlights from text selection ------------------------------
 
-    /** Re-applies every persisted highlight of this book to the fresh session. */
+    /** Re-applies every persisted text mark of this book to the fresh session. */
     private fun restoreHighlights(s: DocumentSession) {
         viewModelScope.launch(context = safeHandler) {
             runCatching {
                 annotationRepository.observeAllTypes(bookId).first()
-                    .filter { it.type == AnnotationType.HIGHLIGHT && it.deletedAt == null }
+                    .filter { it.type in TEXT_MARK_TYPES && it.deletedAt == null }
                     .forEach { annotation ->
-                        val location = Mappers.locationFromJson(
-                            when (val raw = annotation.anchorJson) {
-                                "" -> return@forEach
-                                else -> raw
-                            },
-                        )
+                        val location = locationOfAnchor(annotation) ?: return@forEach
                         annotation.color?.let { colour ->
-                            s.applyHighlight(annotation.id, location, colour)
+                            s.applyHighlight(
+                                annotation.id,
+                                location,
+                                colour,
+                                annotation.type.toHighlightStyle(),
+                            )
                         }
                     }
             }
@@ -725,44 +841,114 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Creates a highlight from the current text selection (reflow) or, for PDF,
-     * from the long-pressed word's rects (issue #8) — falling back to a
-     * page-level anchor only when no word is selected. Persists via
-     * AnnotationRepository (D8/D9), renders the decoration through the engine,
-     * then clears the selection.
+     * RP-109: a mark's anchor (D8 — `PdfAnchor` / `ReflowAnchor`) back into a
+     * location the engine can decorate. `anchorJson` is NOT a ReadingLocation
+     * blob: decoding it as one threw for the very first mark and the outer
+     * `runCatching` swallowed it, so no decoration ever came back after a
+     * reopen (red-verified before this fix). Rows whose anchor cannot be read
+     * are skipped individually instead of aborting the whole restore.
      */
-    fun createHighlight(color: Int) {
+    private fun locationOfAnchor(annotation: Annotation): ReadingLocation? {
+        val raw = annotation.anchorJson
+        if (raw.isBlank()) return null
+        runCatching { Mappers.reflowAnchorFromJson(raw) }.getOrNull()
+            ?.takeIf { it.locatorJson.isNotBlank() }
+            ?.let { anchor ->
+                return ReadingLocation.Reflow(anchor.locatorJson, position = 0, totalProgression = 0f)
+            }
+        runCatching { Mappers.pdfAnchorFromJson(raw) }.getOrNull()
+            ?.let { anchor -> return ReadingLocation.Pdf(page = anchor.page) }
+        // Rows written by builds that stored a location instead of an anchor.
+        return runCatching { Mappers.locationFromJson(raw) }.getOrNull()
+    }
+
+    /**
+     * RP-109 (F9.2): creates a text mark from the current selection — the
+     * long-pressed word's rects for PDF, the engine selection otherwise — with
+     * the style the toolbar asked for. Persists via AnnotationRepository
+     * (D8/D9), renders the decoration through the engine, then clears the
+     * selection. Strike is refused on reflowable books because Readium 3.3.0
+     * cannot draw one (ADR-006) — no unrenderable row is ever persisted.
+     *
+     * `color` is required for colourable marks (HIGHLIGHT/UNDERLINE/STRIKE) and
+     * ignored for NOTE, which carries no decoration.
+     */
+    fun createAnnotation(type: AnnotationType, color: Int? = null) {
         val s = session ?: return
         viewModelScope.launch(context = safeHandler) {
-            val wordSelection = _pdfWordSelection.value
-            val location: ReadingLocation
-            val anchorJson: String
-            val quote: String?
-            if (wordSelection != null) {
-                // Issue #8: anchor precisely on the pressed word(s).
-                location = ReadingLocation.Pdf(page = wordSelection.page)
-                anchorJson = Mappers.pdfAnchorToJson(
-                    PdfAnchor(page = wordSelection.page, rects = wordSelection.rects, quote = null),
-                )
-                quote = wordSelection.words.joinToString(" ").takeIf { it.isNotBlank() }
-                _pdfWordSelection.value = null
-            } else {
-                location = s.currentSelection() ?: s.currentLocation()
-                anchorJson = anchorJsonFor(location)
-                quote = null
+            val payload = resolveSelection(s)
+            if (type == AnnotationType.STRIKE && payload.location !is ReadingLocation.Pdf) {
+                s.clearSelection()
+                return@launch
             }
-            val snapshot = s.progress.value
             val created = annotationRepository.create(
                 bookId = bookId,
-                type = AnnotationType.HIGHLIGHT,
-                anchorJson = anchorJson,
-                sortKey = sortKeyFor(location, snapshot),
-                quote = quote,
+                type = type,
+                anchorJson = payload.anchorJson,
+                sortKey = sortKeyFor(payload.location, s.progress.value),
+                quote = payload.quote,
                 color = color,
             )
-            s.applyHighlight(created.id, location, color)
+            if (type in TEXT_MARK_TYPES) {
+                color?.let { s.applyHighlight(created.id, payload.location, it, type.toHighlightStyle()) }
+            }
             s.clearSelection()
+            _pdfWordSelection.value = null
         }
+    }
+
+    /** F9.2 shorthand: the default mark is a filled highlight. */
+    fun createHighlight(color: Int) = createAnnotation(AnnotationType.HIGHLIGHT, color)
+
+    /**
+     * RP-109 (F9.2): what Copy, Share and selection-search act on — the pressed
+     * PDF words, else the engine's selected text — or null when the format
+     * cannot report one (honest null: those actions are then not offered).
+     */
+    suspend fun selectionText(): String? {
+        _pdfWordSelection.value?.words?.joinToString(" ")?.takeIf { it.isNotBlank() }?.let { return it }
+        return runCatching { session?.selectedText() }.getOrNull()
+    }
+
+    /**
+     * RP-109: opens search seeded with the current selection so the reader can
+     * jump from a selected phrase to every other occurrence (F9/F7 hand-off).
+     */
+    fun searchSelection() {
+        viewModelScope.launch(context = safeHandler) {
+            val text = selectionText()?.takeIf { it.isNotBlank() } ?: return@launch
+            openSearch()
+            onSearchQuery(text)
+        }
+    }
+
+    /**
+     * RP-109: whether the toolbar may offer Strike. PDF marks are painted by the
+     * app's own overlay and can strike; Readium 3.3.0 has no strike style, so
+     * EPUB never shows the action (ADR-006).
+     */
+    val strikeAvailable: Boolean
+        get() = session?.currentLocation() is ReadingLocation.Pdf
+
+    /** Anchored payload of whatever is currently selected (PDF words first). */
+    private suspend fun resolveSelection(s: DocumentSession): SelectionPayload {
+        val wordSelection = _pdfWordSelection.value
+        if (wordSelection != null) {
+            // Issue #8: anchor precisely on the pressed word(s).
+            return SelectionPayload(
+                location = ReadingLocation.Pdf(page = wordSelection.page),
+                anchorJson = Mappers.pdfAnchorToJson(
+                    PdfAnchor(page = wordSelection.page, rects = wordSelection.rects, quote = null),
+                ),
+                quote = wordSelection.words.joinToString(" ").takeIf { it.isNotBlank() },
+            )
+        }
+        val location = s.currentSelection() ?: s.currentLocation()
+        return SelectionPayload(
+            location = location,
+            anchorJson = anchorJsonFor(location),
+            quote = runCatching { s.selectedText() }.getOrNull()?.takeIf { it.isNotBlank() },
+        )
     }
 
     /** Deletes a highlight: row (soft, undoable) + decoration removal. */
@@ -1352,6 +1538,17 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #8: fallback tint for pre-colour highlight rows (spec yellow). */
         const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
+
+        /**
+         * RP-109 (F9.2): annotation types that mark text and therefore render
+         * through `applyHighlight` + the page overlay. Everything else (note,
+         * bookmark, image, crop) has no text mark to draw.
+         */
+        val TEXT_MARK_TYPES = setOf(
+            AnnotationType.HIGHLIGHT,
+            AnnotationType.UNDERLINE,
+            AnnotationType.STRIKE,
+        )
 
         /** Issue #8: how many same-word occurrences the selection refinement probes. */
         const val MAX_OCCURRENCE_PROBES = 8

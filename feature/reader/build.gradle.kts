@@ -21,6 +21,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            // Robolectric: include dependent-module resources in the unit tests,
+            // and merge the test host activity (ui-test-manifest) into the
+            // debugUnitTest manifest — both are needed by the RP-109 UI tests.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -29,6 +38,7 @@ dependencies {
     implementation(project(":document:api"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
+    implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.animation)
@@ -38,6 +48,7 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.hilt.navigation.compose)
     ksp(libs.hilt.compiler)
+    debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
@@ -48,4 +59,8 @@ dependencies {
     testImplementation(libs.room.runtime)
     testImplementation(libs.room.ktx)
     testImplementation(libs.core.testing)
+    // RP-109: selection-toolbar UI tests run under Robolectric inside
+    // testDebugUnitTest, so the phase gate actually executes them.
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

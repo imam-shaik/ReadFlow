@@ -100,12 +100,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +122,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import com.example.readflow.document.HighlightStyle
 import com.example.readflow.model.InkStroke
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
@@ -145,9 +148,6 @@ private const val EXPORT_SUGGESTED_NAME = "ReadFlow-annotated.pdf"
 
 /** Issue #2: bookmarks anchor 0-based; the sheet jumps 1-based. */
 private const val BOOKMARK_PAGE_OFFSET = 1
-
-/** Issue #3: highlight colour chip diameter in the picker bar. */
-private const val HIGHLIGHT_CHIP_SIZE_DP = 48
 
 /** Issue #9: persisted/preview ink widths divide the page width by this to get px. */
 private const val INK_WIDTH_DIVISOR = 1000f
@@ -206,8 +206,17 @@ private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
 /** Issue #8: tint of the live word selection before a colour is picked. */
 private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
 
-/** Issue #8: selected-word preview length cap in the chip row. */
-private const val MAX_SELECTION_PREVIEW_CHARS = 24
+/** RP-109: MIME type of the selection text sent to the share sheet. */
+private const val SHARE_MIME_TYPE = "text/plain"
+
+/** RP-109: rule thickness (px) drawn for underline/strike marks on a PDF page. */
+private const val MARK_RULE_WIDTH_PX = 2f
+
+/** RP-109: where the underline rule sits inside a word rect (0 top … 1 bottom). */
+private const val UNDERLINE_RULE_POSITION = 0.92f
+
+/** RP-109: where the strike rule sits inside a word rect (0 top … 1 bottom). */
+private const val STRIKE_RULE_POSITION = 0.5f
 
 /** Issue #9: a stroke shorter than this many points is ignored as noise. */
 private const val DRAW_MIN_LIVE_POINTS = 2
@@ -327,7 +336,12 @@ fun ReaderScreen(
             onSearchQuery = viewModel::onSearchQuery,
             onCloseSearch = viewModel::closeSearch,
             onGoToLocation = viewModel::goToLocation,
-            onCreateHighlight = viewModel::createHighlight,
+            // RP-109 (F9.2): selection toolbar — mark styles, text actions and
+            // whether this format can honestly offer strike/text actions.
+            onCreateAnnotation = viewModel::createAnnotation,
+            onSelectionText = viewModel::selectionText,
+            onSearchSelection = viewModel::searchSelection,
+            strikeAvailable = viewModel.strikeAvailable,
             onPageScrolled = viewModel::onPageScrolled,
             // Issue #8: PDF word selection + persisted highlight overlays.
             pdfWordSelection = viewModel.pdfWordSelection.collectAsStateWithLifecycle().value,
@@ -352,6 +366,13 @@ fun ReaderScreen(
             lastHighlightColor = viewModel.lastHighlightColor.collectAsStateWithLifecycle().value,
             onPickHighlightColor = viewModel::onHighlightColorPicked,
             onDeleteHighlight = viewModel::deleteHighlightById,
+            // RP-109 (F9.2): mini-menu over a tapped mark (colour/note/delete).
+            selectedMark = viewModel.selectedMark.collectAsStateWithLifecycle().value,
+            onPageMarkTap = viewModel::onMarkTap,
+            onDecorationTap = viewModel::onMarkTapped,
+            onRecolorMark = viewModel::recolorMark,
+            onSaveMarkNote = viewModel::saveMarkNote,
+            onDismissMarkMenu = viewModel::dismissMarkMenu,
             // Issue #5: export the annotated PDF (ink flattened into pages).
             onExportAnnotatedPdf = viewModel::exportAnnotatedPdf,
             exportInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
@@ -496,7 +517,10 @@ private fun ReadyReader(
     onSearchQuery: (String) -> Unit,
     onCloseSearch: () -> Unit,
     onGoToLocation: (com.example.readflow.model.ReadingLocation) -> Unit,
-    onCreateHighlight: (Int) -> Unit,
+    onCreateAnnotation: (com.example.readflow.model.AnnotationType, Int?) -> Unit,
+    onSelectionText: suspend () -> String?,
+    onSearchSelection: () -> Unit,
+    strikeAvailable: Boolean,
     onPageScrolled: (Float) -> Unit,
     pdfWordSelection: PdfWordSelection?,
     pdfHighlightOverlays: List<PdfHighlightOverlay>,
@@ -517,6 +541,14 @@ private fun ReadyReader(
     lastHighlightColor: Int,
     onPickHighlightColor: (Int) -> Unit,
     onDeleteHighlight: (String) -> Unit,
+    // RP-109 (F9.2): tapped-mark mini-menu — its state, the two entry points
+    // (PDF page hit-test, EPUB decoration tap) and the actions it offers.
+    selectedMark: com.example.readflow.model.Annotation?,
+    onPageMarkTap: (Int, Float, Float) -> Boolean,
+    onDecorationTap: (String) -> Unit,
+    onRecolorMark: (com.example.readflow.model.Annotation, Int) -> Unit,
+    onSaveMarkNote: (com.example.readflow.model.Annotation, String) -> Unit,
+    onDismissMarkMenu: () -> Unit,
     onExportAnnotatedPdf: (android.net.Uri) -> Unit,
     exportInFlight: Boolean,
     exportFailed: Boolean,
@@ -525,6 +557,9 @@ private fun ReadyReader(
     bookmarksForSheet: List<com.example.readflow.model.Annotation>,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
+    // RP-109 (F9.2): the mini-menu's note editor works on the tapped mark, so
+    // it runs from its own state instead of the standalone-note dialog.
+    var markNoteOpen by remember { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var highlightBarOpen by remember { mutableStateOf(false) }
@@ -556,13 +591,17 @@ private fun ReadyReader(
     androidx.compose.runtime.DisposableEffect(readerHost) {
         var linkJob: kotlinx.coroutines.Job? = null
         var tapJob: kotlinx.coroutines.Job? = null
+        var markJob: kotlinx.coroutines.Job? = null
         readerHost?.let { host ->
             linkJob = hostScope.launch { host.externalLinkRequests.collect { onExternalLink(it) } }
             tapJob = hostScope.launch { host.centreTapRequests.collect { onToggleChrome() } }
+            // RP-109 (F9.2): a tapped decoration opens that mark's mini-menu.
+            markJob = hostScope.launch { host.decorationTapRequests.collect { onDecorationTap(it) } }
         }
         onDispose {
             linkJob?.cancel()
             tapJob?.cancel()
+            markJob?.cancel()
         }
     }
     val pageLabel = stringResource(
@@ -584,6 +623,16 @@ private fun ReadyReader(
 
     val snackbarExportFailed = stringResource(ReaderR.string.reader_export_failed)
     val context = LocalContext.current
+    // RP-109 (F9.2): Copy and Share act on the selection text — both live here
+    // because the platform clipboard and the share sheet are UI concerns.
+    val clipboard = LocalClipboardManager.current
+    val shareSelection: (String) -> Unit = { text ->
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = SHARE_MIME_TYPE
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(android.content.Intent.createChooser(send, null))
+    }
     androidx.compose.runtime.LaunchedEffect(exportFailed) {
         if (exportFailed) {
             android.widget.Toast.makeText(context, snackbarExportFailed, android.widget.Toast.LENGTH_SHORT).show()
@@ -985,14 +1034,38 @@ private fun ReadyReader(
                                                 ),
                                             )
                                         }
+                                        // RP-109 (F9.2): fill, underline and strike all
+                                        // hang off the same rect — the rule sits on the
+                                        // baseline edge (underline) or through the middle
+                                        // (strike) so both read as marks on the text.
+                                        fun drawRule(rect: NormRect, yFraction: Float, color: Color) {
+                                            val y = (rect.t + (rect.b - rect.t) * yFraction) * displayHeight
+                                            drawLine(
+                                                color = color,
+                                                start = Offset(rect.l * displayWidth, y),
+                                                end = Offset(rect.r * displayWidth, y),
+                                                strokeWidth = MARK_RULE_WIDTH_PX,
+                                            )
+                                        }
                                         pageOverlays.forEach { overlay ->
+                                            val markColor = Color(overlay.colorArgb)
                                             overlay.rects.forEach { rect ->
-                                                drawNorm(
-                                                    rect,
-                                                    Color(overlay.colorArgb).copy(
-                                                        alpha = HIGHLIGHT_OVERLAY_ALPHA,
-                                                    ),
-                                                )
+                                                when (overlay.style) {
+                                                    HighlightStyle.FILL -> drawNorm(
+                                                        rect,
+                                                        markColor.copy(alpha = HIGHLIGHT_OVERLAY_ALPHA),
+                                                    )
+                                                    HighlightStyle.UNDERLINE -> drawRule(
+                                                        rect,
+                                                        UNDERLINE_RULE_POSITION,
+                                                        markColor,
+                                                    )
+                                                    HighlightStyle.STRIKE -> drawRule(
+                                                        rect,
+                                                        STRIKE_RULE_POSITION,
+                                                        markColor,
+                                                    )
+                                                }
                                             }
                                         }
                                         // Issue #8: live markers over THIS page's search hits.
@@ -1247,11 +1320,23 @@ private fun ReadyReader(
                                         .fillMaxHeight()
                                         .pointerInput(page) {
                                             detectTapGestures(
-                                                onTap = { onPreviousPage() },
+                                                onTap = { offset ->
+                                                    // RP-109 (F9.2): a tap that hits
+                                                    // an existing mark opens its
+                                                    // mini-menu instead of turning.
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
+                                                    val hit = onPageMarkTap(
+                                                        page,
+                                                        offset.x / w * leftFraction,
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    )
+                                                    if (!hit) onPreviousPage()
+                                                },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     // Audit cross-issue fix: map y over the IMAGE
-                                                    // rect, not the zone box — on short pages the
+                                                    // rect, not the zone box - on short pages the
                                                     // zones extend below the image and the raw
                                                     // fraction compressed the coordinate.
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
@@ -1271,7 +1356,16 @@ private fun ReadyReader(
                                         .fillMaxHeight()
                                         .pointerInput(page) {
                                             detectTapGestures(
-                                                onTap = { onToggleChrome() },
+                                                onTap = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
+                                                    val hit = onPageMarkTap(
+                                                        page,
+                                                        leftFraction + offset.x / w * centreFraction,
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    )
+                                                    if (!hit) onToggleChrome()
+                                                },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
@@ -1290,7 +1384,16 @@ private fun ReadyReader(
                                         .fillMaxHeight()
                                         .pointerInput(page) {
                                             detectTapGestures(
-                                                onTap = { onNextPage() },
+                                                onTap = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
+                                                    val hit = onPageMarkTap(
+                                                        page,
+                                                        rightStartFraction + offset.x / w * (1f - rightStartFraction),
+                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    )
+                                                    if (!hit) onNextPage()
+                                                },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
@@ -1307,41 +1410,49 @@ private fun ReadyReader(
                             }
                         }
                     }
-                    // Issue #8: colour chips for the pressed word — highlight it or
-                    // dismiss. A long press on empty margin clears the selection.
+                    // Issue #8 + RP-109 (F9.2): floating selection toolbar over
+                    // the pressed word — mark it, act on its text, or dismiss.
                     pdfWordSelection?.takeIf { it.page == page }?.let { sel ->
-                        Row(
+                        val selectedText = sel.words.joinToString(" ")
+                        SelectionToolbar(
+                            background = background,
+                            content = content,
+                            previewText = selectedText,
+                            selectedColor = lastHighlightColor,
+                            strikeAvailable = strikeAvailable,
+                            showTextActions = true,
+                            onColor = { colour ->
+                                // The ViewModel consumes (and clears) the selection
+                                // while building the anchor — clearing here first
+                                // would lose the word anchor and downgrade the mark
+                                // to a page-level one.
+                                onPickHighlightColor(colour)
+                                onCreateAnnotation(
+                                    com.example.readflow.model.AnnotationType.HIGHLIGHT,
+                                    colour,
+                                )
+                            },
+                            onUnderline = {
+                                onCreateAnnotation(
+                                    com.example.readflow.model.AnnotationType.UNDERLINE,
+                                    lastHighlightColor,
+                                )
+                            },
+                            onStrike = {
+                                onCreateAnnotation(
+                                    com.example.readflow.model.AnnotationType.STRIKE,
+                                    lastHighlightColor,
+                                )
+                            },
+                            onNote = { noteOpen = true },
+                            onCopy = { clipboard.setText(AnnotatedString(selectedText)) },
+                            onSearch = onSearchSelection,
+                            onShare = { shareSelection(selectedText) },
+                            onDismiss = onClearPdfWordSelection,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = sel.words.joinToString(" ").take(MAX_SELECTION_PREVIEW_CHARS),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = content,
-                                modifier = Modifier
-                                    .align(Alignment.CenterVertically)
-                                    .padding(end = 4.dp),
-                            )
-                            HIGHLIGHT_COLOURS.forEach { (colour, name) ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(
-                                            color = Color(colour),
-                                            shape = androidx.compose.foundation.shape.CircleShape,
-                                        )
-                                        .clickable(onClick = {
-                                            // createHighlight consumes (and clears) the
-                                            // selection itself — clearing here first would
-                                            // lose the word anchor and downgrade to page-level.
-                                            onCreateHighlight(colour)
-                                        })
-                                        .semantics { contentDescription = name },
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -1367,19 +1478,80 @@ private fun ReadyReader(
         )
     }
 
+    // RP-109 (F9.2): tapping a persisted mark — a PDF rect hit-test in the page
+    // zones, or a decoration tap on EPUB — opens its mini-menu: recolour in one
+    // tap, attach or edit its note, or delete it.
+    selectedMark?.takeIf { !markNoteOpen }?.let { mark ->
+        HighlightMiniMenu(
+            background = background,
+            content = content,
+            selectedColor = mark.color ?: lastHighlightColor,
+            notePreview = mark.noteText,
+            onColor = { colour -> onRecolorMark(mark, colour) },
+            onNote = { markNoteOpen = true },
+            onDelete = { onDeleteHighlight(mark.id) },
+            onDismiss = onDismissMarkMenu,
+        )
+    }
+    if (markNoteOpen) {
+        selectedMark?.let { mark ->
+            NoteDialog(
+                background = background,
+                content = content,
+                initialText = mark.noteText.orEmpty(),
+                onSave = { text ->
+                    markNoteOpen = false
+                    onSaveMarkNote(mark, text)
+                    onDismissMarkMenu()
+                },
+                onDismiss = { markNoteOpen = false },
+            )
+        }
+    }
+
     // F9.2: five highlight colours (yellow/blue/green/purple/red per spec).
     // Issue #3: the last-used colour is preselected and one tap re-applies it;
     // picking a colour remembers it for every following highlight.
+    // RP-109 (F9.2): the dialog's Copy/Search/Share act on the engine's
+    // selected text, read once when the bar opens. A null result means the
+    // format cannot report text (ADR-006) — those actions then stay hidden
+    // instead of firing on something we do not have.
+    var selectionBarText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightBarOpen) {
+        selectionBarText = if (highlightBarOpen) onSelectionText() else null
+    }
+
     if (highlightBarOpen) {
-        HighlightColourBar(
+        SelectionActionBar(
             background = background,
             content = content,
+            previewText = selectionBarText,
             selectedColor = lastHighlightColor,
-            onPick = { colour ->
+            strikeAvailable = strikeAvailable,
+            showTextActions = selectionBarText != null,
+            onColor = { colour ->
                 highlightBarOpen = false
                 onPickHighlightColor(colour)
-                onCreateHighlight(colour)
+                onCreateAnnotation(com.example.readflow.model.AnnotationType.HIGHLIGHT, colour)
             },
+            onUnderline = {
+                highlightBarOpen = false
+                onCreateAnnotation(
+                    com.example.readflow.model.AnnotationType.UNDERLINE,
+                    lastHighlightColor,
+                )
+            },
+            onStrike = {
+                highlightBarOpen = false
+                onCreateAnnotation(
+                    com.example.readflow.model.AnnotationType.STRIKE,
+                    lastHighlightColor,
+                )
+            },
+            onNote = { highlightBarOpen = false; noteOpen = true },
+            onCopy = { selectionBarText?.let { clipboard.setText(AnnotatedString(it)) } },
+            onSearch = { highlightBarOpen = false; onSearchSelection() },
+            onShare = { selectionBarText?.let(shareSelection) },
             onDismiss = { highlightBarOpen = false },
         )
     }
@@ -1436,8 +1608,9 @@ private fun NoteDialog(
     content: Color,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
+    initialText: String = "",
 ) {
-    var text by remember { mutableStateOf("") }
+    var text by remember(initialText) { mutableStateOf(initialText) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = background,
@@ -1515,69 +1688,6 @@ private fun GoToPageDialog(
     )
 }
 
-/** F9.2 highlight colours (spec: yellow, blue, green, purple, red). */
-private val HIGHLIGHT_COLOURS = listOf(
-    0xFFFFEB3B.toInt() to "yellow",
-    0xFF64B5F6.toInt() to "blue",
-    0xFF81C784.toInt() to "green",
-    0xFFBA68C8.toInt() to "purple",
-    0xFFE57373.toInt() to "red",
-)
-
-/**
- * F9.2: colour picker row for new highlights; labels serve TalkBack (N7).
- * Issue #3: the last-used colour carries a check and is the one-tap default.
- */
-@Composable
-private fun HighlightColourBar(
-    background: Color,
-    content: Color,
-    selectedColor: Int,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = background,
-        titleContentColor = content,
-        textContentColor = content,
-        title = { Text(stringResource(ReaderR.string.reader_highlight)) },
-        text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HIGHLIGHT_COLOURS.forEach { (colour, name) ->
-                    val selected = colour == selectedColor
-                    Box(
-                        modifier = Modifier
-                            .padding(4.dp)
-                            .size(HIGHLIGHT_CHIP_SIZE_DP.dp)
-                            .background(
-                                color = Color(colour),
-                                shape = androidx.compose.foundation.shape.CircleShape,
-                            )
-                            .clickable(onClick = { onPick(colour) })
-                            .semantics { contentDescription = name },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (selected) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(
-                colors = ButtonDefaults.textButtonColors(contentColor = content),
-                onClick = onDismiss,
-            ) { Text(stringResource(ReaderR.string.reader_cancel)) }
-        },
-    )
-}
 
 /**
  * Issue #2: the visual bookmark list. Each row shows the page label, the
