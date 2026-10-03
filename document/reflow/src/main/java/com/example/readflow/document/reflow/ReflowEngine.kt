@@ -16,6 +16,7 @@ import com.example.readflow.model.NormRect
 import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
+import com.example.readflow.model.SpeedTiming
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -257,12 +258,18 @@ internal class EpubSession(
 
     override suspend fun locationAfterTokens(from: ReadingLocation, tokensRead: Int): ReadingLocation? =
         withContext(Dispatchers.Default) {
+            // RP-079: same guards and the same tokenizer as every other engine.
+            if (tokensRead < 0) return@withContext null
             val start = locatorFromLocation(from) ?: startContentLocator()
             val content = publication.content(start) ?: return@withContext null
             var index = 0
             for (element in content) {
                 val text = (element as? Content.TextualElement)?.text ?: continue
-                val tokens = text.trim().split(TOKEN_SEPARATOR).filter { it.isNotBlank() }
+                // SpeedTiming, not `split(Regex("\\s+"))`: the speed screen counts
+                // NBSP and friends as separators and Java's `\s` does not, so a
+                // book containing them was counted short and the tail of the
+                // budget mapped to nothing — including the final token.
+                val tokens = SpeedTiming.tokenize(text)
                 if (index + tokens.size > tokensRead) {
                     return@withContext element.locator.toReadingLocation()
                 }
@@ -546,8 +553,6 @@ internal class EpubSession(
         const val CORRUPT_ASSET_MESSAGE = "Could not read the EPUB file."
         const val CORRUPT_EMPTY_MESSAGE = "This EPUB has no readable content."
 
-        /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
-        val TOKEN_SEPARATOR = Regex("\\s+")
     }
 }
 

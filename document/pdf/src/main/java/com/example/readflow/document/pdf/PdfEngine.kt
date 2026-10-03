@@ -24,6 +24,7 @@ import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ReadingLocation
 import com.example.readflow.model.RenderBudget
+import com.example.readflow.model.SpeedTiming
 import java.io.File
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
@@ -331,6 +332,45 @@ internal inline fun buildTextWindow(
         page++
     }
     return TextWindowPlan(builder.toString(), page, pageStartOffsets)
+}
+
+/**
+ * RP-079: page location for every token of one window.
+ *
+ * The tokens come from [SpeedTiming.tokenizeStructured] — the *same* tokenizer
+ * the speed screen displays with — so the count and the order here can never
+ * drift from the tokens it shows. The old implementation split the window with
+ * `Regex("\\s+")`, whose rule disagrees with `SpeedTiming` on NBSP (U+00A0),
+ * the narrow no-break space and friends: a book containing them was counted
+ * short, the tail of the budget mapped to nothing, and the **final** token was
+ * the one most often left without a location (it is emitted by the trailing
+ * branch rather than by a whitespace match).
+ *
+ * Pure: [pageStartOffsets] is `page -> char offset of that page's text in
+ * [windowText]`, which is what makes the mapping unit-testable without a
+ * renderer.
+ */
+internal fun tokenPageLocations(
+    windowText: String,
+    pageStartOffsets: List<Pair<Int, Int>>,
+): List<ReadingLocation> {
+    if (windowText.isEmpty() || pageStartOffsets.isEmpty()) return emptyList()
+    val tokens = SpeedTiming.tokenizeStructured(windowText)
+    if (tokens.isEmpty()) return emptyList()
+    val locations = ArrayList<ReadingLocation>(tokens.size)
+    // Offsets are monotonically increasing, so the cursor only ever moves on.
+    var pageCursor = 0
+    for (token in tokens) {
+        val offset = token.locatorOrOffset
+        while (
+            pageCursor + 1 < pageStartOffsets.size &&
+            pageStartOffsets[pageCursor + 1].second <= offset
+        ) {
+            pageCursor++
+        }
+        locations += ReadingLocation.Pdf(page = pageStartOffsets[pageCursor].first)
+    }
+    return locations
 }
 
 /**
@@ -723,40 +763,6 @@ internal class PdfSession(
         return null
     }
 
-    /** Page location per whitespace token, from the token's offset into the window. */
-    private fun tokenPageLocations(
-        windowText: String,
-        pageStartOffsets: List<Pair<Int, Int>>,
-    ): List<ReadingLocation> {
-        if (windowText.isEmpty() || pageStartOffsets.isEmpty()) return emptyList()
-        val locations = mutableListOf<ReadingLocation>()
-        var pageCursor = 0
-        val matchResults = TOKEN_SEPARATOR.findAll(windowText)
-        var tokenStart = 0
-        for (match in matchResults) {
-            if (match.range.first > tokenStart) {
-                while (
-                    pageCursor + 1 < pageStartOffsets.size &&
-                    pageStartOffsets[pageCursor + 1].second <= tokenStart
-                ) {
-                    pageCursor++
-                }
-                locations += ReadingLocation.Pdf(page = pageStartOffsets[pageCursor].first)
-            }
-            tokenStart = match.range.last + 1
-        }
-        if (tokenStart < windowText.length) {
-            while (
-                pageCursor + 1 < pageStartOffsets.size &&
-                pageStartOffsets[pageCursor + 1].second <= tokenStart
-            ) {
-                pageCursor++
-            }
-            locations += ReadingLocation.Pdf(page = pageStartOffsets[pageCursor].first)
-        }
-        return locations
-    }
-
     override suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap? =
         rendererMutex.withLock {
             withContext(Dispatchers.Default) {
@@ -993,9 +999,6 @@ internal class PdfSession(
 
         /** Hard cap on returned hits so a common word cannot stall the UI (§7.3). */
         const val SEARCH_MAX_HITS = 200
-
-        /** Whitespace split — MUST stay identical to SpeedTiming.tokenize (F11 alignment). */
-        val TOKEN_SEPARATOR = Regex("\\s+")
 
         /** Window size for exit-mapping walks (matches the speed screen's window contract). */
         const val EXIT_WINDOW_CHARS = 20_000
