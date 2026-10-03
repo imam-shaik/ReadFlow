@@ -2522,6 +2522,53 @@ BUILD SUCCESSFUL (pdf 53/53, reflow 32/32).
 `.\gradlew.bat assembleDebug :document:pdf:lintDebug :document:reflow:lintDebug`
 → BUILD SUCCESSFUL in 1m 48s. Commit `6f890cf`.
 
+### RP-079 — final token lacks a location; trailing-newline token mismatch — DONE 2026-10-03
+
+**Finding.** Two tokenizers, one contract.
+- `PdfSession.tokenPageLocations` split the window with `TOKEN_SEPARATOR =
+  Regex("\\s+")`. Java's `\s` is `[ \t\n\x0B\f\r]`; `SpeedTiming.isTokenSeparator`
+  is `isWhitespace() || isSpaceChar()`, which also claims NBSP (U+00A0), the
+  narrow no-break space and friends. A book containing them produced **fewer**
+  locations than `SpeedTiming.tokenize` reported tokens, so
+  `locationAfterTokens`' `remaining < tokens.size` test walked off the end: the
+  tail of the budget mapped to nothing and the **final** token most often had no
+  location of its own — for a window like `co\u00A0operation` (no ASCII
+  whitespace at all) the whole two-token window collapsed to one location.
+- `EpubSession.locationAfterTokens` counted per element with
+  `text.trim().split(TOKEN_SEPARATOR)`, the same wrong rule, plus it accepted a
+  negative `tokensRead` (`index + n > negative` is true at index 0, so it
+  returned the *first* element).
+
+**Fix.** One tokenizer, both engines. `tokenPageLocations` is now a top-level
+pure function over `SpeedTiming.tokenizeStructured(windowText)` and uses each
+token's `locatorOrOffset` as its start — the count can no longer drift from the
+speed screen because it is the same call. The page walk is unchanged (monotonic
+`pageCursor` over `pageStartOffsets`). The reflow side calls
+`SpeedTiming.tokenize(text)` and guards `tokensRead < 0`. The now-dead
+`TOKEN_SEPARATOR` companion constants were removed from both engines (DoD rule 5).
+
+**Test evidence.** New `PdfTokenLocationsTest` (7, pure) — count equals
+`SpeedTiming.tokenize(...).size` over 10 fixtures (trailing/double newlines,
+leading/trailing spaces, `"\n"`, `""`, tabs, paragraphs), an explicit NBSP
+fixture, final-token-has-location, trailing-newline final token, page mapping,
+empty/`no pages` cases; new `ReflowLocationAfterTokensTest` (3, Robolectric,
+real `EpubPackager.convertTo` → `EpubSession`) — every index `0 until total`
+maps to a non-null location, plus the two negative-budget cases.
+
+**Mutation.** Restored `Regex("\\s+")` walking in `tokenPageLocations` and
+`text.trim().split(Regex("\\s+"))` in reflow → **pdf 1 failed** (`a
+non-breaking space splits exactly like the speed tokenizer: expected:<3> but
+was:<2>`) and **reflow 1 failed** (`every token index maps to a location,
+including the last one: expected:<[]> but was:<[28, 29]>` — the final token
+literally had no location). Reverted → green.
+
+**Commands + results.** `.\gradlew.bat :document:pdf:testDebugUnitTest
+:document:reflow:testDebugUnitTest` → BUILD SUCCESSFUL (**pdf 59/59, reflow
+36/36**); `.\gradlew.bat assembleDebug :document:pdf:testDebugUnitTest
+:document:reflow:testDebugUnitTest :document:pdf:lintDebug
+:document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m 10s (only the pre-existing
+Readium experimental-API opt-in warnings). Commit `bc94698`.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C

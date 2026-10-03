@@ -112,7 +112,7 @@
 | RP-076 | MED | Outline parser memory spike + fragile detection | Caps; catalog-scoped `/Outlines` | malformed fixtures | DONE `2c301a0` |
 | RP-077 | MED | TOC flattened; progress resets after TOC jump | `children` + correct progress | nested-TOC fixture | DONE `6af260f` |
 | RP-078 | MED | `textWindow` boundary dup/tail-skip | Correct `next` semantics both engines | window-continuity tests | DONE `6f890cf` |
-| RP-079 | MED | Final token lacks location; trailing-newline token mismatch | Align `tokenPageLocations` + tokenizer | `locationAfterTokens` tests | TODO |
+| RP-079 | MED | Final token lacks location; trailing-newline token mismatch | Align `tokenPageLocations` + tokenizer | `locationAfterTokens` tests | DONE `bc94698` |
 | RP-080 | MED | Reflow fragment never uninstalled → leak | `uninstall()` on dispose; safe commit | 100× open/close note | TODO |
 | RP-081 | MED | Static `pendingSession` leak | Clear on failure/close | close test | TODO |
 | RP-082 | MED | WebView hardening absent (N1/§7.2) | `blockNetworkLoads=true` + `shouldInterceptRequest` deny-list | interceptor test | TODO |
