@@ -2227,6 +2227,37 @@ states the ceil with the arithmetic in its comment.
 different field and was not touched. `RP-057` (due-now `diff == 0`) and the
 wording half of `RP-062` remain their own rows.
 
+### RP-056 — the finished window was a bare `× 2L` — DONE 2026-10-03
+
+**Finding.** `GoalEngine.pace` decided "finished" with
+`horizon.isAfter(createdAt.plusDays((goalDays + pausedDays) * 2L)) && !goalMet`
+— an unexplained literal sitting in the branch that decides whether a goal is
+"behind" or "over", with nothing pinning it.
+
+**Fix.** `GoalEngine.FINISHED_WINDOW_SPAN = 2L`, with a KDoc stating the
+meaning (a goal that is given `×` its planned span — settled pauses included —
+without meeting its target is stale rather than behind forever) and stating
+plainly that **no spec clause defines it**: it is a product heuristic, now
+named so the choice is visible and testable (rule 13). The expression was split
+into `windowEnd = createdAt + (goalDays + pausedDays) × FINISHED_WINDOW_SPAN`;
+behaviour is unchanged.
+
+**Test evidence (red N/A — pure naming; mutation instead).** Three tests were
+added to `GoalEngineTest` to pin what was previously unpinned: day `2×goalDays`
+is still inside the window, day `2×goalDays + 1` is outside, settled pauses
+widen the window, and a met goal is never `finished`. They are green before and
+after the rename (as they must be for a refactor), so the check is a
+**mutation**: setting `FINISHED_WINDOW_SPAN = 1L` → **255 tests / 2 failed** —
+`pace_finishedWindow_opensAfterTwiceThePlannedSpan` (`day 14 must still be in
+the window`) and `pace_finishedWindow_countsSettledPauses`. Reverted → 255 / 0.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **255 / 0** (was
+252, +3); `:app:assembleDebug` `:app:lintDebug` → EXIT 0. Commit `c6296c4`.
+
+**Known gaps.** The heuristic still has no spec clause; if a product decision
+changes the span (or drops the rule), the constant and the three tests must
+move in the same commit.
+
 
 
 ---
