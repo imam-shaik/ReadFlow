@@ -100,10 +100,15 @@ internal class EpubSession(
     lateinit var publication: Publication
         private set
 
+    /**
+     * RP-080: the host is only built when the reader actually renders, so
+     * [close] must not reach it through the property — that would construct a
+     * host (and its listener registration) purely in order to tear it down.
+     */
+    private val hostDelegate = lazy { ReflowReaderFragmentHost(appContext, this) }
+
     /** Engine-owned reader host (F4/N6), lazily bound to this live session. */
-    internal val host: ReflowReaderFragmentHost by lazy {
-        ReflowReaderFragmentHost(appContext, this)
-    }
+    internal val host: ReflowReaderFragmentHost by hostDelegate
 
     override val readerFragmentHost: ReaderFragmentHost? get() = host
 
@@ -532,6 +537,12 @@ internal class EpubSession(
         }
 
     override fun close() {
+        // RP-080: leaving the reader closes the session but nobody removed the
+        // wrapper fragment, so its navigator (and WebView) stayed attached to
+        // the activity for the rest of the process — one per book opened. The
+        // host is torn down first, while the publication it reads from is still
+        // open.
+        if (hostDelegate.isInitialized()) hostDelegate.value.uninstall()
         runCatching { publication.close() }
         // RP-071/RP-099: stop pushing to a navigator the session no longer owns.
         highlights.detach()

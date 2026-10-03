@@ -16,6 +16,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
+
+    testOptions {
+        unitTests {
+            // RP-080: the fragment-lifecycle tests install the real wrapper, so
+            // Robolectric has to inflate Readium's navigator layout — it only
+            // resolves library resources when the merged resources are on the
+            // test classpath.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {

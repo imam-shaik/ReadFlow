@@ -31,6 +31,23 @@ interface ReaderFragmentHost {
     val isInstalled: Boolean
 
     /**
+     * Remove the reader view created by [install] and release everything it owns
+     * — the fragment, its `WebView`, and the engine-side handoff to it (RP-080).
+     *
+     * Without this the wrapper fragment stays in the activity's
+     * [androidx.fragment.app.FragmentManager] for the life of the process:
+     * leaving the reader closes the session but not the view, so the last book's
+     * navigator — and its `WebView` — stay attached, bound to an already closed
+     * publication, and are restored again on configuration change (RP-080).
+     *
+     * Must be called from the main thread; the commit is state-loss safe so it
+     * also runs after `onSaveInstanceState`. Idempotent — calling it twice, or
+     * before the first [install], is a no-op. Engines that draw their own surface
+     * have nothing to remove and inherit the default.
+     */
+    fun uninstall() {}
+
+    /**
      * Container the reader fragment is currently installed in, or null before the
      * first [install]. A configuration change rebuilds the host's container view
      * with a fresh generated id, so the UI compares it against this value and

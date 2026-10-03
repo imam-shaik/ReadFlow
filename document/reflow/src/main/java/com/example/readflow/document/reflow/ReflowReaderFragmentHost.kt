@@ -3,6 +3,7 @@ package com.example.readflow.document.reflow
 import android.content.Context
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import com.example.readflow.document.ReaderFragmentHost
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,6 +27,12 @@ internal class ReflowReaderFragmentHost(
 
     private var installed = false
     private var container: Int? = null
+
+    /**
+     * Manager the wrapper was added to — [uninstall] must remove it from the same
+     * one, which is not the one a later [install] would receive after a rebuild.
+     */
+    private var installedIn: FragmentManager? = null
 
     override val isInstalled: Boolean get() = installed
 
@@ -101,6 +108,41 @@ internal class ReflowReaderFragmentHost(
             .commitNowAllowingStateLoss()
         installed = true
         container = containerId
+        installedIn = fragmentManager
+    }
+
+    /**
+     * RP-080: drop the wrapper from the manager it was added to.
+     *
+     * Nothing removed it when the reader closed, so `MainActivity`'s
+     * `FragmentManager` kept one stale wrapper for the life of the process —
+     * a `WebView`, a `EpubNavigatorFragment` and a navigator bound to a
+     * **closed** `Publication`. Because it is added to the activity rather than
+     * to the screen, `MainActivity` also restores it after a configuration
+     * change — sessionless until the next `install()` replaces it. The next
+     * `install()` masks the staleness while the reader is in use, but no path
+     * ever ran when the user simply left.
+     *
+     * **Safe commit:** `commitNowAllowingStateLoss` is the variant that skips
+     * `FragmentManager.checkStateLoss()`, so it does not throw once the host has
+     * run `onSaveInstanceState` — the exact window a back press races in. The
+     * plain `commitNow()` calls that check and would crash the teardown path.
+     * It is also synchronous, so the `WebView` is destroyed before this returns,
+     * and a destroyed manager short-circuits instead of throwing.
+     *
+     * Runs on the main thread: every `close()` entry point is
+     * `viewModelScope`/`onCleared()`, which the fragment host also requires.
+     */
+    override fun uninstall() {
+        val manager = installedIn
+        installedIn = null
+        installed = false
+        container = null
+        if (manager == null || manager.isDestroyed) return
+        val stale = manager.findFragmentByTag(ReflowReaderFragment.TAG) ?: return
+        manager.beginTransaction()
+            .remove(stale)
+            .commitNowAllowingStateLoss()
     }
 
     /** Hand the live session + initial locator to the fragment (engine-internal). */
