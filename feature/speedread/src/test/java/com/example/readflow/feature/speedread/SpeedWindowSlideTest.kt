@@ -47,6 +47,12 @@ private const val WINDOW_ONE = "One two three."
 private const val WINDOW_TWO = "Four five six."
 private const val WINDOW_THREE = "Seven eight nine."
 
+/** Ceiling on [driveUntil]'s spins: virtual time they may advance in total. */
+private const val DRIVE_MAX_SPINS = 500
+
+/** Ceiling on [driveUntil]'s real time: background hops must finish inside it. */
+private const val DRIVE_WALL_CLOCK_MS = 10_000
+
 private val PAGE_0 = ReadingLocation.Pdf(page = 0)
 private val PAGE_1 = ReadingLocation.Pdf(page = 1)
 private val PAGE_2 = ReadingLocation.Pdf(page = 2)
@@ -201,10 +207,19 @@ class SpeedWindowSlideTest {
         spinMs: Long = 500,
         predicate: () -> Boolean,
     ) {
+        // Two budgets: the virtual spins advance the scheduler, but sliding to
+        // the next window hops to Dispatchers.Default, a real thread that only
+        // makes progress while this loop yields to it - so spins alone can run
+        // out before the work they are waiting for has landed.
+        val wallClockDeadline = System.currentTimeMillis() + DRIVE_WALL_CLOCK_MS
         var spins = 0
-        while (!predicate() && spins < 500) {
+        while (!predicate() &&
+            spins < DRIVE_MAX_SPINS &&
+            System.currentTimeMillis() < wallClockDeadline
+        ) {
             mainDispatcher.scheduler.advanceTimeBy(spinMs)
             mainDispatcher.scheduler.runCurrent()
+            Thread.sleep(1)
             spins++
         }
         assertTrue("never reached: $what", predicate())
