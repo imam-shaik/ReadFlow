@@ -27,6 +27,17 @@ object GoalEngine {
     const val WEEK_SPAN_DAYS = 7
 
     /**
+     * RP-056: how long a goal may run past its plan before [pace] calls it
+     * finished-but-unmet instead of "behind" forever. A goal that has had
+     * [FINISHED_WINDOW_SPAN]× its planned span (start → target, plus settled
+     * pauses) without meeting its target is stale: the window is closed and
+     * the reader is no longer measured against it. No spec clause defines
+     * this — it is a product heuristic, named here so the choice is visible
+     * and testable rather than a literal buried in an expression (rule 13).
+     */
+    const val FINISHED_WINDOW_SPAN = 2L
+
+    /**
      * RP-043: the bound belongs on the *iteration*, never on the result. A
      * calendar walk may therefore inspect at most
      * [WEEK_SPAN_DAYS] × [MAX_SCAN_DAYS] days — the longest horizon a
@@ -93,7 +104,8 @@ object GoalEngine {
         val achieved = daysRead.count { !it.isBefore(createdAt) }
         val goalMet = goalDays > 0 && achieved >= goalDays
         val behind = achieved < expected
-        val finished = horizon.isAfter(createdAt.plusDays((goalDays.toLong() + pausedDays) * 2L)) && !goalMet
+        val windowEnd = createdAt.plusDays((goalDays.toLong() + pausedDays) * FINISHED_WINDOW_SPAN)
+        val finished = horizon.isAfter(windowEnd) && !goalMet
         return Pace(
             achievedDays = achieved,
             expectedDays = expected,

@@ -733,6 +733,45 @@ class GoalEngineTest {
         assertEquals(2, p.expectedDays)
     }
 
+    // ---- RP-056: the finished window is a named, documented span multiplier --
+
+    /** Day 2×goalDays after the start is still inside; one day later it is not. */
+    @Test
+    fun pace_finishedWindow_opensAfterTwiceThePlannedSpan() {
+        val goalDays = 7
+        // Strict `isAfter`: createdAt + 7*2 days is still open.
+        assertFalse(
+            "day ${2 * goalDays} must still be in the window",
+            GoalEngine.pace(mondayBase, mondayBase.plusDays(14), emptySet(), goalDays).finished,
+        )
+        assertTrue(
+            "day ${2 * goalDays + 1} must be past the window",
+            GoalEngine.pace(mondayBase, mondayBase.plusDays(15), emptySet(), goalDays).finished,
+        )
+    }
+
+    /** Settled pauses widen the window: (goalDays + pausedDays) × the span. */
+    @Test
+    fun pace_finishedWindow_countsSettledPauses() {
+        val goalDays = 7
+        val pausedDays = 3 // window closes at (7 + 3) * 2 = 20 days after the start
+        assertFalse(
+            GoalEngine.pace(mondayBase, mondayBase.plusDays(20), emptySet(), goalDays, pausedDays).finished,
+        )
+        assertTrue(
+            GoalEngine.pace(mondayBase, mondayBase.plusDays(21), emptySet(), goalDays, pausedDays).finished,
+        )
+    }
+
+    /** A met goal is DONE — it is never "finished" (the flag means unmet & stale). */
+    @Test
+    fun pace_metGoal_neverReportsFinished() {
+        val days = (0L until 7L).map(mondayBase::plusDays).toSet()
+        val p = GoalEngine.pace(mondayBase, mondayBase.plusDays(30), days, 7)
+        assertTrue(p.goalMet)
+        assertFalse(p.finished)
+    }
+
     // ---- RP-042: calculation is pause-aware (ADR-003 intent) ---------------
 
     /**
