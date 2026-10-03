@@ -3708,3 +3708,98 @@ reader who swipes forward at a slice boundary stalls until they press Play.
 at each slide; a book-wide fraction needs a total the engine does not expose.
 (3) `AVG_CHARS_PER_TOKEN = 6` is a documented heuristic and engines cut at
 whole content elements, so a slice may land under the budget.
+
+---
+
+## RP-120 - Honesty display: speed, comprehension, effective WPM (F11 K8)
+
+**Status.** DONE 2026-10-03.
+
+**Finding.** Spec 7.4 (`docs/BUILD_PLAN.md:334`) forbids claiming "you read
+X wpm" unless comprehension is held with it, and `:378` fixes the honest form
+as `effectiveWpm = WPM x comprehension %`. The pure answer already existed in
+`core:model` (`RsvpTimeline.effectiveWpm`, plus `COMPREHENSION_NOTICE_WPM`
+for the slow-read warning) but nothing in `feature:speedread` ever collected a
+rating or rendered the second number: the screen quoted the raw WPM on its
+own, which is exactly the claim the rule forbids.
+
+**Fix.**
+
+- `SpeedUiState.comprehensionPercent: Int?` (null until the reader rates,
+  0..100 after) and the derived `effectiveWpm: Int?`, which calls
+  `RsvpTimeline.effectiveWpm(wpm, percent)` only while a rating exists - an
+  unrated run quotes no effective speed at all, because unmeasured is not
+  100 %. `SpeedViewModel.setComprehension(percent)` coerces to 0..100 and
+  updates the state; it is display-only, so playback neither pauses nor
+  restarts.
+- `HonestyRow`: rating and effective WPM on two separate lines (a single row
+  is wider than a compact phone) plus a 48 dp `TextButton` opening a
+  self-rating `AlertDialog` - Slider 0..100 with the effective WPM previewed
+  live at the value being dragged, so what the reader is about to save is
+  what the row will then show. Save calls `setComprehension`; the screen
+  behind stays put. 8 new strings in
+  `feature/speedread/src/main/res/values/strings.xml`.
+- Placement. The row rides the top of the fixed-height word area instead of
+  the column above it. Measured on the 320 x 470 dp test viewport
+  (`getBoundsInRoot`): readable content stops at y = 446 and the readability
+  chips occupy 444..492, so their tap centre (468) has 2 dp of clearance.
+  Every draft placed above the box pushed those chips past 470 and silently
+  broke three existing click tests - even a 4 dp spacer did it - while the
+  word area itself has about 100 dp of empty space above the centred word.
+  The readout therefore costs zero vertical space and moves nothing.
+- The rate control sits inside the reading area, where a tap normally toggles
+  playback; a test pins that pressing it opens the dialog and starts neither
+  the countdown nor playback.
+- Two `@Preview`s (unrated / rated). `feature:speedread` gained
+  `implementation(compose.ui.tooling.preview)` and
+  `debugImplementation(compose.ui.tooling)` - the same pair `feature:reader`,
+  `feature:goals` and `feature:settings` already use, so previews compile in
+  this module too (rule 109).
+
+**Commands + results.**
+
+- RED first, product code untouched:
+  `.\gradlew.bat :feature:speedread:testDebugUnitTest --tests "*SpeedHonestyDisplayTest*"`
+  -> **compile red**: `Unresolved reference 'comprehensionPercent'`,
+  `'setComprehension'`, `'speed_comprehension_*'`,
+  `'speed_effective_wpm_format'`, `'DEFAULT_COMPREHENSION_PERCENT'`.
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **45 tests / 0
+  failures** (3 new: an unrated run renders no effective speed at all; a rated
+  run shows `333 wpm` and `Effective 266 wpm` as two separate nodes with the
+  rating itself coming from the dialog, and the tap that opened that dialog
+  left `playing = false`, `countdown = 0`).
+- **Mutation**: `SpeedUiState.effectiveWpm` -> `get() = wpm` -> **3 failed** -
+  `Did not expect any node but found '1' node that satisfies ... contains
+  'Effective'`, `'Effective 266 wpm' is not displayed`,
+  `Expected at most 1 node but found 2 nodes ... 'Effective 333 wpm'`: the
+  metric would report the raw speed as if comprehension were 100 %. Restored
+  -> 45 / 0.
+- Regression triage (the first layout put the row above the column):
+  `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **45 tests / 3
+  failed** - `stepButtons_offerBothTheFineAndTheCoarseStep`
+  (expected 323 but was 333), `aPlainSpeedStep_movesTheSpeedAndLeavesGroupingAlone`
+  (expected 750 but was 333), `aReadabilityPreset_movesSpeedAndGroupingTogether`
+  (expected 300 but was 333). All three are chips whose tap centre left the
+  viewport, so the click landed nowhere and the speed stayed at the parked
+  333; bisecting the added height (68 dp -> 4 dp -> 0) reproduced the boundary
+  exactly at the readability row. Re-placing the row inside the word area
+  cleared them without touching a single existing test.
+- Flake hardening of the RP-119 helper `SpeedWindowSlideTest.driveUntil`: its
+  budget was spins of virtual time only, but sliding a window hops to
+  `Dispatchers.Default`, a real thread, so one loaded full-suite run ended at
+  `never reached: the end of the book` while the background tokenise had not
+  landed. It now yields 1 ms per spin and also carries a 10 s wall-clock
+  budget (`DRIVE_MAX_SPINS`, `DRIVE_WALL_CLOCK_MS`); assertions unchanged.
+- Final gate: `.\gradlew.bat :feature:speedread:testDebugUnitTest
+  :feature:speedread:lint :app:assembleDebug` -> exit 0, **45 tests / 0
+  failures**, lint **No issues found.** (the one `AutoboxingStateCreation`
+  hint the first lint run reported on `mutableStateOf` was fixed with
+  `mutableIntStateOf`), BUILD SUCCESSFUL.
+
+**Known gaps.** (1) The rating is ViewModel state only: it does not survive
+leaving the screen, so nothing yet reaches settings or the book, and spec
+`:378`'s per-user baseline / "try 450 WPM" suggestion needs at least three
+rated sessions persisted first. (2) A long press on the rate control can fire
+the reading area's long-press context reveal in the same gesture. (3) The
+number is whatever the reader reports; spec 7.4 deliberately allows no
+auto-generated comprehension quiz for someone else's book.

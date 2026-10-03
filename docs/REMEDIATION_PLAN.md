@@ -158,7 +158,7 @@
 | RP-117 | MED | No ±10 step; ←/→ = word not sentence | Controls fix | gesture tests | DONE 2026-10-03 |
 | RP-118 | MED | Chunks straddle sentences (`groupTokens` unused) | Sentence-safe grouping | straddle test | DONE 2026-10-03 |
 | RP-119 | MED | Playback stops at 20 000-char window | Sliding ~2 000-token window | long-book test | DONE 2026-10-03 |
-| RP-120 | MED | Comprehension/effective WPM not shown | Honesty display (RP-… `effectiveWpm`) | display test | TODO |
+| RP-120 | MED | Comprehension/effective WPM not shown | Honesty display (RP-… `effectiveWpm`) | display test | DONE 2026-10-03 |
 | RP-121 | MED | No `mode=SPEED` sessions | Inject `SessionRecorder` | session row test | TODO |
 | RP-122 | MED | Speed appearance options absent | Wire settings | round-trip | TODO |
 | RP-123 | MED | `exportInFlight` bound to capture flag | Separate flags | flag tests | TODO |
