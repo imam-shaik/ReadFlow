@@ -44,6 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -196,19 +200,36 @@ fun SpeedReadingScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        // Fixed centre guide tick above the ORP letter.
-                        Box(
-                            modifier = Modifier
-                                .size(width = 2.dp, height = 12.dp)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
+                    if (state.countdown > 0) {
+                        // RP-111: the 3-2-1 gate takes the stage in place of the
+                        // word; each tick is announced politely so a screen
+                        // reader follows the countdown without a focus hunt.
+                        val tickLabel = stringResource(SpeedR.string.speed_countdown, state.countdown)
                         Text(
-                            text = annotated,
-                            style = MaterialTheme.typography.displayMedium,
+                            text = state.countdown.toString(),
+                            style = MaterialTheme.typography.displayLarge,
                             textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.semantics {
+                                contentDescription = tickLabel
+                                liveRegion = LiveRegionMode.Polite
+                            },
                         )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // Fixed centre guide tick above the ORP letter.
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 2.dp, height = 12.dp)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Text(
+                                text = annotated,
+                                style = MaterialTheme.typography.displayMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 

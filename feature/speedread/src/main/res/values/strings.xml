@@ -12,6 +12,7 @@
     <string name="speed_back">Back</string>
     <string name="speed_done">Finished</string>
     <string name="speed_grouping">Words at once</string>
+    <string name="speed_countdown">Starting in %1$d</string>
     <string name="speed_grouping_value">%1$d</string>
     <string name="speed_preset_beginner">Beginner</string>
     <string name="speed_preset_intermediate">Intermediate</string>

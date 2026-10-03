@@ -46,6 +46,11 @@ data class SpeedUiState(
     val orpIndex: Int = 0,
     /** F11.5 warm-up: true while the 70→100 % ramp is active. */
     val warmup: Boolean = false,
+    /**
+     * RP-111 (F11): the 3-2-1 gate before a fresh start - 3 → 2 → 1, then 0
+     * when playback is allowed to run. 0 also means "not counting down".
+     */
+    val countdown: Int = 0,
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
@@ -77,6 +82,23 @@ class SpeedViewModel @Inject constructor(
 
     private var session: DocumentSession? = null
     private var playbackJob: Job? = null
+
+    /** RP-111: the 3-2-1 gate, cancelled by pause/stop/skip/teardown. */
+    private var countdownJob: Job? = null
+
+    /**
+     * RP-111: true once playback has really run, so the gate greets a *fresh*
+     * start only - counting 3-2-1 again on every resume after pause would make
+     * pause unusable.
+     */
+    private var playbackStarted: Boolean = false
+
+    /**
+     * RP-111: millisecond clock the countdown reads. Production is the
+     * monotonic nano clock; tests point it at their virtual scheduler so the
+     * pure [SpeedTiming.countdownTick] boundary maths is exercised end to end.
+     */
+    internal var clockMs: () -> Long = { System.nanoTime() / NANOS_PER_MS }
 
     /** F11 exit mapping: the location the current speed window started from. */
     private var windowStartLocation: ReadingLocation? = null
@@ -120,6 +142,9 @@ class SpeedViewModel @Inject constructor(
                     } else {
                         windowStartLocation = from
                         persistedIndex = -1
+                        // RP-111: a freshly loaded window is a fresh start, so
+                        // the next play runs the 3-2-1 gate.
+                        playbackStarted = false
                         _state.update { it.copy(loading = false, words = words, index = 0) }
                     }
                 },
@@ -136,7 +161,47 @@ class SpeedViewModel @Inject constructor(
     }
 
     fun togglePlay() {
-        if (_state.value.playing) pause() else play()
+        val snapshot = _state.value
+        when {
+            // RP-111: tapping play during the gate skips it - the reader asked
+            // for playback, not for the countdown to finish.
+            snapshot.countdown > 0 -> skipCountdown()
+            snapshot.playing -> pause()
+            else -> play()
+        }
+    }
+
+    /**
+     * RP-111 (F11): the 3-2-1 gate. A fresh start counts through the pure
+     * [SpeedTiming.countdownTick] clock (RP-040) and only then runs
+     * [startPlayback]; a resume after pause goes straight to playback. The
+     * loop is bounded by [SpeedTiming.COUNTDOWN_TICKS], so a stalled clock can
+     * never spin the job, and cancellation (pause/stop/skip) stops it before
+     * playback is allowed to start.
+     */
+    private fun startCountdown() {
+        countdownJob = viewModelScope.launch(context = safeHandler) {
+            val startedAtMs = clockMs()
+            repeat(SpeedTiming.COUNTDOWN_TICKS) {
+                _state.update { it.copy(countdown = SpeedTiming.countdownTick(clockMs() - startedAtMs)) }
+                delay(SpeedTiming.COUNTDOWN_TICK_MS)
+            }
+            _state.update { it.copy(countdown = 0) }
+            startPlayback()
+        }
+    }
+
+    /** RP-111: end the gate without letting it start playback afterwards. */
+    private fun cancelCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+        if (_state.value.countdown != 0) _state.update { it.copy(countdown = 0) }
+    }
+
+    /** RP-111: the gate is over early - go now. */
+    private fun skipCountdown() {
+        cancelCountdown()
+        startPlayback()
     }
 
     /**
@@ -145,11 +210,15 @@ class SpeedViewModel @Inject constructor(
      * latency is ever added to the schedule, so per-token drift cannot
      * accumulate (< 5 % over 5 min acceptance). Pausing/resuming or changing
      * the WPM re-anchors the schedule at the cursor.
+     *
+     * RP-111: a resume reaches this directly; a fresh start reaches it only
+     * after [startCountdown] has run.
      */
-    fun play() {
+    private fun startPlayback() {
         val snapshot = _state.value
         if (snapshot.loading || snapshot.words.isEmpty()) return
-        _state.update { it.copy(playing = true, done = false) }
+        playbackStarted = true
+        _state.update { it.copy(playing = true, done = false, countdown = 0) }
         playbackJob = viewModelScope.launch(context = safeHandler) {
             val words = _state.value.words
             val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
@@ -185,7 +254,21 @@ class SpeedViewModel @Inject constructor(
         }
     }
 
+    /**
+     * RP-111 (F11): play runs the 3-2-1 gate the first time a window is played
+     * (or after Stop) and resumes straight away afterwards. A second press
+     * while either is running is ignored, so no two playback loops can ever
+     * compete for the cursor.
+     */
+    fun play() {
+        val snapshot = _state.value
+        if (snapshot.loading || snapshot.words.isEmpty()) return
+        if (snapshot.playing || snapshot.countdown > 0) return
+        if (playbackStarted) startPlayback() else startCountdown()
+    }
+
     fun pause() {
+        cancelCountdown()
         playbackJob?.cancel()
         playbackJob = null
         _state.update { it.copy(playing = false, warmup = false) }
@@ -239,11 +322,14 @@ class SpeedViewModel @Inject constructor(
     }
 
     fun stop() {
+        cancelCountdown()
         playbackJob?.cancel()
         playbackJob = null
         // RP-105: Stop is an exit too — capture the cursor before it resets.
         val stopIndex = _state.value.index
         viewModelScope.launch(context = safeHandler) { flushExitPositionNow(stopIndex, session) }
+        // RP-111: a stopped session is fresh again, so Play counts 3-2-1 anew.
+        playbackStarted = false
         _state.update { it.copy(playing = false, index = 0, done = false, warmup = false) }
     }
 
@@ -284,6 +370,7 @@ class SpeedViewModel @Inject constructor(
      * after that write finished using it.
      */
     override fun onCleared() {
+        countdownJob?.cancel()
         playbackJob?.cancel()
         val s = session
         session = null
