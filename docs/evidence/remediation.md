@@ -2049,6 +2049,54 @@ navigation — still never enters the tracker, so it is credited only after
 the user turns at least once; that under-count predates this row and is
 outside its scope.
 
+### RP-053 — `core:model` carried three unused dependencies — DONE 2026-10-03
+
+**Finding.** The project's pure core declared `api(libs.coroutines.android)`,
+`implementation(libs.annotation)` and `testImplementation(libs.coroutines.test)`
+while containing **zero** `kotlinx.coroutines` references in main *or* test,
+zero `androidx.*` imports and zero `android.*` imports. The `api`-scoped
+coroutines line was the worst of the three: it pushed the whole
+`coroutines-android` artifact (and `Dispatchers.Main` with it) onto every
+consumer's compile classpath as if `:core:model` needed it.
+
+**Fix.** The dependency block is now exactly `api(libs.serialization.json)`
++ `testImplementation(libs.junit)` — serialization is genuinely used
+(`Annotation`, `PdfAnchor`, `ReadingLocation` are `@Serializable`), JUnit is
+genuinely used.
+
+**kotlin-jvm evaluation (the second half of the row).** Evaluated and
+**deferred, in writing** — see `docs/decisions/ADR-007-core-model-module-shape.md`.
+Short version: the root build deliberately uses *AGP 9's built-in Kotlin*
+("do NOT apply `org.jetbrains.kotlin.android` anywhere"), so adding classic
+KGP `kotlin("jvm")` to one module would introduce a second Kotlin toolchain
+for a packaging-only gain; the task-name contract
+(`:core:model:testDebugUnitTest`, used by the gate, the evidence and the
+concurrent Wave C session) becomes `:core:model:test`; and no defect was
+measured that the conversion would fix. Rule 12 says do not restructure a
+working build to make a remediation row easier.
+
+**Dependency check.** `:core:model:dependencies --configuration
+debugRuntimeClasspath` → no `kotlinx-coroutines-*`, no `androidx.annotation`
+(only `org.jetbrains:annotations:13.0`, a transitive of
+kotlinx-serialization). The removal was verified where it matters:
+`:app:assembleDebug` still succeeds, which compiles every consumer
+(`core:data`, `document:*`, `feature:*`) against the narrowed classpath —
+no module was leaning on `:core:model` for coroutine types, as confirmed by
+grepping each module's build file for a self-declared coroutines dependency.
+
+**Commands + results.** `:core:model:testDebugUnitTest`
+`:core:model:lintDebug` `:core:model:dependencies --configuration
+debugRuntimeClasspath` `:app:assembleDebug` → BUILD SUCCESSFUL, core:model
+244 tests / 0 failures. Commit `f99b2bc`.
+
+**Known gaps.** The purity contract lives in prose (ADR-007) rather than a
+guard test; a future `suspend` API in `:core:model` would legitimately need
+`kotlinx-coroutines-core` back and must amend the ADR in the same commit.
+`:feature:reader:testDebugUnitTest` was still red at this commit for the
+concurrent session's `SelectionToolbarUiTest` (Robolectric activity
+resolution), unrelated to this change.
+
+
 ---
 
 ## Wave D — `feature:reader` + `feature:speedread` (RP-103…144)
