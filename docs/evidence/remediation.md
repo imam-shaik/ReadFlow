@@ -2986,3 +2986,64 @@ from word to sentence). No "context reveal" yet: that is RP-113 and will reuse
 the same `tokens` field. The two new controls are a separate row because the
 bottom row was already at four 48 dp targets; a device pass should confirm the
 stack still fits a small screen with the keyboard closed.
+
+---
+
+## RP-113 - long-press context reveal (F11 controls)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`,
+`SpeedReadingScreen.kt`, `res/values/strings.xml`, `build.gradle.kts` (test
+harness), new `SpeedContextRevealTest.kt`.
+
+**Finding.** F11 defines "context reveal (pause → show surrounding
+sentences/page → resume)". In the app, long-press on the word area called
+`previousWord()` - a control the Skip-previous button already offers - so the
+reveal did not exist, and RP-040's `contextWindow` (current sentence ±1, the
+part that makes re-entering the text after a pause possible) had no caller.
+`SpeedViewModel` also only kept `List<String>`, so the sentence boundaries the
+API needs were gone by the time the gesture fired.
+
+**Fix.**
+
+- `SpeedUiState.revealedContext: String?` - null while hidden.
+- `SpeedViewModel`
+  - `toggleContextReveal()` pauses first and publishes
+    `SpeedTiming.contextWindow(tokens, index).joinToString(" ")`; a second
+    press closes it, and an empty window reveals nothing instead of a blank
+    panel. (`tokens` is the structured window RP-112 added.)
+  - `dismissContext()` hides without resuming - the reader chooses what next;
+    `resumeFromContext()` = hide + `play()`, which (RP-111) restarts the 3-2-1
+    only when nothing had played yet.
+  - a newly loaded window and `stop()` both clear the reveal, so a stale
+    panel can never describe text that is no longer loaded.
+- UI: `onLongPress = viewModel::toggleContextReveal` (the word-step button
+  still does `previousWord`, so nothing the reader could do before was lost);
+  the panel is an `AlertDialog` titled "Around this word" with **Close**
+  (dismiss) and **Resume** (dismiss + play). The gesture surface carries
+  `WORD_AREA_TAG` as its test handle.
+- `feature/speedread/build.gradle.kts` gains the same Robolectric+Compose test
+  recipe `feature:reader` uses for RP-109 (`isIncludeAndroidResources`,
+  `compose.ui.test.junit4`, `compose.ui.test.manifest`) - without it the phase
+  gate could not execute a UI test for this row.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **21 tests / 0
+  failures** (5 + 6 + 4 + 6 across four classes; the 5 new
+  `SpeedContextRevealTest` cases):
+  - *UI*: long-press on the word area pauses playback and shows
+    "One two three. Four five six." (the sentence at index 0 plus the next,
+    exactly what `contextWindow` computes); **Close** removes the panel and
+    leaves the reader paused.
+  - *VM*: Resume after playing continues with `countdown == 0`; Resume before
+    any playback is a fresh start and opens the gate at 3; a second toggle
+    closes the reveal.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** F11 also says the reveal should be able to show the *page*; the
+window text is all this screen has (RP-119 owns the sliding window), so EPUB
+readers get sentences only. The reveal is a dialog rather than an inline peek -
+a device pass should confirm it does not fight the system back gesture. Long-
+press now has exactly one meaning (reveal); if RP-117 later needs long-press
+for something else, this is the binding to revisit.
