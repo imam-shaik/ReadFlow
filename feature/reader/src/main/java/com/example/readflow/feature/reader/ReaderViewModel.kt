@@ -37,6 +37,7 @@ import com.example.readflow.model.ReflowAnchor
 import com.example.readflow.model.UniquePages
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,17 @@ data class SelectionPayload(
     val anchorJson: String,
     val quote: String?,
 )
+
+/**
+ * RP-110 (F7): the 0-based page a scrub fraction lands on. Shared by the
+ * scrubber's preview and its commit so the two can never disagree (rule 13 —
+ * one formula, named, tested); a book with no page count reports 0 and the
+ * caller keeps its position instead of guessing.
+ */
+fun pageIndexForFraction(fraction: Float, totalPages: Int): Int {
+    if (totalPages <= 0) return 0
+    return (fraction.coerceIn(0f, 1f) * (totalPages - 1)).roundToInt()
+}
 
 /**
  * RP-109 (F9.2): persisted mark type → engine style. NOTE/BOOKMARK/IMAGE never
@@ -205,6 +217,29 @@ class ReaderViewModel @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>): Boolean =
             size > PAGE_CACHE_MAX_ENTRIES
     }
+
+    /**
+     * RP-110 (F7): scrubber preview renders, cached apart from [pageCache].
+     * The two live at different scales, so sharing one map would serve a
+     * thumbnail where the reader expects a full page (or evict the page the
+     * reader is actually looking at while the user drags).
+     */
+    private val thumbnailCache = object : LinkedHashMap<Int, Bitmap>(
+        THUMBNAIL_CACHE_MAX_ENTRIES, CACHE_LOAD_FACTOR, true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>): Boolean =
+            size > THUMBNAIL_CACHE_MAX_ENTRIES
+    }
+
+    /**
+     * RP-110 (F7): where the reader was before the last big jump — what the
+     * bottom bar's "Back to where I was" chip restores.
+     */
+    private val _preJumpLocation = MutableStateFlow<ReadingLocation?>(null)
+    val preJumpLocation: StateFlow<ReadingLocation?> = _preJumpLocation.asStateFlow()
+
+    /** One jump (the restore itself) must not re-arm the chip it just cleared. */
+    private var suppressPreJumpOnce = false
 
     /** Position-save debounce (D14: ~1 s). */
     private var persistJob: Job? = null
@@ -1016,7 +1051,18 @@ class ReaderViewModel @Inject constructor(
     fun goToLocation(location: ReadingLocation) {
         val s = session ?: return
         viewModelScope.launch(context = safeHandler) {
+            val from = s.currentLocation()
+            val fractionBefore = s.progress.value.fraction
             s.goTo(location)
+            // RP-110 (F7): a jump across enough of the book remembers where the
+            // reader came from, so the bottom bar can offer a way back. Both
+            // engines publish progress synchronously inside goTo, so the delta
+            // is real; the restore itself suppresses exactly one measurement.
+            if (suppressPreJumpOnce) {
+                suppressPreJumpOnce = false
+            } else if (abs(s.progress.value.fraction - fractionBefore) >= BIG_JUMP_FRACTION) {
+                _preJumpLocation.value = from
+            }
             val snapshot = s.progress.value
             furthestPage = maxOf(furthestPage, snapshot.currentPage)
             resetScrollTracking()
@@ -1404,6 +1450,47 @@ class ReaderViewModel @Inject constructor(
         return bitmap
     }
 
+    /**
+     * RP-110 (F7): the scrubber's preview render — a small, budget-clamped
+     * bitmap of the page under the thumb, cached in its own window. Reflow
+     * engines have no page renderer and return null; the preview then shows
+     * the label alone (honest fallback, same as the reader body).
+     */
+    suspend fun renderThumbnail(page: Int): Bitmap? {
+        val s = session ?: return null
+        thumbnailCache[page]?.let { return it }
+        val bitmap = s.renderRegion(page, FULL_PAGE, SCRUB_THUMBNAIL_SCALE) ?: return null
+        thumbnailCache[page] = bitmap
+        return bitmap
+    }
+
+    /**
+     * RP-110 (F7): commit of a scrub drag. The fraction the preview showed is
+     * mapped through [pageIndexForFraction] — the same helper the preview
+     * uses — so the jump can never land on a different page than the one the
+     * user was shown. A format with no page concept keeps its position.
+     */
+    fun goToFraction(fraction: Float) {
+        val s = session ?: return
+        val location = s.locationForPage(
+            pageIndexForFraction(fraction, s.progress.value.totalPages),
+        ) ?: return
+        goToLocation(location)
+    }
+
+    /** RP-110 (F7): the chip's action — jump back, then stop offering it. */
+    fun restorePreJump() {
+        val target = _preJumpLocation.value ?: return
+        suppressPreJumpOnce = true
+        _preJumpLocation.value = null
+        goToLocation(target)
+    }
+
+    /** RP-110 (F7): dismiss the chip without navigating. */
+    fun clearPreJump() {
+        _preJumpLocation.value = null
+    }
+
     /** Volume keys turn pages (WS-9.5); returns true when the key was consumed. */
     fun onKeyEvent(event: KeyEvent): Boolean {
         val settings = (_state.value as? ReaderUiState.Ready)?.settings ?: return false
@@ -1486,6 +1573,7 @@ class ReaderViewModel @Inject constructor(
         session = null
         s?.close()
         pageCache.clear()
+        thumbnailCache.clear()
         if (location != null && snapshot != null) {
             appScope.launch(NonCancellable + safeHandler) {
                 persistPosition(location, snapshot.currentPage, snapshot.fraction)
@@ -1529,6 +1617,26 @@ class ReaderViewModel @Inject constructor(
         const val CACHE_INITIAL_CAPACITY = PAGE_CACHE_MAX_ENTRIES
 
         const val CACHE_LOAD_FACTOR = 0.75f
+
+        /**
+         * RP-110 (F7): a jump of at least this share of the book counts as a
+         * "big jump" and arms the back chip (10 % — a chapter turn or a scrub
+         * across the bar, never a page flip).
+         */
+        const val BIG_JUMP_FRACTION = 0.1f
+
+        /** RP-110 (F7): how long the back chip stays up unused. */
+        const val BACK_CHIP_VISIBLE_MS = 8_000L
+
+        /**
+         * RP-110 (F7): scrubber preview scale in page-pixel units. Small enough
+         * that a drag across the bar renders thumbnails, not full pages (the
+         * engine additionally clamps into its render budget).
+         */
+        const val SCRUB_THUMBNAIL_SCALE = 0.5f
+
+        /** RP-110: preview thumbnails kept alive while scrubbing. */
+        const val THUMBNAIL_CACHE_MAX_ENTRIES = 8
 
         /** Volume-key page turning is on by default (WS-9.5); wired to settings in WS-14.3. */
         const val VOLUME_KEY_TURN_DEFAULT = true

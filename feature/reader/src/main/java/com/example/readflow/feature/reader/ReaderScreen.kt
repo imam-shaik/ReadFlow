@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -58,7 +60,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -128,6 +129,7 @@ import com.example.readflow.model.NormRect
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.feature.reader.CaptureMode
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.components.ScrubberWithPreview
 import com.example.readflow.ui.theme.Motion
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
@@ -233,8 +235,16 @@ private const val AREA_BORDER_WIDTH = 2f
 /** Issue #9: minimum normalized width/height of a savable area crop. */
 private const val AREA_MIN_SIZE = 0.02f
 
-/** F13: reader-chrome progress track alpha over the reading background. */
-private const val PROGRESS_TRACK_ALPHA = 0.25f
+/** RP-110 (F7): bottom-bar page label / chip dismiss target, at the N7 floor. */
+private const val SCRUB_LABEL_MIN_HEIGHT = 48
+
+/** RP-110 (F7): the back chip's own 48 dp dismiss target. */
+private const val SCRUB_CHIP_TARGET = 48
+
+/** RP-110 (F7): scrubber preview thumbnail box, in dp (page-shaped, not screen). */
+private const val SCRUB_THUMB_WIDTH_DP = 56
+
+private const val SCRUB_THUMB_HEIGHT_DP = 79
 
 /** WS-7: how long a saved scroll offset may wait for the page layout to settle. */
 private const val RESUME_SCROLL_TIMEOUT_MS = 1_000L
@@ -373,6 +383,12 @@ fun ReaderScreen(
             onRecolorMark = viewModel::recolorMark,
             onSaveMarkNote = viewModel::saveMarkNote,
             onDismissMarkMenu = viewModel::dismissMarkMenu,
+            // RP-110 (F7): scrubber with preview, the back chip and its actions.
+            onGoToFraction = viewModel::goToFraction,
+            preJumpLocation = viewModel.preJumpLocation.collectAsStateWithLifecycle().value,
+            onRestorePreJump = viewModel::restorePreJump,
+            onDismissPreJump = viewModel::clearPreJump,
+            renderThumbnail = viewModel::renderThumbnail,
             // Issue #5: export the annotated PDF (ink flattened into pages).
             onExportAnnotatedPdf = viewModel::exportAnnotatedPdf,
             exportInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
@@ -549,6 +565,12 @@ private fun ReadyReader(
     onRecolorMark: (com.example.readflow.model.Annotation, Int) -> Unit,
     onSaveMarkNote: (com.example.readflow.model.Annotation, String) -> Unit,
     onDismissMarkMenu: () -> Unit,
+    // RP-110 (F7): scrubber commit, back chip and the preview render.
+    onGoToFraction: (Float) -> Unit,
+    preJumpLocation: com.example.readflow.model.ReadingLocation?,
+    onRestorePreJump: () -> Unit,
+    onDismissPreJump: () -> Unit,
+    renderThumbnail: suspend (Int) -> android.graphics.Bitmap?,
     onExportAnnotatedPdf: (android.net.Uri) -> Unit,
     exportInFlight: Boolean,
     exportFailed: Boolean,
@@ -833,17 +855,58 @@ private fun ReadyReader(
                         .background(background)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
+                    // RP-110 (F7): after a jump big enough to lose the reader's
+                    // place, one tap takes them back; it retires on its own so
+                    // the bar never carries a stale offer.
+                    if (preJumpLocation != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = onRestorePreJump,
+                                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                            ) {
+                                Text(stringResource(ReaderR.string.reader_back_to_where_i_was))
+                            }
+                            IconButton(
+                                onClick = onDismissPreJump,
+                                modifier = Modifier.size(SCRUB_CHIP_TARGET.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(
+                                        ReaderR.string.reader_dismiss_back_chip,
+                                    ),
+                                    tint = content,
+                                )
+                            }
+                        }
+                        LaunchedEffect(preJumpLocation) {
+                            kotlinx.coroutines.delay(ReaderViewModel.BACK_CHIP_VISIBLE_MS)
+                            onDismissPreJump()
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // N7: never invent a page number — an unresolvable position
+                        // N7: never invent a page number - an unresolvable position
                         // shows the honest "unknown" label, percent stays real.
-                        Text(
-                            text = if (progress.pageKnown) pageLabel else unknownLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = content,
-                        )
+                        // RP-110 (F7): the label doubles as the "Go to page"
+                        // entry point at a 48 dp target, not overflow-menu-only.
+                        TextButton(
+                            onClick = { goToOpen = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.heightIn(min = SCRUB_LABEL_MIN_HEIGHT.dp),
+                        ) {
+                            Text(
+                                text = if (progress.pageKnown) pageLabel else unknownLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = content,
+                            )
+                        }
                         Text(
                             text = if (progress.pageKnown) {
                                 "$percentLabel · $pagesLeftLabel · $timeLeftLabel"
@@ -865,14 +928,34 @@ private fun ReadyReader(
                         },
                         label = "readingProgress",
                     )
-                    LinearProgressIndicator(
-                        progress = { animatedFraction },
-                        color = content,
-                        trackColor = content.copy(alpha = PROGRESS_TRACK_ALPHA),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                    )
+                    // RP-110 (F7): drag shows the target page under the thumb,
+                    // release commits. The slider borrows the reading theme's
+                    // ink so it reads on every reader theme instead of the
+                    // one-size app primary colour.
+                    MaterialTheme(
+                        colorScheme = MaterialTheme.colorScheme.copy(
+                            primary = content,
+                            secondary = content,
+                        ),
+                    ) {
+                        ScrubberWithPreview(
+                            fraction = animatedFraction,
+                            onCommit = onGoToFraction,
+                            preview = { targetFraction ->
+                                ScrubPreview(
+                                    pageIndex = pageIndexForFraction(
+                                        targetFraction,
+                                        progress.totalPages,
+                                    ),
+                                    totalPages = progress.totalPages,
+                                    renderThumbnail = renderThumbnail,
+                                    background = background,
+                                    content = content,
+                                )
+                            },
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
             }
         },
@@ -1985,3 +2068,52 @@ private const val NOTE_MAX_CHARS = 10_000
 private const val MIN_NOTE_LINES = 4
 private const val MAX_NOTE_LINES = 10
 private const val RESUME_SNACK_MS = 2_000L
+
+/**
+ * RP-110 (F7): what a scrub release will land on - the target page's
+ * thumbnail plus its page label. A reflow engine has no page renderer and
+ * returns null, so EPUB honestly shows the label alone (the same fallback the
+ * reader body uses) instead of a fake thumbnail.
+ */
+@Composable
+private fun ScrubPreview(
+    pageIndex: Int,
+    totalPages: Int,
+    renderThumbnail: suspend (Int) -> android.graphics.Bitmap?,
+    background: Color,
+    content: Color,
+) {
+    val label = stringResource(ReaderR.string.reader_page_of, pageIndex + 1, totalPages)
+    val thumbnail by produceState<android.graphics.Bitmap?>(
+        initialValue = null,
+        key1 = pageIndex,
+    ) {
+        value = runCatching { renderThumbnail(pageIndex) }.getOrNull()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(background)
+            .padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val bitmap = thumbnail
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(SCRUB_THUMB_WIDTH_DP.dp)
+                    .height(SCRUB_THUMB_HEIGHT_DP.dp)
+                    .padding(end = 8.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = content,
+        )
+    }
+}

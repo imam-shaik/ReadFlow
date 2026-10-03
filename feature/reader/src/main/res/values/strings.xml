@@ -74,6 +74,8 @@
     <string name="reader_copy">Copy</string>
     <string name="reader_share">Share</string>
     <string name="reader_dismiss_selection">Dismiss selection</string>
+    <string name="reader_back_to_where_i_was">Back to where I was</string>
+    <string name="reader_dismiss_back_chip">Dismiss back to where I was</string>
 <!-- RP-109 (F9.2): mini-menu on a tapped mark -->
 <string name="reader_mark_menu_title">Mark actions</string>
 <string name="reader_edit_note">Edit note</string>

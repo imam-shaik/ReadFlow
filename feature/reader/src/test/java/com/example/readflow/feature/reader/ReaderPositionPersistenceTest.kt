@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -45,7 +46,8 @@ import org.robolectric.annotation.Config
  * RP-103/RP-104/RP-105/RP-106 — position persistence of the reader:
  * a forced flush writes immediately, teardown writes even though
  * `viewModelScope` is dead, a foreign (speed-read) write is adopted on resume,
- * and the stored furthest page never regresses.
+ * and the stored furthest page never regresses. RP-110 adds the scrubber's
+ * commit, its preview/commit agreement and the back chip's arming rules.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -243,6 +245,115 @@ class ReaderPositionPersistenceTest {
         assertEquals(20, (vm.state.value as ReaderUiState.Ready).progress.currentPage)
     }
 
+    // ---- RP-110: scrubber commit + back chip --------------------------------
+
+    @Test
+    fun goToFraction_landsOnThePageThePreviewShowed_andArmsTheBackChip() {
+        seedPosition(page0 = 0, furthest = 1, updatedAt = 1L)
+        val vm = createViewModel()
+        awaitReady(vm)
+
+        // Preview for this fraction shows "Page 51 of 100"; the release must
+        // land there - one formula for both (RP-110).
+        vm.goToFraction(0.5f)
+
+        awaitCondition("the commit must land on the page the preview showed") {
+            (vm.state.value as ReaderUiState.Ready).progress.currentPage == 51
+        }
+        assertEquals(ReadingLocation.Pdf(page = 50), fakeSession().visited.last())
+
+        // Half the book is far past the 10 % threshold, so the way back is armed.
+        assertNotNull("a big jump must arm the back chip (RP-110)", vm.preJumpLocation.value)
+        assertEquals(ReadingLocation.Pdf(page = 0), vm.preJumpLocation.value)
+    }
+
+    @Test
+    fun goToFraction_withinTheBigJumpThreshold_keepsTheChipRetired() {
+        seedPosition(page0 = 50, furthest = 100, updatedAt = 1L)
+        val vm = createViewModel()
+        awaitReady(vm)
+        assertEquals(51, (vm.state.value as ReaderUiState.Ready).progress.currentPage)
+
+        // 0.52 of a 100-page book is page 52 — one page away, not a big jump.
+        vm.goToFraction(0.52f)
+        awaitCondition("the neighbour page must be shown") {
+            (vm.state.value as ReaderUiState.Ready).progress.currentPage == 52
+        }
+        Thread.sleep(SETTLE_MS)
+
+        assertNull("a page flip must not offer a way back (RP-110)", vm.preJumpLocation.value)
+    }
+
+    @Test
+    fun restorePreJump_returnsToTheOrigin_andDoesNotReArmItself() {
+        seedPosition(page0 = 0, furthest = 1, updatedAt = 1L)
+        val vm = createViewModel()
+        awaitReady(vm)
+
+        vm.goToFraction(0.9f)
+        awaitCondition("the far jump must be taken") {
+            (vm.state.value as ReaderUiState.Ready).progress.currentPage == 90
+        }
+        assertNotNull(vm.preJumpLocation.value)
+
+        vm.restorePreJump()
+
+        awaitCondition("the reader must be back where it started") {
+            (vm.state.value as ReaderUiState.Ready).progress.currentPage == 1
+        }
+        assertEquals(ReadingLocation.Pdf(page = 0), fakeSession().visited.last())
+        assertNull("the restore must consume the offer (RP-110)", vm.preJumpLocation.value)
+
+        // Landing back is itself a big jump — without suppression the chip would
+        // immediately re-arm, pointing at the page just left.
+        Thread.sleep(SETTLE_MS)
+        assertNull(vm.preJumpLocation.value)
+    }
+
+    @Test
+    fun clearPreJump_retiresTheOfferWithoutNavigating() {
+        seedPosition(page0 = 0, furthest = 1, updatedAt = 1L)
+        val vm = createViewModel()
+        awaitReady(vm)
+
+        vm.goToFraction(0.9f)
+        awaitCondition("the far jump must be taken") {
+            (vm.state.value as ReaderUiState.Ready).progress.currentPage == 90
+        }
+        val visitedBefore = fakeSession().visited.size
+
+        vm.clearPreJump()
+
+        assertNull(vm.preJumpLocation.value)
+        assertEquals(
+            "dismissing the chip must not navigate",
+            visitedBefore,
+            fakeSession().visited.size,
+        )
+    }
+
+    @Test
+    fun renderThumbnail_returnsNull_whenTheEngineHasNoPageRenderer() {
+        seedPosition(page0 = 0, furthest = 1, updatedAt = 1L)
+        val vm = createViewModel()
+        awaitReady(vm)
+
+        // The reflow engine cannot draw a page; the preview then shows the
+        // label alone rather than a fake thumbnail (RP-110).
+        assertNull(runBlocking { vm.renderThumbnail(3) })
+    }
+
+    @Test
+    fun pageIndexForFraction_mapsPreviewAndCommitThroughOneFormula() {
+        assertEquals(0, pageIndexForFraction(0f, 100))
+        assertEquals(50, pageIndexForFraction(0.5f, 100))
+        assertEquals(99, pageIndexForFraction(1f, 100))
+        assertEquals("a single-page book is page 1", 0, pageIndexForFraction(0.4f, 1))
+        assertEquals("no page count reports 0, never a guess", 0, pageIndexForFraction(0.5f, 0))
+        assertEquals("drag below 0 clamps to the first page", 0, pageIndexForFraction(-5f, 10))
+        assertEquals("drag past 1 clamps to the last page", 9, pageIndexForFraction(9f, 10))
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     private fun createViewModel(): ReaderViewModel {
@@ -360,6 +471,13 @@ class ReaderPositionPersistenceTest {
         override val toc: List<TocItem> = emptyList()
 
         override fun currentLocation(): ReadingLocation = location
+
+        /**
+         * RP-110: the scrubber's release path — a page index resolves through
+         * here, exactly as it does in the real engines.
+         */
+        override fun locationForPage(pageIndex: Int): ReadingLocation? =
+            if (pageIndex in 0 until TOTAL_PAGES) ReadingLocation.Pdf(page = pageIndex) else null
 
         override suspend fun goTo(location: ReadingLocation) {
             this.location = location
