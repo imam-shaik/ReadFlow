@@ -147,7 +147,7 @@
 | RP-106 | HIGH | `furthestPage` can regress; 0/1-based mix | Max vs **stored** value; single page base | repo + reopen tests | DONE 2026-10-02 |
 | RP-107 | HIGH | No exception handlers on VM launches | `CoroutineExceptionHandler`/typed results | failure-matrix test | DONE 2026-10-02 |
 | RP-108 | HIGH | PDF-only `goToPage`/bookmarks/volume on reflow | Format-neutral navigation | EPUB vs PDF matrix | DONE 2026-10-02 |
-| RP-109 | HIGH | Selection toolbar lacks underline/strike/Note/Copy/Search/Share; `onDeleteHighlight` dead | Complete toolbar + mini-menu + selection dismiss | UI tests | TODO |
+| RP-109 | HIGH | Selection toolbar lacks underline/strike/Note/Copy/Search/Share; `onDeleteHighlight` dead | Complete toolbar + mini-menu + selection dismiss | UI tests | DONE 2026-10-03 |
 | RP-110 | HIGH | Bottom-bar scrubber missing (component exists unused) | Wire `ScrubberWithPreview` + preview/commit/back-chip + tappable label | scrub-commit test | TODO |
 | RP-111 | MED | No 3-2-1 countdown | Countdown before play | timeline/UI test | TODO |
 | RP-112 | MED | No sentence/paragraph back | Wire RP-040 APIs | step tests | TODO |

@@ -2688,3 +2688,82 @@ file (partially swept into the concurrent session's `513ad73`; the remaining
 ellipsis polish rides along in this commit). `feature/reader/build.gradle.kts`
 still carries my uncommitted preview/tooling dependencies unblocking the other
 session's `SelectionToolbar` `@Preview` — theirs to commit.
+
+### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
+
+**Finding.** F9.2 was only half built: after a long-press the reader could make
+a yellow fill and nothing else — no underline/strike/Note/Copy/Search/Share, no
+dismiss for the selection, `onDeleteHighlight` was passed into `ReadyReader`
+and never called (grep: 2 hits — the parameter and its call site, zero uses).
+Two blockers surfaced while building the rest:
+
+1. **Readium 3.3.0 cannot strike.** Verified against the artifacts in
+   `~/.gradle/caches/modules-2/files-2.1/org.readium.kotlin-toolkit/`
+   (`javap` + constant-pool scan of `readium-navigator-3.3.0.aar` /
+   `readium-shared-3.3.0.aar`): `Decoration.Style` = `Highlight(tint,isActive)`
+   + `Underline(tint,isActive)` only; `HtmlDecorationTemplates` is keyed by
+   `KClass<out Style>`; there is no `withText`, and `Selection` carries no text
+   (selection text comes from `Locator.Text.highlight`). Recorded as
+   **ADR-006**: the toolbar is format-aware — PDF offers all five colours,
+   Underline, Strike, Note, Copy, Search, Share; EPUB offers the colours,
+   Underline, Note, Dismiss, and Copy/Search/Share only when
+   `DocumentSession.selectedText()` returns text; EPUB strike is never offered.
+2. **No decoration ever came back after a reopen.** `restoreHighlights` decoded
+   `annotation.anchorJson` — a `PdfAnchor`/`ReflowAnchor` blob (D8) — with
+   `Mappers.locationFromJson`, which needs a `ReadingLocation` discriminator, so
+   it threw for the very first mark and the outer `runCatching` swallowed it:
+   EPUB highlights silently vanished on every reopen (PDF only *looked* fine
+   because the Compose overlay draws from the row independently).
+
+**Fix.**
+
+- `document:api`: `HighlightStyle { FILL, UNDERLINE, STRIKE }`,
+  `applyHighlight(id, location, color, style)`,
+  `selectedText(): String?` (honest null by default), and
+  `ReaderFragmentHost.decorationTapRequests` (default `emptyFlow()`).
+- `document:pdf`: `applyHighlight` takes the style; returns false — the app's
+  own overlay paints every style.
+- `document:reflow`: FILL→`Style.Highlight`, UNDERLINE→`Style.Underline`,
+  STRIKE→`return false` (ADR-006, never drawn as an underline); `restoreHighlights`
+  re-applies the stored style; `selectedText()` = non-blank
+  `currentSelection().locator.text.highlight`.
+- `ReflowReaderFragmentHost` finally wires the engine's
+  `addDecorationActivatedListener` (F9.2's mini-menu entry point existed and
+  nothing called it) into the new `decorationTapRequests` flow.
+- `ReaderViewModel`: `createAnnotation(type, colour)` (refuses EPUB strike —
+  nothing unrenderable is persisted), `selectionText`, `searchSelection`,
+  `strikeAvailable`, `TEXT_MARK_TYPES` + `toHighlightStyle()`, overlays carry
+  `annotationId`/`style`; **`locationOfAnchor`** restores from the real anchor
+  (reflow locator → page), skipping unreadable rows instead of aborting the
+  loop; mini-menu state — `selectedMark`, `onMarkTap` (0..1 page-space hit-test
+  against the drawn rects), `onMarkTapped`, `recolorMark` (row update + live
+  decoration), `saveMarkNote`, `dismissMarkMenu`.
+- UI: new `SelectionToolbar` (floating, PDF) / `SelectionActionBar` (dialog,
+  top-bar + EPUB) / `HighlightMiniMenu` (recolour in one tap, Add/Edit note,
+  Delete, Cancel) with three previews; `NoteDialog` gained `initialText` so the
+  mini-menu edits the tapped mark's note instead of creating a second one; the
+  three page tap-zones hit-test marks first (a hit claims the tap, a miss
+  still turns the page / toggles chrome); EPUB decoration taps collected beside
+  the existing link/centre-tap jobs; `onDeleteHighlight` is now called.
+
+**Commands + results.** `:feature:reader:testDebugUnitTest` →
+**34 tests / 0 failures** (19 pre-existing + 15 new: `SelectionToolbarUiTest`
+7 — 4 toolbar + 3 mini-menu, `ReaderHighlightRestoreTest` 2,
+`ReaderMarkTapTest` 3, `TextStyleMappingTest` 3). **Red first for the restore
+fix:** with the old
+`locationFromJson(anchorJson)` decode restored, `ReaderHighlightRestoreTest`
+→ `2 tests completed, 2 failed` (both cases) → fix back → green; the mini-menu's
+PDF hit-test needs the overlays flow collected exactly as Compose does
+(`SharingStarted.WhileSubscribed`), so the test subscribes first.
+`:document:reflow:testDebugUnitTest` → **36/0** (+ strike-refusal case),
+`:feature:speedread:testDebugUnitTest` → **4/0**.
+Lint `:feature:reader:lint :document:reflow:lint :document:api:lint` →
+BUILD SUCCESSFUL. (`document/pdf`, `document/reflow` *source* and
+`core/model/build.gradle.kts` also carry the concurrent session's RP-079 work —
+deliberately **not** staged here.)
+
+**Known gaps.** Decoration taps are unit-tested from the flow down to the menu;
+a real tap on a device WebView still needs the device QA pass. The mini-menu's
+Delete is a direct soft delete — no attachment-confirmation (F9.6) and no Undo
+snackbar on that path (the panel's path has both). Merge/split of overlapping
+highlights (F9.2) is untouched.
