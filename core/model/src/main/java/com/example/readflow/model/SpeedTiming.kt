@@ -214,6 +214,29 @@ object SpeedTiming {
         return groups
     }
 
+    /**
+     * [groupTokens] flattened for a playback loop: for every token index, the
+     * exclusive end index of the chunk that contains it. Indexing rather than
+     * iterating lets a loop resume from any token - the cursor may sit inside
+     * a chunk after a manual step - while every chunk it then produces still
+     * stops at the same sentence, clause or paragraph (RP-118, F11.4).
+     *
+     * The table is initialised to [tokens.size] - the safe "runs to the end"
+     * answer - and then filled chunk by chunk.
+     */
+    fun chunkEnds(tokens: List<Token>, grouping: Int): IntArray {
+        val ends = IntArray(tokens.size) { tokens.size }
+        var start = 0
+        for (chunk in groupTokens(tokens, grouping)) {
+            val end = minOf(start + chunk.size, tokens.size)
+            while (start < end) {
+                ends[start] = end
+                start++
+            }
+        }
+        return ends
+    }
+
     /** Look backwards over structured tokens for the sentence containing [fromTokenIndex]. */
     fun sentenceStartIndex(tokens: List<Token>, fromTokenIndex: Int): Int {
         if (tokens.isEmpty()) return 0

@@ -281,12 +281,17 @@ class SpeedViewModel @Inject constructor(
         playbackJob = viewModelScope.launch(context = safeHandler) {
             val words = _state.value.words
             val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
+            // RP-118 (F11.4): the chunk each cursor position falls in comes
+            // from the pure, boundary-aware grouping, so a chunk stops at a
+            // sentence, clause or paragraph instead of running through it.
+            // [tokens] and [words] are set together when the window loads.
+            val chunkEnds = SpeedTiming.chunkEnds(tokens, grouping)
             val anchorMs = System.nanoTime() / NANOS_PER_MS
             val warmupStartMs = anchorMs
             var scheduledMs = 0L
             var step = _state.value.index
             while (isActive && step < words.size) {
-                val chunkEnd = minOf(step + grouping, words.size)
+                val chunkEnd = chunkEnds[step]
                 val chunk = words.subList(step, chunkEnd)
                 val nowMs = System.nanoTime() / NANOS_PER_MS
                 val warmupActive = nowMs - warmupStartMs < RsvpTimeline.WARMUP_DURATION_MS

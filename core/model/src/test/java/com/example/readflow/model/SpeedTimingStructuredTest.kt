@@ -152,4 +152,40 @@ class SpeedTimingStructuredTest {
             )
         }
     }
+
+    // ---- RP-118: the grouping as an indexable table of chunk ends ----------
+
+    @Test
+    fun `chunk ends answer where the chunk holding each token stops`() {
+        val tokens = SpeedTiming.tokenizeStructured("One two. Three four. Five six seven.")
+        // grouping 3 -> "One two." | "Three four." | "Five six seven."
+        val ends = SpeedTiming.chunkEnds(tokens, grouping = 3)
+        assertEquals(listOf(2, 2, 4, 4, 7, 7, 7), ends.toList())
+        assertEquals("the last chunk always reaches the end", tokens.size, ends.last())
+    }
+
+    @Test
+    fun `chunk ends never stop short of a sentence, clause or paragraph`() {
+        val tokens = SpeedTiming.tokenizeStructured("Apples, bananas; pears. Next one here.")
+        val ends = SpeedTiming.chunkEnds(tokens, grouping = 5)
+
+        tokens.forEachIndexed { i, _ ->
+            val end = ends[i]
+            assertTrue("a chunk from token $i must move on", end > i)
+            (i until end - 1).forEach { inside ->
+                val boundary = tokens[inside].endsSentence ||
+                    tokens[inside].endsParagraph ||
+                    tokens[inside].endsClause
+                assertFalse(
+                    "token $inside ends a boundary but the chunk runs to $end",
+                    boundary,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `chunk ends of an empty window are empty`() {
+        assertEquals(0, SpeedTiming.chunkEnds(emptyList(), grouping = 3).size)
+    }
 }
