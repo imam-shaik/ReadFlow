@@ -2311,6 +2311,37 @@ for free. The query facet's deliberate non-application inside `appliedTo` is
 documented, not enforced, so any future consumer of `Selection.query` must read
 that KDoc.
 
+### RP-060 — `RsvpTimeline.deadlineMs` was O(n²) and unused — DONE 2026-10-03
+
+**Finding.** `deadlineMs(delays, upToIndex, start)` did
+`delays.take(upToIndex).sum()` **on every call** — O(n) per query, O(n²)
+across a window — and its KDoc claimed "the loop calls this": nothing did. The
+real loop, `SpeedViewModel.startPlayback`, keeps its own running total
+(`scheduledMs += chunkDelayMs(...)` then `remaining = anchorMs + scheduledMs −
+now`), which is O(1) per chunk and never reads the helper.
+
+**Fix.** Prefix sums, not deletion. `deadlineSchedule(delays, sessionStartMs)`
+returns every absolute deadline in a **single pass** (`start + Σ delays[0 until
+i]`, plus the window end), producing exactly the values the four assertions
+pinned: `1_000, 1_100, 1_300, 1_600`. Deleting it instead would have thrown
+away the only fast proof of the §6.1 acceptance ("absolute deadline, no
+`delay()` accumulation, < 5 % / 5 min drift") — the loop reads `System.nanoTime`
+directly, so loop-level tests only run in real time. The KDoc now states who
+uses it and why the pure form exists, instead of naming a caller it has never
+had.
+
+**Test evidence (red first).** The assertion was rewritten first → **red**:
+`Unresolved reference 'deadlineSchedule'` at `RsvpTimelineTest.kt:252`
+(EXIT 1); green after the implementation.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **259 / 0**;
+`:app:assembleDebug` `:app:lintDebug` → EXIT 0. Commit `9d31cad`.
+
+**Known gaps.** `deadlineSchedule` (like `schedule`) is a test-only oracle —
+the loop implements the same rule itself. A future window-deadline caller gets
+it for free; if the plan later wants zero test-only API, the row's delete
+alternative stands, but the drift AC test goes with it.
+
 
 
 ---
