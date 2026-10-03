@@ -83,6 +83,13 @@ class SpeedViewModel @Inject constructor(
     private var session: DocumentSession? = null
     private var playbackJob: Job? = null
 
+    /**
+     * RP-112: the same tokens as [SpeedUiState.words], kept structured - the
+     * F11 step controls (sentence/paragraph) and the context reveal need
+     * sentence and paragraph boundaries, which the plain strings thrown away.
+     */
+    private var tokens: List<SpeedTiming.Token> = emptyList()
+
     /** RP-111: the 3-2-1 gate, cancelled by pause/stop/skip/teardown. */
     private var countdownJob: Job? = null
 
@@ -136,12 +143,16 @@ class SpeedViewModel @Inject constructor(
                     val from = bookRepository.savedLocation(bookId) ?: s.currentLocation()
                     val window = s.textWindow(from, SPEED_WINDOW_CHARS)
                     // §7.4: tokenizing a full window is CPU work — never on Main.
-                    val words = withContext(Dispatchers.Default) { SpeedTiming.tokenize(window.text) }
+                    val structured = withContext(Dispatchers.Default) {
+                        SpeedTiming.tokenizeStructured(window.text)
+                    }
+                    val words = structured.map { it.text }
                     if (words.isEmpty()) {
                         _state.update { it.copy(loading = false, message = NO_TEXT_MESSAGE) }
                     } else {
                         windowStartLocation = from
                         persistedIndex = -1
+                        tokens = structured
                         // RP-111: a freshly loaded window is a fresh start, so
                         // the next play runs the 3-2-1 gate.
                         playbackStarted = false
@@ -341,6 +352,33 @@ class SpeedViewModel @Inject constructor(
     fun previousWord() {
         pause()
         _state.update { it.copy(index = (it.index - 1).coerceAtLeast(0)) }
+    }
+
+    /**
+     * RP-112 (F11 ⏮ sentence-back): one sentence backwards. The pure RP-040
+     * boundary decides the landing index - at the start of the window it
+     * reports 0, so pressing back at the top never moves the reader.
+     */
+    fun previousSentence() {
+        stepToIndex(SpeedTiming.previousSentenceStartIndex(tokens, _state.value.index))
+    }
+
+    /**
+     * RP-112 (F11 paragraph-back): to the start of the paragraph being read
+     * (blank-line bounded by RP-040); 0 while already inside the first one.
+     */
+    fun previousParagraph() {
+        stepToIndex(SpeedTiming.paragraphStartIndex(tokens, _state.value.index))
+    }
+
+    /**
+     * RP-112: a boundary step shares one rule - pause first (the deadline
+     * scheduler would overwrite the index on its next chunk), then clamp into
+     * the loaded window.
+     */
+    private fun stepToIndex(target: Int) {
+        pause()
+        _state.update { it.copy(index = target.coerceIn(0, it.words.lastIndex.coerceAtLeast(0))) }
     }
 
     fun setWpm(wpm: Int) {

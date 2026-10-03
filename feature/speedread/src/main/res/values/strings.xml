@@ -6,6 +6,8 @@
     <string name="speed_stop">Stop</string>
     <string name="speed_next_word">Next word</string>
     <string name="speed_previous_word">Previous word</string>
+    <string name="speed_previous_sentence">Previous sentence</string>
+    <string name="speed_paragraph_back">Back to paragraph start</string>
     <string name="speed_wpm_format">%1$d wpm</string>
     <string name="speed_word_progress">Word %1$d of %2$d</string>
     <string name="speed_loading">Extracting text…</string>

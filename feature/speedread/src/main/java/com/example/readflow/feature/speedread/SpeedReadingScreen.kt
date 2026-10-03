@@ -18,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -321,6 +323,28 @@ fun SpeedReadingScreen(
                     }
                 }
 
+                // F11 boundary controls: sentence-back and paragraph-back
+                // (RP-112) sit above the word-level row so the existing
+                // controls keep their place.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = viewModel::previousSentence) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = stringResource(SpeedR.string.speed_previous_sentence),
+                        )
+                    }
+                    Spacer(Modifier.size(16.dp))
+                    IconButton(onClick = viewModel::previousParagraph) {
+                        Icon(
+                            Icons.Default.Replay,
+                            contentDescription = stringResource(SpeedR.string.speed_paragraph_back),
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
