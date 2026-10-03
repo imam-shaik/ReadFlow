@@ -3047,3 +3047,74 @@ readers get sentences only. The reveal is a dialog rather than an inline peek -
 a device pass should confirm it does not fight the system back gesture. Long-
 press now has exactly one meaning (reveal); if RP-117 later needs long-press
 for something else, this is the binding to revisit.
+
+
+---
+
+## RP-114 - bookmark the word being read (F11)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`,
+`SpeedReadingScreen.kt`, `res/values/strings.xml`, new `SpeedBookmarkTest.kt`,
+plus the constructor argument in the four existing speed-read tests.
+
+**Finding.** F11 lists "bookmark current word" among the speed-read controls;
+the screen had no such control, so a word the reader wanted to keep could only
+be marked by leaving speed reading and finding it again in the reader.
+
+**Fix.** The token becomes an ordinary F9 bookmark, not a speed-mode side
+channel:
+
+- `SpeedViewModel` now takes `AnnotationRepository` (Hilt) and exposes
+  `bookmarkCurrentWord()`. It maps the current token to an annotation - the row
+  is created with `type = BOOKMARK`, `quote = <the word>`, `label = <position
+  key>`, `anchorJson`/`sortKey` from **the same three D9 formulas
+  `ReaderViewModel` uses** (`anchorKeyOf`, `anchorJsonFor`, `sortKeyFor`), so
+  the mark is indistinguishable from one made in the reader: it jumps to the
+  same anchor, shares one contiguous per-book numbering sequence (D9) and sorts
+  in reading order. Identity is the *word*: pressing again on a word already
+  bookmarked soft-deletes it, while a different word in the same window adds a
+  second row.
+- **Data safety:** the write runs on `@ApplicationScope` (IO), not
+  `viewModelScope`, so pressing bookmark and immediately backing out cannot
+  cancel it - the same reasoning RP-105 applied to the exit position. The
+  KDoc on that constructor parameter was widened to say so.
+- `SpeedUiState.bookmarked` drives the icon (`Bookmark`/`BookmarkBorder`) and
+  its content description. It is derived once, in `init`, by
+  `combine(annotationRepository.observe(bookId, BOOKMARK), _state)` +
+  `distinctUntilChanged`, so it answers for both things that move (the token
+  under the reader and the bookmark set) instead of being patched at several
+  call sites; the collector only writes when the answer changes, so it cannot
+  loop.
+- UI: a fourth control in the RP-112 row (the word row is already full), with
+  strings `speed_bookmark_word` / `speed_bookmark_remove` for the two pressed
+  states.
+
+**Commands + results.**
+
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **25 tests / 0
+  failures** (4 new `SpeedBookmarkTest` + 5 + 6 + 4 + 6 unchanged):
+  - *repo round-trip* (the row's gate): pressing the control writes a row that
+    `AnnotationRepository.observe(...)` returns with `quote` = the first word,
+    `displayNumber` = 1, `label` = `p1`, and an anchor that
+    `Mappers.pdfAnchorFromJson` reads back as page 0;
+    `annotationRepository.get(id)` reloads the same id/number/quote (RP-008).
+  - pressing the same word again removes it (soft delete, no live row).
+  - a second word produces a second annotation numbered 1, 2 in reading order -
+    one contiguous book-wide sequence, not a per-type one (D9/ADR-004).
+  - `state.bookmarked` follows the current word: true at index 0 after the
+    press, false on `nextWord()`, true again on `previousWord()`.
+  - all four pre-existing speed-read classes still pass with the new
+    constructor argument.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL (Hilt wiring
+  included).
+
+**Known gaps.** The anchor is the *window's start* position, because speed
+reading never navigates - so every bookmark made in one window shares a sortKey
+and ties fall back to creation order (documented at the helper). Books long
+enough to need several windows are blocked on RP-119; when it lands, the anchor
+should follow the sliding window. The word row's control sits in the
+sentence/paragraph row rather than next to the word buttons; if a device pass
+finds it too far from the play button, move it. Bookmark presses are not
+announced to TalkBack beyond the button's own content description - a
+polite live region would be a cheap follow-up.
