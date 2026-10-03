@@ -2168,6 +2168,65 @@ name carried the non-existent `F11_5` → renamed `F11_Controls`
 core:model **247 / 0**, core:data **137 / 0**. Remaining known gap is unchanged
 (`SpeedTiming.kt`, blocked by the concurrent RP-118 edit).
 
+### RP-055 — `dailyMinutes` truncated and fabricated a minute — DONE 2026-10-03
+
+**Finding.** `GoalEngine.calculation` computed
+`(dailyTargetPages * minutesPerPage).toInt().coerceAtLeast(1)`. Three defects:
+(a) `.toInt()` **truncated**, so a 4.2-minute target was offered as 4 — the user
+was asked for less than the day needs; (b) `coerceAtLeast(1)` **invented
+"1 minute"** whenever the product was 0, which is exactly the value callers
+pass for a book whose size is not known yet (`minutesPerPage = 0.0`), and it
+turned `NaN` into 1 and `+∞` into `Int.MAX_VALUE`; (c)
+`GoalCalculation.dailyMinutes` is declared `Int?` yet the engine never returned
+null, so the nullable contract was a lie.
+
+**Fix.**
+
+```kotlin
+val minutesNeeded = dailyTargetPages * minutesPerPage
+val dailyMinutes = when {
+    remainingPages == 0 -> 0
+    !minutesNeeded.isFinite() || minutesNeeded <= 0.0 -> null
+    else -> ceil(minutesNeeded).coerceAtMost(Int.MAX_VALUE.toDouble()).toInt()
+}
+```
+
+- known pace → **ceil** (a sub-minute target still reads 1, by ceiling rather
+  than by coercion);
+- unknown or non-finite pace → **`null`** = honest unknown;
+- nothing left → `0`.
+
+`GoalCalculation.dailyMinutes` now carries the contract KDoc (this is also the
+subject of the RP-062 row). **UI:** `GoalDetailContent.dailyMinutes: Int?` and
+the row renders the new `goal_daily_minutes_unknown` ("Minutes unknown",
+mirroring the existing `reader_page_unknown`) instead of `?: 0`.
+**Worker:** `ReminderWorker.composeGoalBody` already null-checked, so an unknown
+pace falls back to the generic reminder body instead of inventing a number.
+
+**Test evidence (red first).** Five tests were added to `GoalEngineTest`
+*before* the change; three were red against the old implementation (the old
+line *is* the mutation):
+
+- `calculation_dailyMinutes_ceilsFractionalMinutes` → `expected:<5> but was:<4>`
+- `calculation_dailyMinutes_isNullWhenThePaceIsUnknown` → `expected null, but was:<1>`
+- `calculation_dailyMinutes_isNullForNonFinitePace` → `pace=NaN must be unknown expected null, but was:<1>`
+
+Two more (`neverRoundsASinglePageDownToZero`, `isZeroWhenDone_evenWithAnUnknownPace`)
+were green from the start and pin the boundaries. A fourth, **downstream** red
+appeared in `:core:data`: `ReminderWorkerTest` expected `≈32 min` and got
+`≈33 min` — proof the change reaches the notification body (fixture: 30 pages ×
+63 500 words / 254 pages ÷ 230 wpm = 32.61 → ceil 33). That assertion now
+states the ceil with the arithmetic in its comment.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **252 / 0** (was
+247, +5); `:core:data:testDebugUnitTest` → **137 / 0**;
+`:feature:goals:testDebugUnitTest` → **7 / 0**; `:app:assembleDebug`
+`:app:lintDebug` → EXIT 0. Commit `694dbb2`.
+
+**Known gaps.** `Goal.minutesPerDay` (the user's own minutes/day target) is a
+different field and was not touched. `RP-057` (due-now `diff == 0`) and the
+wording half of `RP-062` remain their own rows.
+
 
 
 ---
