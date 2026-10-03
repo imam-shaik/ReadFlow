@@ -2096,6 +2096,65 @@ guard test; a future `suspend` API in `:core:model` would legitimately need
 concurrent session's `SelectionToolbarUiTest` (Robolectric activity
 resolution), unrelated to this change.
 
+### RP-054 — KDoc spec-ID mislabels (7 files) — DONE 2026-10-03
+
+**Finding.** A sweep of every `*.kt` outside `build/` for `F\d+\.\d+` found 30
+citations of IDs that either do not exist in `docs/BUILD_PLAN.md` or that name
+the wrong clause:
+
+| Cited | n | Reality in the spec |
+|---|---|---|
+| `F12.7` | 1 | `F12` stops at `F12.5`. Unique-page counting is **F10** (Statistics): `RECOVERY_PLAN` WS-13 is scoped "F10, F12" and step 13.7 is the session/unique-page step |
+| `F4.5` | 4 | `F4` has no sub-IDs. Typography is `F4`'s "Preferences … map to Readium preferences and persist" **and** `F13` (settings) |
+| `F11.2` | 2 (1 wrong) | `F11` numbers only six **modes**; item 2 is *dynamic chunking*, not the WPM range — that is the unnumbered `Controls` clause |
+| `F11.3` | 8 | item 3 is *guided pacer*; grouping/ORP live in item 1 |
+| `F11.4` | 3 | item 4 is *bolded anchors / cruise mode*; dynamic chunking is item 2 |
+| `F11.5` | 8 | item 5 is *auto-scroll pacer*; `Controls` is unnumbered → section-level `F11` |
+| `F11.6` | 1 | item 6 is *peripheral drills*; the swipe steps are `Controls` |
+| `F11.8` | 3 | there is no item 8; the honesty / ~900 WPM rule sits in `Training` → section-level `F11` |
+
+**Fix.** `F11.x` is now cited only for the six numbered modes (`F11.1`
+RSVP / grouping / readability presets, `F11.2` dynamic chunking); unnumbered
+clauses (`Controls`, `Training`) are cited at section level (`F11`); `F12.7` →
+`F10`; `F4.5` → `F4 / F13`. **8 files / 27 lines, comments and assertion
+messages only — no behaviour change**: `UniquePages.kt`, `RsvpTimeline.kt`,
+`SpeedReadingScreen.kt`, `SpeedViewModel.kt`, `SettingsRepository.kt`,
+`SettingsViewModel.kt`, `DocumentEngine.kt`, plus the concurrent session's
+already-committed `SpeedPresetUiTest.kt` (the row said 7 files; the sweep found
+that 8th).
+
+**Test evidence (red + mutation: N/A — documentation-only).** Nothing
+executable changed, so there is no red run to produce. The change is verified
+*structurally* by the grep sweep (below) and *by compile + full suites*, which
+is the strongest gate available for a comment fix: a 27-line comment swap that
+broke compilation or an assertion message would fail these.
+
+**Commands + results.**
+- Grep sweep before: 30 invalid citations. After: **3**, all in
+  `core/model/.../SpeedTiming.kt` (known gap below).
+- `.\gradlew.bat :core:model:testDebugUnitTest` → EXIT 0, **247 tests / 0
+  failures** (was 244 — the concurrent session added 3).
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` → EXIT 0, **37 tests /
+  0 failures**.
+- `.\gradlew.bat :app:assembleDebug` → EXIT 0 (compiles every touched module).
+- `.\gradlew.bat :app:lintDebug` → EXIT 0.
+- `git diff --stat` on the staged set: 8 files, 27 insertions / 27 deletions —
+  line-for-line swaps, proving no code edits slipped in.
+- Commit `ac66150`.
+
+**Known gaps.**
+- `core/model/.../SpeedTiming.kt` keeps 3 wrong citations (line 17 `F11.2` for
+  the WPM range → `F11 Controls`; lines 194 and 222 `F11.4` for dynamic
+  chunking → `F11.2`). That file carries an **uncommitted** concurrent addition
+  (`chunkEnds`, RP-118), so staging it would sweep another session's work into
+  this commit; the fix lands with a follow-up once RP-118 commits.
+- Erratum of record: RP-052's commit `39b74e3` tagged `[F12.7]`. That ID never
+  existed — the rule is F10. History is not rewritten; this section is the
+  correction.
+- `docs/evidence/phase-9.md` still says "RP-054 crop", a stale ID from an
+  earlier plan numbering; left alone (different row, different wave).
+
+
 
 ---
 
