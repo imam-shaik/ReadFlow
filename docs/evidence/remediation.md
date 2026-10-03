@@ -3645,3 +3645,66 @@ so a paragraph end earns only the sentence pause, never the longer one.
 Third, by design: `chunkEnds` is rebuilt when playback starts, so changing
 grouping mid-play lands on the next run - that is the pre-existing behaviour
 of capturing the grouping once per run, unchanged here.
+
+---
+
+## RP-119 - playback no longer stops at the first import window (D11)
+
+**Status: DONE 2026-10-03.** Sources: `feature/speedread/.../SpeedViewModel.kt`
+(`windowNext`, `slideToNextWindow`, window budget), new
+`feature/speedread/src/test/.../SpeedWindowSlideTest.kt`.
+
+**Finding.** `loadText` fetched exactly one
+`s.textWindow(from, SPEED_WINDOW_CHARS)` and then *dropped* the engine's
+`next` locator, and `SPEED_WINDOW_CHARS` was a bare `20_000`. The deadline
+scheduler ran to the end of that slice, set `done` and stopped - so a book
+longer than 20 000 chars (about 3 300 tokens) stopped dead, mid-sentence, with
+the rest of it unreachable from the speed screen. The engines were already
+handing over the continuation: `TextWindow.next` is "the first element not
+delivered" and stays null only when the book is genuinely exhausted.
+
+**Fix.**
+
+- `windowNext` keeps `window.next` from the load.
+- `startPlayback` keeps its words/chunk table in vars: when the cursor walks
+  off the end, `slideToNextWindow()` fetches the next slice at the same
+  budget, re-tokenises it off Main, moves `windowStartLocation` (the exit
+  mapping base), clears `persistedIndex`, rebuilds `tokens`/`words`/`chunkEnds`
+  and restarts the cursor at 0 - while the anchor, the warmup clock and the
+  absolute deadlines stay put, so a slide costs no schedule and no drift. False
+  when there is no `next`, no session, or a slice without a single readable
+  token: an engine handing back blank slices forever could otherwise spin the
+  loop. Only then does the loop mark `done`.
+- The `done = true` write is now guarded by `isActive`, so a pause landing
+  between two suspension points can never be reported as "the book finished".
+- The budget is now named in tokens, as the row asks: `SPEED_WINDOW_TOKENS =
+  2_000` x `AVG_CHARS_PER_TOKEN = 6` = `SPEED_WINDOW_CHARS = 12_000`. Still
+  exactly one slice resident - memory stays bounded (D11: never the whole book).
+
+**Commands + results.**
+
+- RED first, product code untouched: `.\gradlew.bat
+  :feature:speedread:testDebugUnitTest --tests "*SpeedWindowSlideTest*"` ->
+  **2 tests / 2 failed** - `expected:<[..., Pdf(page=1, ...), Pdf(page=2, ...)]>
+  but was:<[Pdf(page=0, ...)]>` (the slide never happened) and `never reached:
+  window two on screen and paused`.
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **42 tests / 0
+  failures** (3 new: the run fetches `page 0 -> 1 -> 2` in order and shows all
+  three windows before `done`; the stop at token 0 of window 2 maps from
+  `Pdf(page=1)`, not from the window it started in; the budget is 2 000 tokens
+  / 12 000 chars).
+- **Mutation**: deleting the `persistedIndex = -1` reset inside the slide ->
+  **1 failed** - `the stop maps from window two (calls=[(Pdf(page=0, ...), 0)])`,
+  i.e. no write at all: a reader who stopped at token N of one window and again
+  at token N of the next would silently resume in the earlier window. Restored
+  -> 42 / 0.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** (1) Only *playback* slides: manual stepping (`nextWord`,
+`nextSentence`, swipe) still clamps to the last token of the loaded slice, so a
+reader who swipes forward at a slice boundary stalls until they press Play.
+(2) `SpeedUiState.fraction` is window-local, so the scrubber visibly restarts
+at each slide; a book-wide fraction needs a total the engine does not expose.
+(3) `AVG_CHARS_PER_TOKEN = 6` is a documented heuristic and engines cut at
+whole content elements, so a slice may land under the budget.
