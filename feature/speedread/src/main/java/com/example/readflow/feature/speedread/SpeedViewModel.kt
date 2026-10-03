@@ -43,6 +43,36 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * RP-122 (F11 appearance, spec `docs/BUILD_PLAN.md:335`): how the speed
+ * display looks, read from [SettingsRepository] once the window loads. The
+ * shared reading controls (theme, font family, font size) travel with the
+ * speed-only options so the whole display moves together; the screen never
+ * touches DataStore itself (rule 8).
+ */
+data class SpeedAppearance(
+    val readerTheme: String = "LIGHT",
+    val fontFamily: String? = null,
+    val fontSizePercent: Int? = null,
+    val fontWeight: String = SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_NORMAL,
+    val dyslexiaFont: Boolean = false,
+    val orpColor: Int = SettingsRepository.AppSettings.ORP_COLOR_FOLLOW_TEXT,
+    val guideLines: Boolean = true,
+    val chunkWidthPercent: Int = SettingsRepository.AppSettings.DEFAULT_SPEED_CHUNK_WIDTH_PERCENT,
+)
+
+/** RP-122: one settings read feeds exactly one immutable appearance value. */
+private fun SettingsRepository.AppSettings.toSpeedAppearance() = SpeedAppearance(
+    readerTheme = readerTheme,
+    fontFamily = typeFontFamily,
+    fontSizePercent = typeFontSizePercent,
+    fontWeight = speedFontWeight,
+    dyslexiaFont = speedDyslexiaFont,
+    orpColor = speedOrpColor,
+    guideLines = speedGuideLines,
+    chunkWidthPercent = speedChunkWidthPercent,
+)
+
 data class SpeedUiState(
     val loading: Boolean = true,
     val words: List<String> = emptyList(),
@@ -79,6 +109,11 @@ data class SpeedUiState(
      * 100 %: an unrated run must not quote an effective speed at all.
      */
     val comprehensionPercent: Int? = null,
+    /**
+     * RP-122 (F11 appearance): the settings-driven look of this display -
+     * filled when the window loads, defaults until then.
+     */
+    val appearance: SpeedAppearance = SpeedAppearance(),
 ) {
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
@@ -213,7 +248,7 @@ class SpeedViewModel @Inject constructor(
             _state.update { it.copy(loading = true, message = null) }
             val settings = settingsRepository.settings.first()
             val baseWpm = RsvpTimeline.clampWpm(settings.speedDefaultWpm)
-            _state.update { it.copy(wpm = baseWpm) }
+            _state.update { it.copy(wpm = baseWpm, appearance = settings.toSpeedAppearance()) }
 
             val book = bookRepository.get(bookId)
             if (book == null) {

@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +59,7 @@ import com.example.readflow.data.backup.RestoreMode
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.TypographyValues
 import com.example.readflow.model.SpeedTiming
+import com.example.readflow.ui.theme.ReadFlowColors
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.feature.settings.R as SettingsR
 import kotlinx.coroutines.Dispatchers
@@ -490,6 +492,32 @@ private fun GesturesPane(
     )
 }
 
+/**
+ * RP-122 (F11 ORP colour): dropdown key -> stored ARGB. The four accents are
+ * design tokens and each stays ≥3:1 against both ends of the reader-theme
+ * range (white and black pages) at ORP display size, per F13 contrast; the
+ * `TEXT` choice keeps the page's own text colour — emphasis by weight alone,
+ * which is what the screen did before this option existed.
+ */
+private val ORP_COLOR_OPTIONS = linkedMapOf(
+    "TEXT" to SettingsRepository.AppSettings.ORP_COLOR_FOLLOW_TEXT,
+    "RED" to ReadFlowColors.Danger.toArgb(),
+    "ORANGE" to ReadFlowColors.Warning.toArgb(),
+    "BLUE" to ReadFlowColors.Accent.toArgb(),
+    "GREEN" to ReadFlowColors.Success.toArgb(),
+)
+
+/** The stored colour as its dropdown key; an unknown value presents as the default. */
+private fun orpColorKey(color: Int): String =
+    ORP_COLOR_OPTIONS.entries.firstOrNull { it.value == color }?.key ?: "TEXT"
+
+/** RP-122 (F11 weight): the word-weight options, in the order they are offered. */
+private val FONT_WEIGHT_OPTIONS = listOf(
+    SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_NORMAL,
+    SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_MEDIUM,
+    SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD,
+)
+
 @Composable
 private fun SpeedPane(
     settings: SettingsRepository.AppSettings,
@@ -504,6 +532,73 @@ private fun SpeedPane(
         value = settings.speedDefaultWpm.toFloat(),
         onValueChange = { viewModel.setDefaultWpm(it.toInt()) },
         valueRange = SpeedTiming.MIN_WPM.toFloat()..SpeedTiming.MAX_WPM.toFloat(),
+    )
+
+    // RP-122 (F11 appearance): how the speed display looks. Every label is
+    // resolved here, outside the pure labelFor lambdas below.
+    HorizontalDivider()
+    Text(
+        text = stringResource(SettingsR.string.settings_section_appearance),
+        style = MaterialTheme.typography.titleSmall,
+    )
+    val pageText = stringResource(SettingsR.string.settings_speed_orp_color_text)
+    val red = stringResource(SettingsR.string.settings_speed_orp_color_red)
+    val orange = stringResource(SettingsR.string.settings_speed_orp_color_orange)
+    val blue = stringResource(SettingsR.string.settings_speed_orp_color_blue)
+    val green = stringResource(SettingsR.string.settings_speed_orp_color_green)
+    DropdownSetting(
+        label = stringResource(SettingsR.string.settings_speed_orp_color),
+        value = orpColorKey(settings.speedOrpColor),
+        options = ORP_COLOR_OPTIONS.keys.toList(),
+        labelFor = { key ->
+            when (key) {
+                "TEXT" -> pageText
+                "RED" -> red
+                "ORANGE" -> orange
+                "BLUE" -> blue
+                else -> green
+            }
+        },
+        onSelect = { key -> viewModel.setSpeedOrpColor(ORP_COLOR_OPTIONS.getValue(key)) },
+    )
+    SwitchRow(
+        label = stringResource(SettingsR.string.settings_speed_guide_lines),
+        checked = settings.speedGuideLines,
+        onCheckedChange = viewModel::setSpeedGuideLines,
+    )
+    Text(
+        text = stringResource(
+            SettingsR.string.settings_speed_chunk_width_format,
+            settings.speedChunkWidthPercent,
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Slider(
+        value = settings.speedChunkWidthPercent.toFloat(),
+        onValueChange = { viewModel.setSpeedChunkWidthPercent(it.toInt()) },
+        valueRange = SettingsRepository.AppSettings.MIN_SPEED_CHUNK_WIDTH_PERCENT.toFloat()..
+            SettingsRepository.AppSettings.MAX_SPEED_CHUNK_WIDTH_PERCENT.toFloat(),
+    )
+    val normal = stringResource(SettingsR.string.settings_speed_weight_normal)
+    val medium = stringResource(SettingsR.string.settings_speed_weight_medium)
+    val bold = stringResource(SettingsR.string.settings_speed_weight_bold)
+    DropdownSetting(
+        label = stringResource(SettingsR.string.settings_speed_font_weight),
+        value = settings.speedFontWeight,
+        options = FONT_WEIGHT_OPTIONS,
+        labelFor = { weight ->
+            when (weight) {
+                SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_MEDIUM -> medium
+                SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD -> bold
+                else -> normal
+            }
+        },
+        onSelect = viewModel::setSpeedFontWeight,
+    )
+    SwitchRow(
+        label = stringResource(SettingsR.string.settings_speed_dyslexia_font),
+        checked = settings.speedDyslexiaFont,
+        onCheckedChange = viewModel::setSpeedDyslexiaFont,
     )
 }
 

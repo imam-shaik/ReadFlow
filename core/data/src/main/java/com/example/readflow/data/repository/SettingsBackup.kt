@@ -24,6 +24,13 @@ data class SettingsBackup(
     val leftHanded: Boolean,
     val speedDefaultWpm: Int,
     val speedPunctuationPauses: String,
+    // RP-122 (F11 appearance): the speed display's options, defaulted from
+    // AppSettings so archives written before them still decode.
+    val speedOrpColor: Int = SettingsRepository.AppSettings().speedOrpColor,
+    val speedGuideLines: Boolean = SettingsRepository.AppSettings().speedGuideLines,
+    val speedChunkWidthPercent: Int = SettingsRepository.AppSettings().speedChunkWidthPercent,
+    val speedFontWeight: String = SettingsRepository.AppSettings().speedFontWeight,
+    val speedDyslexiaFont: Boolean = SettingsRepository.AppSettings().speedDyslexiaFont,
     val flagPdfNewEngine: Boolean = SettingsRepository.AppSettings().flagPdfNewEngine,
     val flagEpubNewLayout: Boolean = SettingsRepository.AppSettings().flagEpubNewLayout,
     val flagOcr: Boolean = SettingsRepository.AppSettings().flagOcr,
@@ -54,6 +61,11 @@ data class SettingsBackup(
             leftHanded = s.leftHanded,
             speedDefaultWpm = s.speedDefaultWpm,
             speedPunctuationPauses = s.speedPunctuationPauses,
+            speedOrpColor = s.speedOrpColor,
+            speedGuideLines = s.speedGuideLines,
+            speedChunkWidthPercent = s.speedChunkWidthPercent,
+            speedFontWeight = s.speedFontWeight,
+            speedDyslexiaFont = s.speedDyslexiaFont,
             flagPdfNewEngine = s.flagPdfNewEngine,
             flagEpubNewLayout = s.flagEpubNewLayout,
             flagOcr = s.flagOcr,
@@ -89,6 +101,11 @@ suspend fun SettingsRepository.restoreSettings(backup: SettingsBackup) {
     setLeftHanded(backup.leftHanded)
     setDefaultWpm(backup.speedDefaultWpm)
     setSpeedPunctuationPauses(backup.speedPunctuationPauses)
+    setSpeedOrpColor(backup.speedOrpColor)
+    setSpeedGuideLines(backup.speedGuideLines)
+    setSpeedChunkWidthPercent(backup.speedChunkWidthPercent)
+    setSpeedFontWeight(backup.speedFontWeight)
+    setSpeedDyslexiaFont(backup.speedDyslexiaFont)
     setFlagPdfNewEngine(backup.flagPdfNewEngine)
     setFlagEpubNewLayout(backup.flagEpubNewLayout)
     setFlagOcr(backup.flagOcr)

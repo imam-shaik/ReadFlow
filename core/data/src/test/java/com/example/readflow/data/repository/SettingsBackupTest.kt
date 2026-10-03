@@ -85,6 +85,13 @@ class SettingsBackupTest {
         assertEquals(defaults.onboardingDone, decoded.onboardingDone)
         assertEquals(defaults.typeFontFamily, decoded.typeFontFamily)
         assertEquals(defaults.typeHyphenation, decoded.typeHyphenation)
+        // RP-122: an archive from before the speed appearance options decodes
+        // to the defaults, instead of failing the whole settings restore.
+        assertEquals(defaults.speedOrpColor, decoded.speedOrpColor)
+        assertEquals(defaults.speedGuideLines, decoded.speedGuideLines)
+        assertEquals(defaults.speedChunkWidthPercent, decoded.speedChunkWidthPercent)
+        assertEquals(defaults.speedFontWeight, decoded.speedFontWeight)
+        assertEquals(defaults.speedDyslexiaFont, decoded.speedDyslexiaFont)
     }
 
     /** Every property set to a value different from its AppSettings default. */
@@ -116,5 +123,11 @@ class SettingsBackupTest {
         typePageMargins = null, // default null — prove null survives too
         typeJustify = true,
         typeHyphenation = false,
+        // RP-122 (F11 appearance): every speed display option, non-default.
+        speedOrpColor = 0xFFFF5252.toInt(),
+        speedGuideLines = false,
+        speedChunkWidthPercent = 50,
+        speedFontWeight = SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD,
+        speedDyslexiaFont = true,
     )
 }

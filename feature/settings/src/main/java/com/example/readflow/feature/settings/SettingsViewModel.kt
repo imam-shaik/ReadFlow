@@ -75,6 +75,14 @@ class SettingsViewModel @Inject constructor(
     fun setLeftHanded(on: Boolean) = launch { repository.setLeftHanded(on) }
     fun setDefaultWpm(wpm: Int) = launch { repository.setDefaultWpm(wpm) }
 
+    // -- RP-122 (F11 appearance): the speed display's own options --------------
+
+    fun setSpeedOrpColor(color: Int) = launch { repository.setSpeedOrpColor(color) }
+    fun setSpeedGuideLines(on: Boolean) = launch { repository.setSpeedGuideLines(on) }
+    fun setSpeedChunkWidthPercent(percent: Int) = launch { repository.setSpeedChunkWidthPercent(percent) }
+    fun setSpeedFontWeight(weight: String) = launch { repository.setSpeedFontWeight(weight) }
+    fun setSpeedDyslexiaFont(on: Boolean) = launch { repository.setSpeedDyslexiaFont(on) }
+
     /** D.4: onboarding is one-way (shown once, skippable); the gate reads this key. */
     fun setOnboardingDone(done: Boolean) = launch { repository.setOnboardingDone(done) }
 

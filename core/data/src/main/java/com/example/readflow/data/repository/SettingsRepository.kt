@@ -41,6 +41,13 @@ class SettingsRepository @Inject constructor(
         val LEFT_HANDED = booleanPreferencesKey("left_handed")
         val SPEED_DEFAULT_WPM = intPreferencesKey("speed_default_wpm")
         val SPEED_PUNCTUATION = stringPreferencesKey("speed_punctuation_pauses")
+        // RP-122 (F11 appearance): how the speed display looks. Theme, font,
+        // size and weight already have keys above or under D.2 typography.
+        val SPEED_ORP_COLOR = intPreferencesKey("speed_orp_color_argb")
+        val SPEED_GUIDE_LINES = booleanPreferencesKey("speed_guide_lines")
+        val SPEED_CHUNK_WIDTH = intPreferencesKey("speed_chunk_width_percent")
+        val SPEED_FONT_WEIGHT = stringPreferencesKey("speed_font_weight")
+        val SPEED_DYSLEXIA_FONT = booleanPreferencesKey("speed_dyslexia_font")
         val FLAG_PDF_NEW_ENGINE = booleanPreferencesKey("flag_pdf_new_engine")
         val FLAG_EPUB_NEW_LAYOUT = booleanPreferencesKey("flag_epub_new_layout")
         val FLAG_OCR = booleanPreferencesKey("flag_ocr")
@@ -74,6 +81,24 @@ class SettingsRepository @Inject constructor(
         val leftHanded: Boolean = false,
         val speedDefaultWpm: Int = 250,
         val speedPunctuationPauses: String = "NORMAL",
+        // RP-122 (F11 appearance, spec BUILD_PLAN:335): the speed display's
+        // own options. Theme, font family and font size are the shared
+        // `readerTheme` / `typeFontFamily` / `typeFontSizePercent` fields
+        // below - one reading surface, one set of typography controls.
+        /**
+         * ORP accent colour (ARGB) on the recognition-point letter.
+         * [ORP_COLOR_FOLLOW_TEXT] keeps the page's own text colour (bold
+         * emphasis only) — the behaviour before this option existed.
+         */
+        val speedOrpColor: Int = ORP_COLOR_FOLLOW_TEXT,
+        /** The fixed centre guide tick above the ORP letter (F11). */
+        val speedGuideLines: Boolean = true,
+        /** Word window width, percent of the reading column (F11 chunk width). */
+        val speedChunkWidthPercent: Int = DEFAULT_SPEED_CHUNK_WIDTH_PERCENT,
+        /** Base weight of the word text; one of the [SPEED_FONT_WEIGHT_*] options. */
+        val speedFontWeight: String = SPEED_FONT_WEIGHT_NORMAL,
+        /** F11's dyslexia-friendly font option — the bundled Atkinson face. */
+        val speedDyslexiaFont: Boolean = false,
         val flagPdfNewEngine: Boolean = false,
         val flagEpubNewLayout: Boolean = false,
         val flagOcr: Boolean = false,
@@ -99,6 +124,21 @@ class SettingsRepository @Inject constructor(
 
             /** Issue #3: default highlight colour — spec yellow (F9.2). */
             const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
+
+            /** RP-122 (F11): 0 = no accent — the ORP keeps the page's text colour. */
+            const val ORP_COLOR_FOLLOW_TEXT = 0
+
+            /** RP-122 (F11 chunk width): percent of the reading column, full width by default. */
+            const val DEFAULT_SPEED_CHUNK_WIDTH_PERCENT = 100
+
+            /** RP-122 (F11 chunk width): the window may narrow to half the column, never below. */
+            const val MIN_SPEED_CHUNK_WIDTH_PERCENT = 50
+            const val MAX_SPEED_CHUNK_WIDTH_PERCENT = 100
+
+            /** RP-122 (F11 "weight"): the three word-weight options the screen knows. */
+            const val SPEED_FONT_WEIGHT_NORMAL = "NORMAL"
+            const val SPEED_FONT_WEIGHT_MEDIUM = "MEDIUM"
+            const val SPEED_FONT_WEIGHT_BOLD = "BOLD"
         }
     }
 
@@ -115,6 +155,13 @@ class SettingsRepository @Inject constructor(
             leftHanded = p[Keys.LEFT_HANDED] ?: false,
             speedDefaultWpm = p[Keys.SPEED_DEFAULT_WPM] ?: 250,
             speedPunctuationPauses = p[Keys.SPEED_PUNCTUATION] ?: "NORMAL",
+            speedOrpColor = p[Keys.SPEED_ORP_COLOR] ?: AppSettings.ORP_COLOR_FOLLOW_TEXT,
+            speedGuideLines = p[Keys.SPEED_GUIDE_LINES] ?: true,
+            speedChunkWidthPercent = (p[Keys.SPEED_CHUNK_WIDTH]
+                ?: AppSettings.DEFAULT_SPEED_CHUNK_WIDTH_PERCENT)
+                .coerceIn(AppSettings.MIN_SPEED_CHUNK_WIDTH_PERCENT, AppSettings.MAX_SPEED_CHUNK_WIDTH_PERCENT),
+            speedFontWeight = p[Keys.SPEED_FONT_WEIGHT] ?: AppSettings.SPEED_FONT_WEIGHT_NORMAL,
+            speedDyslexiaFont = p[Keys.SPEED_DYSLEXIA_FONT] ?: false,
             flagPdfNewEngine = p[Keys.FLAG_PDF_NEW_ENGINE] ?: false,
             flagEpubNewLayout = p[Keys.FLAG_EPUB_NEW_LAYOUT] ?: false,
             flagOcr = p[Keys.FLAG_OCR] ?: false,
@@ -160,6 +207,36 @@ class SettingsRepository @Inject constructor(
     suspend fun setLeftHanded(on: Boolean) = context.settingsStore.edit { it[Keys.LEFT_HANDED] = on }
     suspend fun setDefaultWpm(wpm: Int) = context.settingsStore.edit { it[Keys.SPEED_DEFAULT_WPM] = wpm }
     suspend fun setSpeedPunctuationPauses(mode: String) = context.settingsStore.edit { it[Keys.SPEED_PUNCTUATION] = mode }
+
+    // -- RP-122 (F11 appearance): the speed display's own options --------------
+
+    /** RP-122: ORP accent (ARGB); [AppSettings.ORP_COLOR_FOLLOW_TEXT] keeps the page text colour. */
+    suspend fun setSpeedOrpColor(color: Int) =
+        context.settingsStore.edit { it[Keys.SPEED_ORP_COLOR] = color }
+
+    suspend fun setSpeedGuideLines(on: Boolean) =
+        context.settingsStore.edit { it[Keys.SPEED_GUIDE_LINES] = on }
+
+    /** Chunk width is a percent of the reading column — stored inside the F11 bounds. */
+    suspend fun setSpeedChunkWidthPercent(percent: Int) = context.settingsStore.edit {
+        it[Keys.SPEED_CHUNK_WIDTH] = percent.coerceIn(
+            AppSettings.MIN_SPEED_CHUNK_WIDTH_PERCENT,
+            AppSettings.MAX_SPEED_CHUNK_WIDTH_PERCENT,
+        )
+    }
+
+    /** Anything that is not one of the three options stores as [AppSettings.SPEED_FONT_WEIGHT_NORMAL]. */
+    suspend fun setSpeedFontWeight(weight: String) = context.settingsStore.edit { prefs ->
+        prefs[Keys.SPEED_FONT_WEIGHT] = weight
+            .takeIf { option ->
+                option == AppSettings.SPEED_FONT_WEIGHT_NORMAL ||
+                    option == AppSettings.SPEED_FONT_WEIGHT_MEDIUM ||
+                    option == AppSettings.SPEED_FONT_WEIGHT_BOLD
+            } ?: AppSettings.SPEED_FONT_WEIGHT_NORMAL
+    }
+
+    suspend fun setSpeedDyslexiaFont(on: Boolean) =
+        context.settingsStore.edit { it[Keys.SPEED_DYSLEXIA_FONT] = on }
     suspend fun setOnboardingDone(done: Boolean) = context.settingsStore.edit { it[Keys.ONBOARDING_DONE] = done }
 
     /** Issue #2: library layout choice survives process death. */

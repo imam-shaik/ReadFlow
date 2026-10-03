@@ -14,6 +14,20 @@
     <string name="settings_tap_zones">Tap zones (left / right)</string>
     <string name="settings_left_handed">Left-handed controls</string>
     <string name="settings_default_wpm">Default speed (wpm)</string>
+    <!-- RP-122: speed appearance (F11) -->
+    <string name="settings_speed_orp_color">ORP colour</string>
+    <string name="settings_speed_orp_color_text">Page text</string>
+    <string name="settings_speed_orp_color_red">Red</string>
+    <string name="settings_speed_orp_color_orange">Orange</string>
+    <string name="settings_speed_orp_color_blue">Blue</string>
+    <string name="settings_speed_orp_color_green">Green</string>
+    <string name="settings_speed_guide_lines">Centre guide line</string>
+    <string name="settings_speed_chunk_width_format">Chunk width: %1$d%%</string>
+    <string name="settings_speed_font_weight">Word weight</string>
+    <string name="settings_speed_weight_normal">Normal</string>
+    <string name="settings_speed_weight_medium">Medium</string>
+    <string name="settings_speed_weight_bold">Bold</string>
+    <string name="settings_speed_dyslexia_font">Dyslexia-friendly font</string>
     <string name="settings_flag_pdf">New PDF engine</string>
     <string name="settings_flag_epub">New EPUB layout</string>
     <string name="settings_flag_ocr">OCR for scanned pages</string>

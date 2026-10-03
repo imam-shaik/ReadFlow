@@ -3,6 +3,7 @@ package com.example.readflow.feature.speedread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -61,11 +64,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -73,7 +78,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.SpeedTiming
+import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.theme.ReadFlowTypography
+import com.example.readflow.ui.theme.ReaderTheme
+import com.example.readflow.ui.theme.readerColors
 import com.example.readflow.feature.speedread.R as SpeedR
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -93,6 +102,20 @@ private val SWIPE_DRAG_THRESHOLD = 24.dp
 
 /** RP-113: stable handle on the gesture surface for the UI test. */
 internal const val WORD_AREA_TAG = "speed_word_area"
+
+/** RP-122 (F11): stable handle on the fixed centre guide tick for the UI test. */
+internal const val GUIDE_TICK_TAG = "speed_guide_tick"
+
+/**
+ * RP-122 (F11): how much fainter the secondary labels on the reading page
+ * are than its text colour — every reader theme is contrast-checked ≥4.5:1
+ * at full strength (F13), so the variant keeps ≥3:1 at this alpha.
+ */
+private const val PAGE_TEXT_VARIANT_ALPHA = 0.72f
+
+/** RP-122 (F11 font): reflow family names that map to a platform face here. */
+private const val FONT_FAMILY_SERIF = "serif"
+private const val FONT_FAMILY_MONOSPACE = "monospace"
 
 /**
  * RP-120 (F11 honesty): where the comprehension slider starts when nobody has
@@ -248,14 +271,60 @@ fun SpeedReadingScreen(
                     .padding(padding),
             )
 
-            else -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
+            else -> {
+                // RP-122 (F11 appearance): the reading page takes the
+                // reader's own theme - the same pairs the reader paints its
+                // page with - and the whole content area is re-tinted from
+                // it, so text, labels, chips and buttons all belong to the
+                // page instead of to the app chrome behind it.
+                val appearance = state.appearance
+                val pageTheme = runCatching { ReaderTheme.valueOf(appearance.readerTheme) }
+                    .getOrDefault(ReaderTheme.LIGHT)
+                val (pageBackground, pageInk) = readerColors(pageTheme, isSystemInDarkTheme())
+                val pageVariant = pageInk.copy(alpha = PAGE_TEXT_VARIANT_ALPHA)
+                // The ORP accent is a stored ARGB; the default is "no accent",
+                // where the letter simply keeps the page's text colour.
+                val orpAccent = appearance.orpColor
+                    .takeIf { it != SettingsRepository.AppSettings.ORP_COLOR_FOLLOW_TEXT }
+                    ?.let { Color(it) }
+                val pageScheme = MaterialTheme.colorScheme.copy(
+                    background = pageBackground,
+                    onBackground = pageInk,
+                    surface = pageBackground,
+                    onSurface = pageInk,
+                    surfaceVariant = pageBackground,
+                    onSurfaceVariant = pageVariant,
+                    primary = orpAccent ?: pageInk,
+                    onPrimary = pageBackground,
+                    primaryContainer = orpAccent ?: pageInk,
+                    onPrimaryContainer = pageBackground,
+                    secondary = pageVariant,
+                    secondaryContainer = pageBackground,
+                    onSecondaryContainer = pageInk,
+                    tertiary = pageVariant,
+                    outline = pageVariant,
+                    outlineVariant = pageVariant,
+                    // Every reader theme is contrast-checked against its own
+                    // ink (F13); the app's error red is not, so the too-fast
+                    // notice keeps the page's text colour instead.
+                    error = pageInk,
+                    onError = pageBackground,
+                )
+                MaterialTheme(colorScheme = pageScheme) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding),
+                        color = pageBackground,
+                        contentColor = pageInk,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
                 // Top row: progress + warm-up badge.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -283,22 +352,63 @@ fun SpeedReadingScreen(
                 // RSVP display with fixed centre guide + ORP emphasis (F11.1).
                 val word = state.currentWord
                 val orp = state.orpIndex
-                val annotated: AnnotatedString = remember(word, orp) {
+                val annotated: AnnotatedString = remember(word, orp, orpAccent) {
                     buildAnnotatedString {
                         if (word.isEmpty() || orp <= 0) {
                             append(word)
                         } else {
                             append(word.take(orp))
-                            withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                            withStyle(
+                                SpanStyle(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = orpAccent ?: Color.Unspecified,
+                                ),
+                            ) {
                                 append(word.substring(orp, orp + 1))
                             }
                             append(word.drop(orp + 1))
                         }
                     }
                 }
+                // RP-122 (F11 appearance): font family, size and weight from
+                // settings. The dyslexia option wins over a stored family -
+                // it is the explicit choice the reader just made.
+                val displayStyle = MaterialTheme.typography.displayMedium
+                val wordStyle = remember(displayStyle, appearance) {
+                    val sized = appearance.fontSizePercent
+                        ?.let { percent ->
+                            displayStyle.copy(
+                                fontSize = (displayStyle.fontSize.value * percent / 100f).sp,
+                            )
+                        } ?: displayStyle
+                    val weighted = when (appearance.fontWeight) {
+                        SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_MEDIUM ->
+                            sized.copy(fontWeight = FontWeight.Medium)
+                        SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD ->
+                            sized.copy(fontWeight = FontWeight.Bold)
+                        else -> sized
+                    }
+                    if (appearance.dyslexiaFont) {
+                        weighted.copy(fontFamily = ReadFlowTypography.dyslexiaFriendly)
+                    } else {
+                        when (appearance.fontFamily) {
+                            FONT_FAMILY_SERIF -> weighted.copy(fontFamily = FontFamily.Serif)
+                            FONT_FAMILY_MONOSPACE -> weighted.copy(fontFamily = FontFamily.Monospace)
+                            else -> weighted
+                        }
+                    }
+                }
+                // RP-122 (F11 chunk width): the window may narrow to half the
+                // reading column; the store coerces, and this coerces again
+                // so a value from an old archive can never break the layout.
+                val chunkWidthFraction = appearance.chunkWidthPercent
+                    .coerceIn(
+                        SettingsRepository.AppSettings.MIN_SPEED_CHUNK_WIDTH_PERCENT,
+                        SettingsRepository.AppSettings.MAX_SPEED_CHUNK_WIDTH_PERCENT,
+                    ) / 100f
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth(chunkWidthFraction)
                         .height(220.dp)
                         .testTag(WORD_AREA_TAG)
                         // The tap detector sits *outside* the drag detector: a
@@ -389,15 +499,20 @@ fun SpeedReadingScreen(
                         )
                     } else {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // Fixed centre guide tick above the ORP letter.
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 2.dp, height = 12.dp)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
+                            // RP-122 (F11 guide lines): the fixed centre tick
+                            // above the ORP letter, drawn in the ORP accent so
+                            // the eye lands where the letter does.
+                            if (appearance.guideLines) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 2.dp, height = 12.dp)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                        .testTag(GUIDE_TICK_TAG),
+                                )
+                            }
                             Text(
                                 text = annotated,
-                                style = MaterialTheme.typography.displayMedium,
+                                style = wordStyle,
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -592,6 +707,9 @@ fun SpeedReadingScreen(
                             Icons.Default.Stop,
                             contentDescription = stringResource(SpeedR.string.speed_stop),
                         )
+                    }
+                }
+            }
                     }
                 }
             }
