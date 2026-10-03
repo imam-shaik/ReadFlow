@@ -159,7 +159,7 @@
 | RP-118 | MED | Chunks straddle sentences (`groupTokens` unused) | Sentence-safe grouping | straddle test | DONE 2026-10-03 |
 | RP-119 | MED | Playback stops at 20 000-char window | Sliding ~2 000-token window | long-book test | DONE 2026-10-03 |
 | RP-120 | MED | Comprehension/effective WPM not shown | Honesty display (RP-… `effectiveWpm`) | display test | DONE 2026-10-03 |
-| RP-121 | MED | No `mode=SPEED` sessions | Inject `SessionRecorder` | session row test | TODO |
+| RP-121 | MED | No `mode=SPEED` sessions | Inject `SessionRecorder` | session row test | DONE 2026-10-03 |
 | RP-122 | MED | Speed appearance options absent | Wire settings | round-trip | TODO |
 | RP-123 | MED | `exportInFlight` bound to capture flag | Separate flags | flag tests | TODO |
 | RP-124 | MED | 10 dead members + 8 unused strings (reader) | Remove (grep-verified) | grep 0 hits | TODO |

@@ -3888,3 +3888,81 @@ rated sessions persisted first. (2) A long press on the rate control can fire
 the reading area's long-press context reveal in the same gesture. (3) The
 number is whatever the reader reports; spec 7.4 deliberately allows no
 auto-generated comprehension quiz for someone else's book.
+
+---
+
+## RP-121 - Speed runs are logged as `mode=SPEED` sessions (F11 persistence)
+
+**Status.** DONE 2026-10-03.
+
+**Finding.** Spec F11 (`docs/BUILD_PLAN.md:336`) requires "sessions logged with
+`mode=SPEED`" and spec 5 declares the column `mode: String // NORMAL | SPEED`.
+`SessionRecorder` - the only writer of `reading_sessions` - had
+`mode = MODE_PAGE` hard-coded inside `endLocked()` and `start(bookId)` took no
+mode at all, while `feature:speedread` never touched the recorder. A speed run
+therefore produced no row, no active time and no session count: F11's
+persistence requirement was absent, and F10's daily stats silently missed every
+RSVP minute.
+
+**Fix.** One shared writer, no second stats path (rule 12).
+
+- `SessionRecorder.start(bookId, mode = MODE_PAGE)` carries the mode on the
+  `ActiveSession`, and `endLocked()` writes `session.mode`; new
+  `MODE_SPEED = "SPEED"`. The default keeps every existing caller and the
+  `PAGE` mode the page reader has always written exactly as they were -
+  `docs/decisions/ADR-008-speed-session-mode.md` records why `PAGE` is not
+  being renamed to the spec's `NORMAL` and what that costs later.
+- `SpeedViewModel` injects `SessionRecorder`: `start(bookId, MODE_SPEED)` once
+  the window really has text (after the state update, so a stats failure can
+  never stop a reader from reading), and `stop()` in `onCleared` under
+  `NonCancellable`, beside the RP-105 exit-position flush. One row per screen
+  visit.
+- F10 idle accounting had to be answered too: the ledger credits
+  `[interaction, interaction + 90 s)`, and a speed reader's defining posture
+  is not touching the screen. The playback loop now reports `onActivity()`
+  every `ACTIVITY_REPORT_INTERVAL_MS` (= idle timeout / 3) on its own
+  monotonic clock, and `play` / `stepToIndex` report through a 30 s debounce
+  (`ACTIVITY_REPORT_DIVISOR`, the page reader's cadence). Ten hands-off
+  minutes record ten minutes instead of ninety seconds.
+- Time only: `pagesAdvanced` and `wordsRead` stay 0, so `averageWpm` stays
+  null (it refuses under 100 words) and SPEED rows never enter
+  `SessionDao.recentWpms` - the unfiltered rolling pace the page reader uses
+  as its estimate. ADR-008 records that as an invariant: credit token words
+  later and `recentWpms` must gain a mode filter in the same commit.
+- The 11 existing `feature:speedread` harnesses each construct the recorder
+  (`SessionRecorder(db.sessionDao(), db.dailyStatDao(), db.goalDao(), appScope)`)
+  and pass it in; the constructor gained exactly one parameter.
+
+**Commands + results.**
+
+- RED first, product code untouched: `.\gradlew.bat
+  :core:data:testDebugUnitTest --tests "*SessionRecorderTest*"` ->
+  `SessionRecorderTest.kt:151:30 Too many arguments for 'suspend fun
+  start(bookId: String): Unit'` and `:151:46 Unresolved reference 'MODE_SPEED'`;
+  `.\gradlew.bat :feature:speedread:testDebugUnitTest --tests "*SpeedSessionRowTest*"`
+  -> `SpeedSessionRowTest.kt:114:89 Unresolved reference 'MODE_SPEED'` and
+  `:136:21 No parameter with name 'sessionRecorder' found.`
+- Green gate: `.\gradlew.bat :core:data:testDebugUnitTest
+  :feature:speedread:testDebugUnitTest :core:data:lint
+  :feature:speedread:lint :app:assembleDebug` -> exit 0, **184 tests / 0
+  failures** (138 `core:data` incl. the mode round-trip, 46 `feature:speedread`
+  incl. the new `aSpeedRunLeavesOneSessionRowWithModeSpeed`), lint **No issues
+  found.** on both modules, BUILD SUCCESSFUL.
+- **Mutation**: `endLocked()` back to `mode = MODE_PAGE` (the pre-RP-121
+  behaviour) -> **2 failed**: `expected:<[SPEED, PAGE]> but was:<[PAGE, PAGE]>`
+  and `F11 persistence: sessions are logged mode=SPEED expected:<[SPEED]> but
+  was:<[PAGE]>`. Restored -> 184 / 0.
+- Flake found while gating, fixed in the same row:
+  `flush_withoutElapsedTime_doesNotInflateActiveTime` asserted
+  `activeMs < 60` across two calls it did not time, so under build load
+  (Robolectric `start` and `flush` 60 ms apart) it failed a correct ledger. It
+  now measures the real elapsed time between the calls and asserts
+  `activeMs <= elapsed` - the same property, still tripped by a wrong clock
+  domain or a horizon beyond now, and no longer a coin toss on machine speed.
+
+**Known gaps.** (1) The row exists only after a clean stop; process death
+before teardown loses it (the page reader has the same limit, daily stats
+bounded by the flush cadence). (2) SPEED rows carry no words, pages or
+`avgWpm` until a token-level credit exists, so goals count their minutes while
+book totals and pace ignore them. (3) The page mode is `PAGE` where spec 5
+says `NORMAL`; renaming is a data migration, not a row fix (ADR-008).
