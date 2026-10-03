@@ -2258,6 +2258,59 @@ the window`) and `pace_finishedWindow_countsSettledPauses`. Reverted → 255 / 0
 changes the span (or drops the rule), the constant and the three tests must
 move in the same commit.
 
+### RP-059 — placeholder `labelKey`s and missing `Selection` facets — DONE 2026-10-03
+
+**Finding.** `LibraryFilter.Sort(val labelKey: Int)` gave every entry `0` and
+had **zero references anywhere in the repository** — a placeholder that existed
+only to look like a key. `LibraryFilter.Selection` modelled just
+`sort`/`status`/`formats`, so the two facets F1.4 asks for — "filters (status,
+format, **collection**, favourites)" and "**search by title/author**" — were
+invisible to the model: `isFiltering` said "not filtering" while a search or a
+collection filter was active, and the library's empty-reason branch
+(`books.isEmpty() && query.isBlank() && sel == Selection()`) could still reach
+`NO_BOOKS` while a collection filter was narrowing the grid to nothing.
+
+**Fix.**
+
+- `Sort` has no `labelKey` at all. Real keys: the screen maps every entry
+  through an exhaustive `when` to `LibraryR.string.library_sort_*`, so adding a
+  `Sort` with no resource **does not compile** — stronger than an `Int` nothing
+  read.
+- `Selection` gains `query: String = ""` and `collectionId: String? = null`;
+  `isFiltering` counts both.
+- `appliedTo(books, selection, collectionMemberIds: Set<String>? = null)`: ids
+  supplied → the collection is scoped **here** (pure, testable); `null` → the
+  caller already scoped the list (the screen's repository path), so the facet
+  is a no-op and no existing call site changes behaviour.
+- `Selection.query` is deliberately **not** re-applied by `appliedTo`: the
+  repository's `LIKE '%' || :query || '%'` treats `%` and `_` as wildcards, and
+  a second, subtly different matcher would drop books the user has already been
+  shown. The reason is written at the call site's KDoc.
+- `LibraryViewModel.setQuery` / `setCollectionFilter` record both facets on the
+  selection.
+
+**Behaviour fix that fell out of it:** a collection filter that matches nothing
+now reports `NO_RESULTS` instead of `NO_BOOKS` ("empty state explains import").
+
+**Test evidence (red first).** Four tests were written before the
+implementation and the run was **compile-red** with 8 errors —
+`No parameter with name 'query'`, `'collectionId'`, `'collectionMemberIds'` —
+i.e. the facets did not exist. Green afterwards: query/collection count as
+filtering (a blank query does not), member ids scope the list, omitted member
+ids pass it through unchanged, and the collection facet intersects with the
+status filter.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **259 / 0** (was
+255, +4); `:feature:library:testDebugUnitTest` → EXIT 0 (that module has no
+test sources); `:app:assembleDebug` `:app:lintDebug` → EXIT 0. Commit
+`40a85f8`.
+
+**Known gaps.** No app call site passes `collectionMemberIds` yet — the
+repository scope remains the screen's path; a second caller gets the pure path
+for free. The query facet's deliberate non-application inside `appliedTo` is
+documented, not enforced, so any future consumer of `Selection.query` must read
+that KDoc.
+
 
 
 ---

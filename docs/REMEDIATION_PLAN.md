@@ -87,7 +87,7 @@
 | RP-056 | LOW | Magic `× 2L` finished-window | Name/document or derive | test | DONE `c6296c4` |
 | RP-057 | LOW ⚖ | `diff == 0` due-now skipped | Decide + test | reminder tests | TODO |
 | RP-058 | LOW ⚖ | Last-page `1.0`; 41 % vs spec 42 % example | ADR/erratum | ProgressMath tests | TODO |
-| RP-059 | LOW | `LibraryFilter` placeholder `labelKey`s; `Selection` facets | Real keys; query/collection facets | filter tests | TODO |
+| RP-059 | LOW | `LibraryFilter` placeholder `labelKey`s; `Selection` facets | Real keys; query/collection facets | filter tests | DONE `40a85f8` |
 | RP-060 | LOW | `deadlineMs` O(n²), unused | Prefix sums or delete | build | TODO |
 | RP-061 | LOW | `Collection` name shadowing | Rename | build | TODO |
 | RP-062 | LOW | `Goal.dailyMinutes` nullability contract | Document/fix | build | TODO |
