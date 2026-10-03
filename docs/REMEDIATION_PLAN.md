@@ -113,7 +113,7 @@
 | RP-077 | MED | TOC flattened; progress resets after TOC jump | `children` + correct progress | nested-TOC fixture | DONE `6af260f` |
 | RP-078 | MED | `textWindow` boundary dup/tail-skip | Correct `next` semantics both engines | window-continuity tests | DONE `6f890cf` |
 | RP-079 | MED | Final token lacks location; trailing-newline token mismatch | Align `tokenPageLocations` + tokenizer | `locationAfterTokens` tests | DONE `bc94698` |
-| RP-080 | MED | Reflow fragment never uninstalled → leak | `uninstall()` on dispose; safe commit | 100× open/close note | TODO |
+| RP-080 | MED | Reflow fragment never uninstalled → leak | `uninstall()` on dispose; safe commit | 100× open/close note | DONE `6e1f0e4` |
 | RP-081 | MED | Static `pendingSession` leak | Clear on failure/close | close test | TODO |
 | RP-082 | MED | WebView hardening absent (N1/§7.2) | `blockNetworkLoads=true` + `shouldInterceptRequest` deny-list | interceptor test | TODO |
 | RP-083 | MED | EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup | Typed mapping; fix AppError args | EPUB error fixtures | TODO |

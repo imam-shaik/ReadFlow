@@ -2833,6 +2833,60 @@ literally had no location). Reverted → green.
 :document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m 10s (only the pre-existing
 Readium experimental-API opt-in warnings). Commit `bc94698`.
 
+### RP-080 — the reflow wrapper fragment was never uninstalled — DONE 2026-10-03
+
+**Finding.** `ReaderFragmentHost` had `install()` and `isInstalled` but no way
+back out. The reader screen adds `ReflowReaderFragment` to **`MainActivity`'s**
+`supportFragmentManager` (single-activity app, Compose Navigation) and
+`ReaderViewModel.onCleared()` only called `session.close()`, which tore down the
+publication and the navigator references but left the fragment — its child
+`EpubNavigatorFragment`, its `WebView`, and a navigator still bound to the now
+**closed** `Publication` — attached for the life of the process. The next
+`install()` removes a stale wrapper on the way in, so the damage is not
+unbounded: what survives is exactly the wrapper that outlives the reader, and
+`MainActivity` restores it after a configuration change, sessionless, until some
+later `install()` replaces it.
+
+**Fix.** `ReaderFragmentHost.uninstall()` (interface, default no-op — engines
+that draw their own surface have nothing to remove) +
+`ReflowReaderFragmentHost.uninstall()`, which removes the wrapper **from the
+manager it was added to** (`installedIn`, not "whatever manager the next install
+would get"), then resets `installed`/`container`. `EpubSession.close()` calls it
+first — while the publication the navigator reads from is still open — through a
+`lazy` delegate so a session that never rendered never builds a host just to tear
+it down. Idempotent: the second `close()` finds no fragment and returns.
+**Safe commit:** `commitNowAllowingStateLoss` is the variant that skips
+`FragmentManager.checkStateLoss()` (`ensureExecReady` reads `if (!allowStateLoss)
+checkStateLoss()` in fragment 1.7.1), so it survives an `onSaveInstanceState`
+race that would crash `commitNow()`; it is synchronous, and a destroyed manager
+short-circuits instead of throwing.
+
+**Test evidence.** New `ReflowFragmentLifecycleTest` (4, Robolectric, real
+`EpubPackager.convertTo` → `EpubSession` → real fragment transactions):
+install/uninstall/reset + reinstall; uninstall with nothing installed; **100×
+open/close cycles leaving zero fragments in the manager**; and `close()` releasing
+the wrapper (plus a second `close()` staying harmless). Needed
+`isIncludeAndroidResources = true` in `document/reflow/build.gradle.kts` —
+without it Robolectric cannot resolve Readium's merged resources and
+`EpubNavigatorFragment.onCreateView` dies on
+`Resources$NotFoundException`.
+
+**Mutation.** Emptied `uninstall()` (interface default no-op again) and removed
+the `close()` call → **3 of 4 failed**: `close() must release the wrapper
+expected:<0> but was:<1>`, `cycle 0 leaked its wrapper expected:<0> but was:<1>`,
+and the reinstall assertion; reverted → green. The no-op guard test correctly
+stays green in both states.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` →
+BUILD SUCCESSFUL (**40/40**, +4; the suite is 22.8 s of which the 100 cycles are
+the bulk). `.\gradlew.bat assembleDebug :document:api:testDebugUnitTest
+:document:reflow:testDebugUnitTest :document:api:lintDebug
+:document:reflow:lintDebug` → BUILD SUCCESSFUL in 2m. Commit `6e1f0e4`.
+
+**Known gap.** The 100× loop proves the manager holds zero fragments afterwards;
+it does not measure `WebView` destruction on a device — that is part of the
+manual performance pass.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
