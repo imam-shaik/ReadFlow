@@ -1,9 +1,8 @@
 package com.example.readflow.feature.speedread
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,10 +72,21 @@ import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.SpeedTiming
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.speedread.R as SpeedR
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 /** WPM step per swipe-up/down (F11.6: ±25 WPM). */
-private const val SWIPE_WPM_STEP = 25
+private const val WPM_COARSE_STEP = 25
+
+/** F11.5's plain fine step, offered as a button next to the coarse one. */
+private const val WPM_FINE_STEP = 10
+
+/**
+ * How far a pointer has to travel before the drag counts as a swipe (F11
+ * gestures). A *distance*, so it is declared in dp - well past the touch slop,
+ * so a tap's jitter can never be mistaken for one.
+ */
+private val SWIPE_DRAG_THRESHOLD = 24.dp
 
 /** RP-113: stable handle on the gesture surface for the UI test. */
 internal const val WORD_AREA_TAG = "speed_word_area"
@@ -229,6 +239,11 @@ fun SpeedReadingScreen(
                         .fillMaxWidth()
                         .height(220.dp)
                         .testTag(WORD_AREA_TAG)
+                        // The tap detector sits *outside* the drag detector: a
+                        // still finger moves nothing, so the drag claims no event
+                        // and the tap goes through; past the slop the drag
+                        // consumes them, which cancels the tap. A swipe can
+                        // therefore never also start or stop playback.
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { viewModel.togglePlay() },
@@ -240,26 +255,41 @@ fun SpeedReadingScreen(
                             )
                         }
                         .pointerInput(Unit) {
-                            detectVerticalDragGestures { change, amount ->
-                                if (amount < -SWIPE_WPM_STEP.toFloat()) {
-                                    viewModel.setWpm(state.wpm + SWIPE_WPM_STEP)
-                                    change.consume()
-                                } else if (amount > SWIPE_WPM_STEP.toFloat()) {
-                                    viewModel.setWpm(state.wpm - SWIPE_WPM_STEP)
-                                    change.consume()
-                                }
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures { change, amount ->
-                                if (amount > SWIPE_WPM_STEP.toFloat()) {
-                                    viewModel.previousWord()
-                                    change.consume()
-                                } else if (amount < -SWIPE_WPM_STEP.toFloat()) {
-                                    viewModel.nextWord()
-                                    change.consume()
-                                }
-                            }
+                            // RP-117 (F11): one swipe, one step. The detector
+                            // hands over a *per-event* distance, so the travel is
+                            // summed here and a gesture may step exactly once.
+                            val thresholdPx = SWIPE_DRAG_THRESHOLD.toPx()
+                            var travelledX = 0f
+                            var travelledY = 0f
+                            var stepped = false
+                            detectDragGestures(
+                                onDragStart = {
+                                    travelledX = 0f
+                                    travelledY = 0f
+                                    stepped = false
+                                },
+                                onDrag = { _, amount ->
+                                    travelledX += amount.x
+                                    travelledY += amount.y
+                                    if (!stepped &&
+                                        (abs(travelledX) >= thresholdPx || abs(travelledY) >= thresholdPx)
+                                    ) {
+                                        stepped = true
+                                        when {
+                                            // ←/→ steps a whole sentence (F11);
+                                            // the word buttons already step words.
+                                            abs(travelledX) >= abs(travelledY) ->
+                                                if (travelledX < 0) {
+                                                    viewModel.nextSentence()
+                                                } else {
+                                                    viewModel.previousSentence()
+                                                }
+                                            travelledY < 0 -> viewModel.stepWpm(WPM_COARSE_STEP)
+                                            else -> viewModel.stepWpm(-WPM_COARSE_STEP)
+                                        }
+                                    }
+                                },
+                            )
                         },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -316,13 +346,31 @@ fun SpeedReadingScreen(
                         onValueChange = { viewModel.setWpm(it.toInt()) },
                         valueRange = RsvpTimeline.MIN_WPM.toFloat()..RsvpTimeline.MAX_WPM.toFloat(),
                     )
-                    // F11.5 Controls: the spec's plain speed steps.
+                    // F11.5 Controls: the spec's plain speed steps - the
+                    // ±10/±25 buttons (RP-117) lead, the preset chips follow.
+                    // They share the scrolling row so a row of buttons adds no
+                    // height and the readability presets below keep their place.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        listOf(-WPM_COARSE_STEP, -WPM_FINE_STEP, WPM_FINE_STEP, WPM_COARSE_STEP).forEach { delta ->
+                            TextButton(
+                                onClick = { viewModel.stepWpm(delta) },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (delta < 0) SpeedR.string.speed_wpm_step_down
+                                        else SpeedR.string.speed_wpm_step_up,
+                                        abs(delta),
+                                    ),
+                                )
+                            }
+                        }
                         RsvpTimeline.WpmPreset.entries.forEach { preset ->
                             AssistChip(
                                 onClick = { viewModel.applyWpmPreset(preset) },

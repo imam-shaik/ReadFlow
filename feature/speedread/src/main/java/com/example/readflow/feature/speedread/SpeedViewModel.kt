@@ -425,6 +425,16 @@ class SpeedViewModel @Inject constructor(
     }
 
     /**
+     * RP-117 (F11 swipe ← = sentence-forward): the mirror of
+     * [previousSentence]. At the last sentence the RP-040 boundary reports the
+     * last index, so swiping forward at the end stops there instead of running
+     * past the window.
+     */
+    fun nextSentence() {
+        stepToIndex(SpeedTiming.nextSentenceStartIndex(tokens, _state.value.index))
+    }
+
+    /**
      * RP-112 (F11 paragraph-back): to the start of the paragraph being read
      * (blank-line bounded by RP-040); 0 while already inside the first one.
      */
@@ -549,6 +559,15 @@ class SpeedViewModel @Inject constructor(
 
     fun setWpm(wpm: Int) {
         _state.update { it.copy(wpm = RsvpTimeline.clampWpm(wpm)) }
+    }
+
+    /**
+     * RP-117 (F11 "±10/±25 steps"): one press of a step control. The delta is
+     * signed, the clamp is [setWpm]'s - so a step at either end of 50-3000
+     * parks on the boundary instead of running away.
+     */
+    fun stepWpm(delta: Int) {
+        setWpm(_state.value.wpm + delta)
     }
 
     /** F11.1 readability presets: speed **and** words-per-chunk land together. */
