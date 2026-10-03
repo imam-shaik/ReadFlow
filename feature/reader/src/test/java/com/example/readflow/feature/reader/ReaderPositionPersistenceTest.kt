@@ -378,7 +378,12 @@ class ReaderPositionPersistenceTest {
 
         override suspend fun renderRegion(page: Int, region: com.example.readflow.model.NormRect, scale: Float) = null
 
-        override suspend fun applyHighlight(id: String, location: ReadingLocation, color: Int): Boolean = true
+        override suspend fun applyHighlight(
+            id: String,
+            location: ReadingLocation,
+            color: Int,
+            style: com.example.readflow.document.HighlightStyle,
+        ): Boolean = true
         override suspend fun removeHighlight(id: String) = Unit
 
         override fun close() {
