@@ -335,6 +335,17 @@ class SpeedViewModel @Inject constructor(
     }
 
     /**
+     * RP-115 (F11 auto-pause): the screen went away — app backgrounded, screen
+     * off (both report ON_STOP), or the session interrupted. Playback that kept
+     * ticking while nobody watches would eat the window unseen, so it pauses
+     * exactly like the pause button (same position flush). An already-idle
+     * session is left alone, so returning never causes a needless write.
+     */
+    fun onBackgrounded() {
+        if (_state.value.playing || _state.value.countdown > 0) pause()
+    }
+
+    /**
      * F11 exit mapping (RP-105): persist the reader location for the token on
      * screen, so the normal reader resumes within ±1 sentence of the stop point.
      * Engines that cannot map tokens return null and the previously saved

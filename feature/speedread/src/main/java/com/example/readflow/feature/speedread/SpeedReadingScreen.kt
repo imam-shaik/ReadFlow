@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,6 +65,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.model.RsvpTimeline
 import com.example.readflow.model.SpeedTiming
@@ -91,6 +96,29 @@ fun SpeedReadingScreen(
             viewModel.flushExitPositionNow()
             onBack()
         }
+    }
+
+    // RP-115 (F11 auto-pause): backgrounding the app — or letting the screen go
+    // dark, which reports the same lifecycle event — must not let the reader
+    // burn through words nobody is watching. ON_START deliberately does *not*
+    // resume: the reader decides when to start again (RP-111 keeps the gate
+    // retired for that resume).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.onBackgrounded()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // RP-115 (F11 keep screen on): streamed words outrun the user's touches, so
+    // the display must not sleep mid-sentence. The flag is held only while
+    // playback runs — a paused reader is touching the screen anyway.
+    val hostView = LocalView.current
+    DisposableEffect(state.playing) {
+        hostView.keepScreenOn = state.playing
+        onDispose { hostView.keepScreenOn = false }
     }
 
     // RP-113 (F11): pause → show the surrounding sentences → resume. It floats
