@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
  */
 object RsvpTimeline {
 
-    /** Spec F11.2 range is 50–3000 WPM (the old 1000 cap was a spec violation). */
+    /** Spec F11 Controls: 50–3000 WPM (the old 1000 cap was a spec violation). */
     const val MIN_WPM = 50
     const val MAX_WPM = 3000
     const val DEFAULT_WPM = 250
@@ -52,7 +52,7 @@ object RsvpTimeline {
      * Beginner 1 word 200–350 WPM · Intermediate 2 words 350–500 ·
      * Advanced 3 words 500–1000 · Expert 5 words 1000+.
      *
-     * [grouping] is F11.3's "words at once" (1–5), the same value the
+     * [grouping] is F11.1's "grouping 1/2/3/5 words" (1–5), the same value the
      * grouping selector writes, so applying a preset sets both halves of the
      * pair in one call.
      */
@@ -66,10 +66,10 @@ object RsvpTimeline {
     }
 
     /**
-     * F11.5 Controls: the plain speed steps listed by the spec for the WPM
+     * F11 Controls: the plain speed steps listed by the spec for the WPM
      * control — 150 / 250 / 350 / 500 / 750 / 1000 / 1500, all inside the
      * 50–3000 range. They set speed only; grouping stays whatever the user
-     * chose (F11.3 owns it).
+     * chose (F11.1 owns it).
      */
     enum class WpmPreset(val wpm: Int) {
         WPM_150(150),
@@ -81,7 +81,7 @@ object RsvpTimeline {
         WPM_1500(1500),
     }
 
-    /** Warm-up ramp (F11.5): start at [START_FRACTION] and reach full WPM over the window. */
+    /** Warm-up ramp (F11 Controls): start at [START_FRACTION] and reach full WPM over the window. */
     const val WARMUP_START_FRACTION = 0.7f
     const val WARMUP_DURATION_MS = 30_000L
 
@@ -189,7 +189,7 @@ object RsvpTimeline {
     private fun countWordChars(token: String): Int = token.count { it.isLetterOrDigit() }
 
     /**
-     * Optimal recognition point (F11.3 / §6.1): the letter on the fixed centre
+     * Optimal recognition point (F11.1 / §6.1): the letter on the fixed centre
      * guide. The bucket is picked from the **letter count** — leading/trailing
      * punctuation never lengthens a word — and the result is the position of
      * that letter inside the token as displayed, which is what the guide
@@ -226,7 +226,7 @@ object RsvpTimeline {
     fun schedule(tokens: List<String>, wpm: Int): List<Long> =
         tokens.map { delayMsFor(it, wpm) }
 
-    /** Chunk size for dynamic grouping (F11.4): 1–5 tokens per display step. */
+    /** Chunk size for dynamic grouping (F11.2): 1–5 tokens per display step. */
     fun chunkSize(grouping: Int): Int = grouping.coerceIn(1, 5)
 
     /**
@@ -240,10 +240,10 @@ object RsvpTimeline {
         return sessionStartMs + elapsed
     }
 
-    /** Effective reading speed honesty check (F11.8). */
+    /** Effective reading speed honesty check (F11 Training). */
     fun effectiveWpm(rawWpm: Int, comprehensionPercent: Int): Int =
         (rawWpm * comprehensionPercent.coerceIn(0, 100) / 100f).toInt().coerceAtLeast(0)
 
-    /** Notice threshold above which honesty prompts appear (F11.8 ~900). */
+    /** Notice threshold above which honesty prompts appear (F11 Training ~900). */
     const val COMPREHENSION_NOTICE_WPM = 900
 }

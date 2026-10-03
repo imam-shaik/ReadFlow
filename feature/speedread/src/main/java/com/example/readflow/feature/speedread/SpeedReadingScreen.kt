@@ -75,10 +75,10 @@ import com.example.readflow.feature.speedread.R as SpeedR
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-/** WPM step per swipe-up/down (F11.6: ±25 WPM). */
+/** WPM step per swipe-up/down (F11 Controls: ±25 WPM). */
 private const val WPM_COARSE_STEP = 25
 
-/** F11.5's plain fine step, offered as a button next to the coarse one. */
+/** F11 Controls: the plain fine step, offered as a button next to the coarse one. */
 private const val WPM_FINE_STEP = 10
 
 /**
@@ -218,7 +218,7 @@ fun SpeedReadingScreen(
                     }
                 }
 
-                // RSVP display with fixed centre guide + ORP emphasis (F11.3).
+                // RSVP display with fixed centre guide + ORP emphasis (F11.1).
                 val word = state.currentWord
                 val orp = state.orpIndex
                 val annotated: AnnotatedString = remember(word, orp) {
@@ -346,7 +346,7 @@ fun SpeedReadingScreen(
                         onValueChange = { viewModel.setWpm(it.toInt()) },
                         valueRange = RsvpTimeline.MIN_WPM.toFloat()..RsvpTimeline.MAX_WPM.toFloat(),
                     )
-                    // F11.5 Controls: the spec's plain speed steps - the
+                    // F11 Controls: the spec's plain speed steps - the
                     // ±10/±25 buttons (RP-117) lead, the preset chips follow.
                     // They share the scrolling row so a row of buttons adds no
                     // height and the readability presets below keep their place.
@@ -404,7 +404,7 @@ fun SpeedReadingScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    // F11.3 grouping selector 1–5.
+                    // F11.1 grouping selector 1–5.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -422,7 +422,7 @@ fun SpeedReadingScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    // F11.8 honesty notice above ~900 wpm.
+                    // F11 honesty notice (Training) above ~900 wpm.
                     if (state.wpm >= RsvpTimeline.COMPREHENSION_NOTICE_WPM) {
                         Text(
                             text = stringResource(SpeedR.string.speed_too_fast_notice, RsvpTimeline.COMPREHENSION_NOTICE_WPM),

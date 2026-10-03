@@ -51,7 +51,7 @@ class SettingsRepository @Inject constructor(
         val IMPORT_MAX_BYTES = longPreferencesKey("import_max_bytes")
         val GRID_VIEW = booleanPreferencesKey("library_grid_view")
 
-        // D.2 typography (F4.5/F13): reflow (EPUB/DOCX) presentation. Stored as
+        // D.2 typography (F4 / F13): reflow (EPUB/DOCX) presentation. Stored as
         // JSON strings so the BackupCodec settings payload stays schema-stable.
         val TYPE_FONT_FAMILY = stringPreferencesKey("type_font_family")
         val TYPE_FONT_SIZE = stringPreferencesKey("type_font_size_percent")
@@ -171,7 +171,7 @@ class SettingsRepository @Inject constructor(
     suspend fun setLastHighlightColor(color: Int) =
         context.settingsStore.edit { it[Keys.LAST_HIGHLIGHT_COLOR] = color }
 
-    // -- D.2 typography setters (F4.5/F13) -----------------------------------
+    // -- D.2 typography setters (F4 / F13) -----------------------------------
 
     suspend fun setTypeFontFamily(value: String?) = context.settingsStore.edit {
         it[Keys.TYPE_FONT_FAMILY] = Json.encodeToString<String?>(value)

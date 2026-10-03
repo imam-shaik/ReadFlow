@@ -78,7 +78,7 @@ class SettingsViewModel @Inject constructor(
     /** D.4: onboarding is one-way (shown once, skippable); the gate reads this key. */
     fun setOnboardingDone(done: Boolean) = launch { repository.setOnboardingDone(done) }
 
-    // -- D.2 typography (F4.5/F13): one payload, seven persisted keys ----------
+    // -- D.2 typography (F4 / F13): one payload, seven persisted keys ----------
 
     /** Writes the whole typography payload; the reader picks it up live or on open. */
     fun setTypography(values: TypographyValues) = launch {

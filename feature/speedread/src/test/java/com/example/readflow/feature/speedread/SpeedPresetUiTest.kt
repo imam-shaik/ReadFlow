@@ -129,7 +129,7 @@ class SpeedPresetUiTest {
 
         assertEquals("the spec step lands on its own value", 750, vm.state.value.wpm)
         assertEquals(
-            "F11.3 owns grouping - a speed step must not touch it",
+            "F11.1 owns grouping - a speed step must not touch it",
             3,
             vm.state.value.grouping,
         )
@@ -266,7 +266,7 @@ class SpeedPresetUiTest {
     private companion object {
         const val PRESET_FIXTURE = "One two three. Four five six.\n\nPara two here. End of it."
 
-        /** F11.5's Controls clause, in order. */
+        /** F11's Controls clause, in order. */
         val SPEED_STEPS = listOf(150, 250, 350, 500, 750, 1000, 1500)
 
         /** F11.1 readability presets: label, speed, words-per-chunk. */

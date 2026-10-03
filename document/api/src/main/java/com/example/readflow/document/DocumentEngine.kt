@@ -157,7 +157,7 @@ interface DocumentSession : AutoCloseable {
     fun clearSelection() = Unit
 
     /**
-     * D.2 typography (F4.5/F13): live reflow presentation changes. No-op default:
+     * D.2 typography (F4 / F13): live reflow presentation changes. No-op default:
      * PDF renders pages as authored. Implementations map these neutral values to
      * their toolkit's preferences; a null value means "unset — follow the book".
      */

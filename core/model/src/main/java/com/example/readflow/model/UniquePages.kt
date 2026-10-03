@@ -1,7 +1,7 @@
 package com.example.readflow.model
 
 /**
- * Unique-page counting (spec F12.7 / WS-13.7) — pure Kotlin, test-first.
+ * Unique-page counting (spec F10 / WS-13.7) — pure Kotlin, test-first.
  *
  * A page counts as "read" only when **all three** of the spec's conditions
  * hold: it was **reached by forward navigation**, it stayed displayed for at

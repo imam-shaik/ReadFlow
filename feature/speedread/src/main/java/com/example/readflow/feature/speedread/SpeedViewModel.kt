@@ -49,11 +49,11 @@ data class SpeedUiState(
     val pauses: SpeedTiming.PauseLevel = SpeedTiming.PauseLevel.NORMAL,
     val message: String? = null,
     val done: Boolean = false,
-    /** F11.3 grouping: tokens shown per display step (1–5). */
+    /** F11.1 grouping: tokens shown per display step (1–5). */
     val grouping: Int = 1,
-    /** F11.3: index of the ORP letter inside [currentWord] (fixed centre guide). */
+    /** F11.1: index of the ORP letter inside [currentWord] (fixed centre guide). */
     val orpIndex: Int = 0,
-    /** F11.5 warm-up: true while the 70→100 % ramp is active. */
+    /** F11 Controls warm-up: true while the 70→100 % ramp is active. */
     val warmup: Boolean = false,
     /**
      * RP-111 (F11): the 3-2-1 gate before a fresh start - 3 → 2 → 1, then 0
@@ -349,7 +349,7 @@ class SpeedViewModel @Inject constructor(
      * F11 exit mapping (RP-105): persist the reader location for the token on
      * screen, so the normal reader resumes within ±1 sentence of the stop point.
      * Engines that cannot map tokens return null and the previously saved
-     * position stands. Also persists the last WPM as the new default (F11.5).
+     * position stands. Also persists the last WPM as the new default (F11 Controls).
      * Awaiting form: [pause]/[stop] call it through the wrapper, back-navigation
      * and teardown run it under `NonCancellable`.
      */
@@ -576,7 +576,7 @@ class SpeedViewModel @Inject constructor(
         setGrouping(preset.grouping)
     }
 
-    /** F11.5 Controls: the spec's plain speed steps; grouping is untouched. */
+    /** F11 Controls: the spec's plain speed steps; grouping is untouched. */
     fun applyWpmPreset(preset: RsvpTimeline.WpmPreset) {
         setWpm(preset.wpm)
     }
