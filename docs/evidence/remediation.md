@@ -3591,3 +3591,57 @@ feels better in a device pass, record it as an ADR first. The 24 dp threshold
 is hand-tuned: it sits well above the touch slop and is pinned by the tests,
 but no accessibility study backs it. There is no haptic or visual confirmation
 that a swipe was taken at all, only the WPM label changing.
+
+---
+
+## RP-118 - sentence-safe chunks in the playback scheduler (F11.4)
+
+**Status: DONE 2026-10-03.** Sources: `core/model/.../SpeedTiming.kt`
+(`chunkEnds`), `feature/speedread/.../SpeedViewModel.kt` (`startPlayback`),
+new `feature/speedread/src/test/.../SpeedChunkingTest.kt`.
+
+**Finding.** F11.4 says a chunk is a phrase - words grouped so the ideas stay
+together - but the deadline scheduler built its chunk with
+`minOf(step + grouping, words.size)`: a plain count. At grouping 5 a chunk ran
+from "...three." straight into "Four five", so the reader crossed a sentence
+(or a clause, or a paragraph) inside one displayed step. The boundary-aware
+implementation already existed - `SpeedTiming.groupTokens` (RP-041, clause and
+sentence aware, unit-tested) - and was called from nowhere in production.
+
+**Fix.**
+
+- `SpeedTiming.chunkEnds(tokens, grouping)` is `groupTokens` flattened into a
+  per-token table: for every cursor index, the exclusive end of the chunk that
+  contains it. Indexing rather than iterating is what a playback loop needs,
+  because the cursor may sit inside a chunk after a manual step.
+- `startPlayback` reads `chunkEnds[step]` instead of `step + grouping`; the
+  rest of the deadline scheduler (anchor, warmup, absolute deadlines) is
+  untouched.
+
+**Commands + results.**
+
+- `.\gradlew.bat :core:model:testDebugUnitTest` -> **259 tests / 0 failures**
+  (3 new, written first: the table's exact values, "no boundary strictly
+  inside a chunk", empty window; the first run failed to compile on the
+  missing API, which is the red).
+- `.\gradlew.bat :feature:speedread:testDebugUnitTest` -> **39 tests / 0
+  failures** (2 new in `SpeedChunkingTest`). A collector over
+  `state.map { index to done }` records what playback actually displayed:
+  over three three-word sentences at grouping 5 the chunk starts are exactly
+  0, 3, 6 - plain chunking would have run 0..5 over the sentence end at token
+  2, asserted as a fixture guard so an edited fixture cannot make the test
+  vacuous - every shown chunk sits inside one sentence and never exceeds the
+  grouping, and a grouping-1 control shows every token in turn.
+- `.\gradlew.bat :feature:speedread:lint` -> **0 findings**;
+  `.\gradlew.bat :app:assembleDebug` -> BUILD SUCCESSFUL.
+
+**Known gaps.** Two, and neither this row nor any other owns them yet:
+(1) with grouping above 1 the scheduler advances a chunk at a time but the
+screen still renders `currentWord` - the *first* token of the chunk - so the
+remaining words in the chunk are timed but never shown. F11's chunk-reading
+line is not implemented; grouping 1, the default, is unaffected. (2)
+`RsvpTimeline.chunkDelayMs` takes a `paragraphEnd` flag that no caller sets,
+so a paragraph end earns only the sentence pause, never the longer one.
+Third, by design: `chunkEnds` is rebuilt when playback starts, so changing
+grouping mid-play lands on the next run - that is the pre-existing behaviour
+of capturing the grouping once per run, unchanged here.
