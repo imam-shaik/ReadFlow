@@ -7,23 +7,37 @@ package com.example.readflow.model
  */
 object LibraryFilter {
 
-    enum class Sort(val labelKey: Int) {
-        RECENT(0),
-        TITLE(0),
-        AUTHOR(0),
-        PROGRESS(0),
-        ADDED(0),
-    }
+    /**
+     * Library sort (F1.4). The labels live in `feature:library` — the screen
+     * maps every entry through an exhaustive `when`, so a new entry does not
+     * compile until it names a real string resource. RP-059 removed the old
+     * `labelKey: Int` here: it was `0` for every entry and nothing read it.
+     */
+    enum class Sort { RECENT, TITLE, AUTHOR, PROGRESS, ADDED }
 
     /** Status filter (F1.4): all, or one status bucket. */
     enum class StatusFilter { ALL, READING, NOT_STARTED, FINISHED, FAVORITES }
 
+    /**
+     * The reader's library choices (F1.4): sort, filters, search text and the
+     * active collection. [query] and [collectionId] are recorded facets — the
+     * screen scopes them through the repository (SQL `LIKE`, collection
+     * membership) before handing the list to [appliedTo], which is why they
+     * also appear in [isFiltering] and in equality: the selection state must
+     * describe everything the user picked.
+     */
     data class Selection(
         val sort: Sort = Sort.RECENT,
         val status: StatusFilter = StatusFilter.ALL,
         val formats: Set<BookFormat> = emptySet(),
+        /** F1.4 title/author search text; blank = no query. */
+        val query: String = "",
+        /** F1.4 active collection; null = the whole library. */
+        val collectionId: String? = null,
     ) {
-        val isFiltering: Boolean get() = status != StatusFilter.ALL || formats.isNotEmpty()
+        val isFiltering: Boolean
+            get() = status != StatusFilter.ALL || formats.isNotEmpty() ||
+                query.isNotBlank() || collectionId != null
     }
 
     /** Compare key for [Sort] — all keys are total, stable and locale-safe. */
@@ -38,8 +52,23 @@ object LibraryFilter {
     /** RECENT/ADDED/PROGRESS read most-first; TITLE/AUTHOR read A→Z. */
     private val descendingSorts = setOf(Sort.RECENT, Sort.ADDED, Sort.PROGRESS)
 
-    /** Ties broken by title so ordering is stable across recompositions. */
-    fun appliedTo(books: List<Book>, selection: Selection): List<Book> {
+    /**
+     * Applies the status / format / collection facets, then the sort. Ties are
+     * broken by title so ordering is stable across recompositions.
+     *
+     * [Selection.query] is **not** re-applied here: the screen scopes it with
+     * the repository's `title LIKE '%' || :query || '%'`, where `%` and `_`
+     * are wildcards — re-implementing that rule in Kotlin would disagree with
+     * the results the user has already been shown. [collectionMemberIds] is the
+     * mirror case: `null` means the caller scoped the list itself (the screen's
+     * path) and the facet is a no-op; supply the collection's book ids to have
+     * it applied here.
+     */
+    fun appliedTo(
+        books: List<Book>,
+        selection: Selection,
+        collectionMemberIds: Set<String>? = null,
+    ): List<Book> {
         val filtered = books.filter { book ->
             val statusOk = when (selection.status) {
                 StatusFilter.ALL -> true
@@ -49,7 +78,10 @@ object LibraryFilter {
                 StatusFilter.FINISHED -> book.status == BookStatus.COMPLETED
             }
             val formatOk = selection.formats.isEmpty() || book.format in selection.formats
-            statusOk && formatOk
+            val collectionOk = selection.collectionId == null ||
+                collectionMemberIds == null ||
+                book.id in collectionMemberIds
+            statusOk && formatOk && collectionOk
         }
         val key = sortKey(selection.sort)
         val base = if (selection.sort in descendingSorts) {

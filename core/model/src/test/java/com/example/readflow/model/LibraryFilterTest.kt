@@ -153,4 +153,52 @@ class LibraryFilterTest {
         val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.RECENT))
         assertEquals(listOf("a", "b", "c"), sorted.map { it.id })
     }
+
+    // ---- RP-059: query / collection are first-class facets ------------------
+
+    @Test
+    fun `query and collection count as filtering, blank query does not`() {
+        assertTrue(LibraryFilter.Selection(query = "atomic").isFiltering)
+        assertTrue(LibraryFilter.Selection(collectionId = "c1").isFiltering)
+        assertFalse(LibraryFilter.Selection(query = "   ").isFiltering)
+        assertFalse(LibraryFilter.Selection().isFiltering)
+    }
+
+    @Test
+    fun `collection facet scopes to the supplied member ids`() {
+        val books = listOf(book("a", "A"), book("b", "B"), book("c", "C"))
+        val scoped = LibraryFilter.appliedTo(
+            books,
+            LibraryFilter.Selection(collectionId = "c1"),
+            collectionMemberIds = setOf("b", "c"),
+        )
+        assertEquals(listOf("b", "c"), scoped.map { it.id })
+    }
+
+    /** The library screen scopes membership in the repository: members omitted = no-op here. */
+    @Test
+    fun `collection facet is a no-op when membership was not supplied`() {
+        val books = listOf(book("a", "A"), book("b", "B"))
+        val scoped = LibraryFilter.appliedTo(books, LibraryFilter.Selection(collectionId = "c1"))
+        assertEquals(listOf("a", "b"), scoped.map { it.id })
+    }
+
+    /** Facets intersect: a collection scope still honours the status filter. */
+    @Test
+    fun `collection scope intersects with the status filter`() {
+        val books = listOf(
+            book("af", "Af", favorite = true),
+            book("an", "An", favorite = false),
+            book("bf", "Bf", favorite = true),
+        )
+        val scoped = LibraryFilter.appliedTo(
+            books,
+            LibraryFilter.Selection(
+                status = LibraryFilter.StatusFilter.FAVORITES,
+                collectionId = "c1",
+            ),
+            collectionMemberIds = setOf("af", "an"),
+        )
+        assertEquals(listOf("af"), scoped.map { it.id })
+    }
 }

@@ -187,6 +187,9 @@ class LibraryViewModel @Inject constructor(
 
     fun setQuery(value: String) {
         queryFlow.value = value
+        // RP-059: the selection records every facet the user chose, so
+        // isFiltering / equality / the empty-reason branch see the query too.
+        selection.value = selection.value.copy(query = value)
     }
 
     // -- F1.4 sort / filter / grid / multi-select -----------------------------
@@ -222,6 +225,9 @@ class LibraryViewModel @Inject constructor(
     /** C.3: filter the grid to one collection (null = whole library). */
     fun setCollectionFilter(collectionId: String?) {
         collectionFilterId.value = collectionId
+        // RP-059: recorded on the selection as well, so an empty grid under a
+        // collection filter reports NO_RESULTS instead of NO_BOOKS.
+        selection.value = selection.value.copy(collectionId = collectionId)
     }
 
     /** F1.4 bulk favourite over the multi-select set. */
