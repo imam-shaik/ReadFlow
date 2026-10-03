@@ -19,9 +19,6 @@ android {
 
 dependencies {
     api(libs.serialization.json)
-    api(libs.coroutines.android)
-    implementation(libs.annotation)
 
     testImplementation(libs.junit)
-    testImplementation(libs.coroutines.test)
 }
