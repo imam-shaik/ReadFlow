@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Unit tests for speed-reading timing (spec F10, D12). */
+/** Unit tests for speed-reading timing (spec F11, D12). */
 class SpeedTimingTest {
 
     @Test

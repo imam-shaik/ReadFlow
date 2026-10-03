@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Unit tests for pure stats accumulation (spec F12). */
+/** Unit tests for pure stats accumulation (spec F10). */
 class StatsEngineTest {
 
     private val day = "2026-09-24"

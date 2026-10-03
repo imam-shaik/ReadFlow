@@ -30,7 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Fires one reminder occurrence (spec F11, N10): checks the weekday mask, shows an
+ * Fires one reminder occurrence (spec F12, N10): checks the weekday mask, shows an
  * honest notification when permitted, marks fired, then schedules the next occurrence.
  */
 @HiltWorker

@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 /**
- * Pure goal logic (spec F11) — no Android imports, test-first (AGENTS rule 7).
+ * Pure goal logic (spec F12) — no Android imports, test-first (AGENTS rule 7).
  * Streak semantics: consecutive qualifying days ending at [today]; the streak
  * survives while today has not been missed (today may simply be unfinished).
  */
@@ -135,7 +135,7 @@ object GoalEngine {
         return streak
     }
 
-    /** Bitmask: bit 0 = Monday … bit 6 = Sunday (spec F11). */
+    /** Bitmask: bit 0 = Monday … bit 6 = Sunday (spec F12). */
     fun dayMatches(daysMask: Int, date: LocalDate): Boolean {
         val bit = date.dayOfWeek.value - 1
         return (daysMask shr bit) and 1 == 1

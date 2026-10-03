@@ -4,7 +4,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 
 /**
- * Pure stats accumulation (spec F12) — test-first (AGENTS rule 7).
+ * Pure stats accumulation (spec F10) — test-first (AGENTS rule 7).
  * Merges session deltas into a day bucket; days are device-local yyyy-MM-dd (D10).
  */
 object StatsEngine {

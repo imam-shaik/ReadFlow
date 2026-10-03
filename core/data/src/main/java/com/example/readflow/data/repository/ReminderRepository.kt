@@ -11,7 +11,7 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Reminder persistence (spec F11); scheduling handled by [ReminderScheduler]. */
+/** Reminder persistence (spec F12); scheduling handled by [ReminderScheduler]. */
 @Singleton
 class ReminderRepository @Inject constructor(
     private val reminderDao: ReminderDao,

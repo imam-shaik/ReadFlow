@@ -318,7 +318,7 @@ class RsvpTimelineTest {
     }
 
     @Test
-    fun `wpm control presets are the spec list (F11_5)`() {
+    fun `wpm control presets are the spec list (F11_Controls)`() {
         assertEquals(
             listOf(150, 250, 350, 500, 750, 1000, 1500),
             RsvpTimeline.WpmPreset.entries.map { it.wpm },

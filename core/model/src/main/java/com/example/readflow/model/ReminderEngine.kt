@@ -7,7 +7,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * Pure reminder scheduling math (spec F11) — no Android imports, test-first (rule 7).
+ * Pure reminder scheduling math (spec F12) — no Android imports, test-first (rule 7).
  * Reminders fire at [timeMinutesOfDay] on the weekdays set in [daysMask]
  * (bit 0 = Monday … bit 6 = Sunday, same as GoalEngine).
  */

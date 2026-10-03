@@ -47,7 +47,7 @@ class WorkManagerGoalReminderScheduler @Inject constructor(
     }
 }
 
-/** Goals repository (spec F11/F12.2). */
+/** Goals repository (spec F12 / F12.2). */
 @Singleton
 class GoalRepository @Inject constructor(
     private val goalDao: GoalDao,

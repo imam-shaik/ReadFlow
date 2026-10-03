@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
-/** Unit tests for pure reminder scheduling math (spec F11). */
+/** Unit tests for pure reminder scheduling math (spec F12). */
 class ReminderEngineTest {
 
     private val monday = LocalDate.of(2026, 9, 21) // a Monday

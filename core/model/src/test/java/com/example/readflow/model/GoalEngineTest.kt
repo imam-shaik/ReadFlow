@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
-/** Unit tests for pure goal logic (spec F11, AGENTS rule 7). */
+/** Unit tests for pure goal logic (spec F12, AGENTS rule 7). */
 class GoalEngineTest {
 
     private val monday = LocalDate.of(2026, 9, 21) // a Monday
