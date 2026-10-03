@@ -16,6 +16,7 @@ import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
@@ -68,6 +69,7 @@ class SpeedLifecycleTest {
     private lateinit var bookRepository: BookRepository
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var appScope: CoroutineScope
+    private lateinit var sessionRecorder: SessionRecorder
     private var fake: LifecycleFakeSession? = null
     private val store = ViewModelStore()
 
@@ -97,6 +99,12 @@ class SpeedLifecycleTest {
         )
         settingsRepository = SettingsRepository(ApplicationProvider.getApplicationContext())
         appScope = CoroutineScope(UnconfinedTestDispatcher())
+            sessionRecorder = SessionRecorder(
+                sessionDao = db.sessionDao(),
+                dailyStatDao = db.dailyStatDao(),
+                goalDao = db.goalDao(),
+                appScope = appScope,
+            )
         runBlocking { db.bookDao().insert(seedBook()) }
         // A screen that has been created, started and resumed - the state the
         // composition is in while the reader is actually looking at it.
@@ -235,6 +243,7 @@ class SpeedLifecycleTest {
                     settingsRepository = settingsRepository,
                     annotationRepository = AnnotationRepository(db.annotationDao()),
                     engineFactory = DocumentEngineFactory { _, _ -> Result.success(fake!!) },
+                    sessionRecorder = sessionRecorder,
                     appScope = appScope,
                 ) as T
             }

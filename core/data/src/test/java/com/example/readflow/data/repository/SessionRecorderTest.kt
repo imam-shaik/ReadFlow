@@ -71,13 +71,23 @@ class SessionRecorderTest {
 
     @Test
     fun flush_withoutElapsedTime_doesNotInflateActiveTime() = runTest {
+        // The property is "credited <= time really spent reading". Real
+        // elapsed time is measured rather than assumed to be tiny: on a
+        // loaded machine the two calls can be 60 ms apart, and a correct
+        // ledger would then be failed for crediting exactly that (RP-121
+        // triage). Inventing time - a wrong clock domain, a horizon beyond
+        // now - still trips it.
+        val startedAtMs = System.currentTimeMillis()
         recorder.start("b1")
-
         recorder.flush()
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
 
         val stat = db.dailyStatDao().getOnce(todayKey())
         assertNotNull(stat)
-        assertTrue("a flush must not invent active time", stat!!.activeMs < 60L)
+        assertTrue(
+            "a flush must not invent active time (credited ${stat!!.activeMs} ms of the $elapsedMs ms spent)",
+            stat.activeMs <= elapsedMs,
+        )
     }
 
     @Test
@@ -137,6 +147,29 @@ class SessionRecorderTest {
         assertTrue(
             "the active goal's minutes must reach the qualify bar (RP-031)",
             stat!!.goalMet,
+        )
+    }
+
+    /**
+     * RP-121 (F11 persistence): the mode is chosen when the session starts and
+     * survives to the row - a speed run writes `mode=SPEED` (spec 5: the column
+     * is `NORMAL | SPEED`), while a session started the ordinary way keeps the
+     * `PAGE` mode the reader has always written.
+     */
+    @Test
+    fun start_recordsTheModeTheSessionWasStartedWith() = runTest {
+        recorder.start("b1", SessionRecorder.MODE_SPEED)
+        Thread.sleep(readForMs)
+        recorder.stop()
+        recorder.start("b1")
+        Thread.sleep(readForMs)
+        recorder.stop()
+
+        val rows = db.sessionDao().observeForBook("b1").first().sortedBy { it.startedAt }
+        assertEquals(2, rows.size)
+        assertEquals(
+            listOf(SessionRecorder.MODE_SPEED, SessionRecorder.MODE_PAGE),
+            rows.map { it.mode },
         )
     }
 }

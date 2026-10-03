@@ -9,6 +9,7 @@ import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
@@ -67,6 +68,7 @@ class SpeedChunkingTest {
     private lateinit var bookRepository: BookRepository
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var appScope: CoroutineScope
+    private lateinit var sessionRecorder: SessionRecorder
     private var fake: ChunkFakeSession? = null
     private val store = ViewModelStore()
 
@@ -92,6 +94,12 @@ class SpeedChunkingTest {
         )
         settingsRepository = SettingsRepository(context)
         appScope = CoroutineScope(UnconfinedTestDispatcher())
+            sessionRecorder = SessionRecorder(
+                sessionDao = db.sessionDao(),
+                dailyStatDao = db.dailyStatDao(),
+                goalDao = db.goalDao(),
+                appScope = appScope,
+            )
         runBlocking { db.bookDao().insert(seedBook()) }
         trace.clear()
     }
@@ -225,6 +233,7 @@ class SpeedChunkingTest {
                     settingsRepository = settingsRepository,
                     annotationRepository = AnnotationRepository(db.annotationDao()),
                     engineFactory = DocumentEngineFactory { _, _ -> Result.success(fake!!) },
+                    sessionRecorder = sessionRecorder,
                     appScope = appScope,
                 ) as T
             }

@@ -9,6 +9,7 @@ import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
@@ -57,6 +58,7 @@ class SpeedBookmarkTest {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var annotationRepository: AnnotationRepository
     private lateinit var appScope: CoroutineScope
+    private lateinit var sessionRecorder: SessionRecorder
     private var fake: BookmarkFakeSession? = null
     private val store = ViewModelStore()
 
@@ -81,6 +83,12 @@ class SpeedBookmarkTest {
         settingsRepository = SettingsRepository(ApplicationProvider.getApplicationContext())
         annotationRepository = AnnotationRepository(db.annotationDao())
         appScope = CoroutineScope(UnconfinedTestDispatcher())
+            sessionRecorder = SessionRecorder(
+                sessionDao = db.sessionDao(),
+                dailyStatDao = db.dailyStatDao(),
+                goalDao = db.goalDao(),
+                appScope = appScope,
+            )
         runBlocking { db.bookDao().insert(seedBook()) }
     }
 
@@ -191,6 +199,7 @@ class SpeedBookmarkTest {
                     settingsRepository = settingsRepository,
                     annotationRepository = annotationRepository,
                     engineFactory = DocumentEngineFactory { _, _ -> Result.success(fake!!) },
+                    sessionRecorder = sessionRecorder,
                     appScope = appScope,
                 ) as T
             }

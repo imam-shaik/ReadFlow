@@ -1,5 +1,6 @@
 package com.example.readflow.feature.speedread
 
+import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,9 +9,11 @@ import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.AnnotationRepository
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.LocationJson
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
@@ -99,6 +102,12 @@ class SpeedViewModel @Inject constructor(
     private val annotationRepository: AnnotationRepository,
     private val engineFactory: DocumentEngineFactory,
     /**
+     * RP-121 (F11 persistence): the speed run is a reading session too - it is
+     * started here with [SessionRecorder.MODE_SPEED] and stopped on teardown,
+     * so `reading_sessions` finally gets the rows spec F11 asks for.
+     */
+    private val sessionRecorder: SessionRecorder,
+    /**
      * Session writes that must outlive [viewModelScope]: the exit position
      * (RP-105) and bookmark presses (RP-114).
      */
@@ -120,6 +129,19 @@ class SpeedViewModel @Inject constructor(
 
     private var session: DocumentSession? = null
     private var playbackJob: Job? = null
+
+    /**
+     * RP-121 (F10 idle auto-pause): debounce clock for [reportActivity], in
+     * `elapsedRealtime` like the reader's own report - at most one report per
+     * `IDLE_TIMEOUT / ACTIVITY_REPORT_DIVISOR` however fast the reader taps.
+     */
+    private var lastActivityReportAtMs: Long = 0L
+
+    /**
+     * The playback half of [reportActivity]: the loop's own monotonic clock,
+     * so hands-off reading reports on the same cadence without another timer.
+     */
+    private var lastPlaybackReportAtMs: Long = 0L
 
     /**
      * RP-112: the same tokens as [SpeedUiState.words], kept structured - the
@@ -230,6 +252,11 @@ class SpeedViewModel @Inject constructor(
                         // the next play runs the 3-2-1 gate.
                         playbackStarted = false
                         _state.update { it.copy(loading = false, words = words, index = 0) }
+                        // RP-121 (F11 persistence): this run is a reading
+                        // session of its own kind. It starts only now that the
+                        // screen really has text, and after the update, so a
+                        // stats failure can never keep a reader from reading.
+                        sessionRecorder.start(bookId, SessionRecorder.MODE_SPEED)
                     }
                 },
                 onFailure = { e ->
@@ -242,6 +269,22 @@ class SpeedViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    /**
+     * RP-121 (F10 idle auto-pause): keep the active-time window open while
+     * this screen is used. The ledger only credits
+     * `[interaction, interaction + IDLE_TIMEOUT_MS)`, and a reader watching
+     * words fly touches nothing - so the taps and the playback loop both
+     * report through here, debounced to the reader's own cadence.
+     */
+    private fun reportActivity() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActivityReportAtMs < ActiveTimeLedger.IDLE_TIMEOUT_MS / ACTIVITY_REPORT_DIVISOR) {
+            return
+        }
+        lastActivityReportAtMs = now
+        sessionRecorder.onActivity()
     }
 
     fun togglePlay() {
@@ -302,6 +345,9 @@ class SpeedViewModel @Inject constructor(
         val snapshot = _state.value
         if (snapshot.loading || snapshot.words.isEmpty()) return
         playbackStarted = true
+        // RP-121 (F10): the loop reports activity itself from here on, on the
+        // playback clock rather than the tap clock.
+        lastPlaybackReportAtMs = System.nanoTime() / NANOS_PER_MS
         _state.update { it.copy(playing = true, done = false, countdown = 0) }
         playbackJob = viewModelScope.launch(context = safeHandler) {
             // Re-taken whenever the window slides (RP-119): the tokens and the
@@ -331,6 +377,14 @@ class SpeedViewModel @Inject constructor(
                 val chunkEnd = chunkEnds[step]
                 val chunk = words.subList(step, chunkEnd)
                 val nowMs = System.nanoTime() / NANOS_PER_MS
+                // RP-121 (F10): watching the words fly *is* reading. Without
+                // this report the idle ledger would stop crediting one idle
+                // timeout after play, and every hands-off run would record
+                // only its first 90 seconds.
+                if (nowMs - lastPlaybackReportAtMs >= ACTIVITY_REPORT_INTERVAL_MS) {
+                    lastPlaybackReportAtMs = nowMs
+                    sessionRecorder.onActivity()
+                }
                 val warmupActive = nowMs - warmupStartMs < RsvpTimeline.WARMUP_DURATION_MS
                 val effectiveWpm = if (warmupActive) {
                     RsvpTimeline.warmupWpm(_state.value.wpm, nowMs - warmupStartMs)
@@ -407,6 +461,7 @@ class SpeedViewModel @Inject constructor(
         val snapshot = _state.value
         if (snapshot.loading || snapshot.words.isEmpty()) return
         if (snapshot.playing || snapshot.countdown > 0) return
+        reportActivity()
         if (playbackStarted) startPlayback() else startCountdown()
     }
 
@@ -533,6 +588,7 @@ class SpeedViewModel @Inject constructor(
      */
     private fun stepToIndex(target: Int) {
         pause()
+        reportActivity()
         _state.update { it.copy(index = target.coerceIn(0, it.words.lastIndex.coerceAtLeast(0))) }
     }
 
@@ -697,6 +753,10 @@ class SpeedViewModel @Inject constructor(
             try {
                 flushExitPositionNow(lastIndex, s)
             } finally {
+                // RP-121 (F11 persistence): leaving the screen is what ends the
+                // session, so the `mode=SPEED` row is written here - after the
+                // position flush, before the engine session is closed.
+                sessionRecorder.stop()
                 s?.close()
             }
         }
@@ -723,5 +783,15 @@ class SpeedViewModel @Inject constructor(
 
         /** Nanoseconds per millisecond for the deadline clock. */
         const val NANOS_PER_MS = 1_000_000L
+
+        /**
+         * RP-121 (F10): active-time reports are debounced to the idle timeout
+         * divided by this - the same cadence the page reader reports at, so
+         * one report every 30 s is all the ledger ever needs.
+         */
+        const val ACTIVITY_REPORT_DIVISOR = 3
+
+        /** RP-121 (F10): playback's own report cadence, from the loop clock. */
+        const val ACTIVITY_REPORT_INTERVAL_MS = ActiveTimeLedger.IDLE_TIMEOUT_MS / ACTIVITY_REPORT_DIVISOR
     }
 }

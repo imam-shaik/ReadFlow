@@ -43,6 +43,7 @@ class SessionRecorder @Inject constructor(
         val startedAt: Long,
         val localDate: String,
         val zoneId: String,
+        val mode: String,
         var accumulatedMs: Long,
         var pagesSinceFlush: Int,
         var pagesTotal: Int,
@@ -68,7 +69,14 @@ class SessionRecorder @Inject constructor(
     /** F10: idle-paused active-time ledger; guarded by [mutex] like [active]. */
     private var ledger: ActiveTimeLedger = ActiveTimeLedger.startedAt(0L)
 
-    suspend fun start(bookId: String) = mutex.withLock {
+    /**
+     * Starts the one active session, ending any previous one first.
+     *
+     * RP-121 (F11 persistence): [mode] is stamped on the row when it is
+     * finally written, so a speed run can be logged as [MODE_SPEED] while the
+     * page reader keeps the [MODE_PAGE] rows it has always produced.
+     */
+    suspend fun start(bookId: String, mode: String = MODE_PAGE) = mutex.withLock {
         endLocked()
         ledger = ActiveTimeLedger.startedAt(System.currentTimeMillis())
         val today = GoalEngine.today()
@@ -79,6 +87,7 @@ class SessionRecorder @Inject constructor(
             startedAt = now,
             localDate = GoalEngine.dayKey(today),
             zoneId = ZoneId.systemDefault().id,
+            mode = mode,
             accumulatedMs = 0,
             pagesSinceFlush = 0,
             pagesTotal = 0,
@@ -156,7 +165,7 @@ class SessionRecorder @Inject constructor(
                 pagesAdvanced = session.pagesTotal,
                 uniquePagesRead = uniquePagesRead.get(),
                 wordsRead = written.words,
-                mode = MODE_PAGE,
+                mode = session.mode,
                 localDate = session.localDate,
                 zoneId = session.zoneId,
                 avgWpm = averageWpm(written.activeMs, written.words),
@@ -253,6 +262,15 @@ class SessionRecorder @Inject constructor(
 
     companion object {
         const val MODE_PAGE = "PAGE"
+
+        /**
+         * RP-121 (F11 persistence): a speed run is its own kind of session.
+         * Spec 5 calls the column `NORMAL | SPEED`; the page reader has always
+         * written `PAGE` and is not being renamed here - only the mode speed
+         * reading adds is this one, and no query filters on it yet, so
+         * existing stats keep working unchanged.
+         */
+        const val MODE_SPEED = "SPEED"
         const val AUTO_FLUSH_INTERVAL_MS = 30_000L
 
         /** WPM needs a real session: at least this long and this many words. */
