@@ -230,14 +230,31 @@ object RsvpTimeline {
     fun chunkSize(grouping: Int): Int = grouping.coerceIn(1, 5)
 
     /**
-     * Drift-free next deadline: the loop calls this with the schedule position
-     * and the session start time, and shows each token until
-     * `startNanos + elapsedBefore(token) + delay(token)`. Sum only — never
-     * accumulate measured latencies.
+     * §6.1 absolute display deadlines for a whole window, in **one pass**
+     * (RP-060). `deadline[i] = sessionStartMs + Σ delays[0 until i]`: token 0
+     * is due at the session start, every later token at a pure sum of the
+     * delays before it — measured latency never enters the schedule, so drift
+     * cannot accumulate (acceptance: < 5 % / 5 min).
+     *
+     * Returns `delays.size + 1` values — one per token plus the moment the
+     * window ends — the same answers the old per-index helper gave, computed
+     * once instead of re-summing the prefix on every query (O(n²) over a
+     * window).
+     *
+     * The playback loop does not call this: it keeps its own running total
+     * (`anchorMs + scheduledMs` in `SpeedViewModel.startPlayback`). This is
+     * the pure form of that same rule — tests prove the arithmetic without
+     * driving the real monotonic clock.
      */
-    fun deadlineMs(tokenDelaysMs: List<Long>, upToIndex: Int, sessionStartMs: Long): Long {
-        val elapsed = tokenDelaysMs.take(max(0, upToIndex)).sum()
-        return sessionStartMs + elapsed
+    fun deadlineSchedule(tokenDelaysMs: List<Long>, sessionStartMs: Long): List<Long> {
+        val deadlines = ArrayList<Long>(tokenDelaysMs.size + 1)
+        var elapsedMs = 0L
+        deadlines += sessionStartMs + elapsedMs
+        for (delayMs in tokenDelaysMs) {
+            elapsedMs += delayMs
+            deadlines += sessionStartMs + elapsedMs
+        }
+        return deadlines
     }
 
     /** Effective reading speed honesty check (F11 Training). */

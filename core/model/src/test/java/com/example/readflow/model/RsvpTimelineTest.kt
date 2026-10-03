@@ -247,10 +247,10 @@ class RsvpTimelineTest {
     fun `deadlines are absolute sums from session start - drift cannot accumulate`() {
         val delays = listOf(100L, 200L, 300L)
         val start = 1_000L
-        assertEquals(1_000L, RsvpTimeline.deadlineMs(delays, 0, start))
-        assertEquals(1_100L, RsvpTimeline.deadlineMs(delays, 1, start))
-        assertEquals(1_300L, RsvpTimeline.deadlineMs(delays, 2, start))
-        assertEquals(1_600L, RsvpTimeline.deadlineMs(delays, 3, start))
+        assertEquals(
+            listOf(1_000L, 1_100L, 1_300L, 1_600L),
+            RsvpTimeline.deadlineSchedule(delays, start),
+        )
     }
 
     @Test
