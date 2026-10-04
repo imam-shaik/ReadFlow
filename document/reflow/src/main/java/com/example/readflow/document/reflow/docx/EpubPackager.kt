@@ -1,5 +1,6 @@
 package com.example.readflow.document.reflow.docx
 
+import com.example.readflow.document.ConversionStage
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipOutputStream
@@ -276,6 +277,11 @@ class EpubPackager private constructor(
          * counter (RP-069). [bookId] becomes the package identifier (RP-098) —
          * the caller passes the book row's id, never a derived guess. Thrown
          * AppExceptions pass through (N10).
+         *
+         * RP-086: [onProgress] is told when each of this method's three real
+         * steps starts — reading the media list, parsing, writing — so the
+         * caller can put a bar on a conversion that otherwise looks frozen.
+         * It is called on the converting thread, never on the main one.
          */
         fun convertTo(
             target: File,
@@ -288,8 +294,11 @@ class EpubPackager private constructor(
             footnotesXml: InputStream? = null,
             mediaSource: File? = null,
             runningTotal: LongArray = LongArray(1),
+            onProgress: (ConversionStage) -> Unit = {},
         ) {
+            onProgress(ConversionStage.READING)
             val available = mediaSource?.let { availableMedia(it) }.orEmpty()
+            onProgress(ConversionStage.CONVERTING)
             val output = DocxConverter(
                 documentXml,
                 numberingXml,
@@ -298,6 +307,7 @@ class EpubPackager private constructor(
                 footnotesXml,
                 imageExists = { it in available },
             ).convert()
+            onProgress(ConversionStage.WRITING)
             EpubPackager(
                 title,
                 bookId,

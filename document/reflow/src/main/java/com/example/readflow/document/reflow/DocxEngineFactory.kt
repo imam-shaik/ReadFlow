@@ -1,6 +1,7 @@
 package com.example.readflow.document.reflow
 
 import android.content.Context
+import com.example.readflow.document.ConversionStage
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.model.AppError
@@ -32,6 +33,22 @@ class DocxEngineFactory(
 ) : DocumentEngineFactory {
 
     override suspend fun open(book: Book, password: String?): Result<DocumentSession> =
+        open(book, password, onProgress = {})
+
+    /**
+     * RP-086 (spec F5 AC): the conversion runs off the main thread **with
+     * progress**. [onProgress] is called on the converting thread with each
+     * [ConversionStage] as it starts — `OPENING` and `DONE` from here, the
+     * three middle stages from [EpubPackager.convertTo].
+     *
+     * The bare [open] above delegates with a no-op listener, so nothing that
+     * does not care about progress pays for it.
+     */
+    suspend fun open(
+        book: Book,
+        password: String?,
+        onProgress: (ConversionStage) -> Unit,
+    ): Result<DocumentSession> =
         withContext(Dispatchers.IO) {
             runCatching {
                 if (book.format == com.example.readflow.model.BookFormat.DOC) {
@@ -42,7 +59,7 @@ class DocxEngineFactory(
 
                 val converted = convertedFile(book.id)
                 if (!converted.exists() || cachedVersion(converted) != CONVERTER_VERSION) {
-                    convertTo(stored, converted, book.title, book.id)
+                    convertTo(stored, converted, book.title, book.id, onProgress)
                 }
 
                 val epubBook = book.copy(storedPath = converted.absolutePath)
@@ -84,7 +101,14 @@ class DocxEngineFactory(
             zip.getInputStream(entry).bufferedReader().use { it.readText().trim() }
         } } }.getOrNull().orEmpty()
 
-    private fun convertTo(stored: File, target: File, title: String, bookId: String) {
+    private fun convertTo(
+        stored: File,
+        target: File,
+        title: String,
+        bookId: String,
+        onProgress: (ConversionStage) -> Unit,
+    ) {
+        onProgress(ConversionStage.OPENING)
         val safe = SafeZipReader(stored)
         val zip = safe.open()
         try {
@@ -120,6 +144,7 @@ class DocxEngineFactory(
                             footnotes,
                             stored,
                             runningTotal,
+                            onProgress = onProgress,
                         )
                     } finally {
                         numbering?.close()
@@ -134,6 +159,9 @@ class DocxEngineFactory(
                         throw AppError.Io(context.getString(R.string.docx_convert_cache_failed))
                     }
                 }
+                // RP-086: only a published cache counts as done, so a pass that
+                // dies before the rename never reports 100%.
+                onProgress(ConversionStage.DONE)
             } finally {
                 tmp.delete()
             }
