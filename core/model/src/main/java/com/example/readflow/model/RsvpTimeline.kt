@@ -23,10 +23,32 @@ object RsvpTimeline {
     const val MAX_DELAY_MS = 2500L
 
     /**
-     * §6.1 punctuation-pause strength — the exposed setting
+     * A§6.1 punctuation-pause strength — the exposed setting
      * "Punctuation pauses: Off / Light / Normal / Strong".
      */
-    enum class PauseSetting { OFF, LIGHT, NORMAL, STRONG }
+    enum class PauseSetting {
+        OFF, LIGHT, NORMAL, STRONG;
+
+        companion object {
+            /**
+             * RP-050: the strength is *stored* as a string (DataStore key
+             * `speed_punctuation_pauses`, and backups may carry any spelling),
+             * so this is where it becomes typed before playback uses it.
+             * Case-insensitive and locale-invariant; `NONE` is the legacy
+             * [SpeedTiming.PauseLevel] word for "no pauses" and maps to [OFF].
+             * Everything else — null, blank, legacy SHORT/LONG, garbage —
+             * returns [NORMAL], the spec default, so a bad value can never
+             * silently mute or amplify the pauses.
+             */
+            fun from(raw: String?): PauseSetting = when (raw?.trim()?.uppercase()) {
+                "OFF", "NONE" -> OFF
+                "LIGHT" -> LIGHT
+                "NORMAL" -> NORMAL
+                "STRONG" -> STRONG
+                else -> NORMAL
+            }
+        }
+    }
 
     /** §6.1 factors (named, rule 13): `, ; :` · `. ! ? …` · paragraph · quote/paren. */
     const val PUNCT_CLAUSE_FACTOR = 1.4f

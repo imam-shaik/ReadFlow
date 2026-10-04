@@ -100,6 +100,24 @@ class RsvpTimelineTest {
     }
 
     @Test
+    fun `stored pause setting parses to the typed enum with NORMAL as the fallback`() {
+        // RP-050: the DataStore holds the spec's "Off/Light/Normal/Strong" as a
+        // string; playback must receive the typed value, never a guess.
+        assertEquals(RsvpTimeline.PauseSetting.OFF, RsvpTimeline.PauseSetting.from("OFF"))
+        assertEquals(RsvpTimeline.PauseSetting.LIGHT, RsvpTimeline.PauseSetting.from("light"))
+        assertEquals(RsvpTimeline.PauseSetting.NORMAL, RsvpTimeline.PauseSetting.from("NORMAL"))
+        assertEquals(RsvpTimeline.PauseSetting.STRONG, RsvpTimeline.PauseSetting.from("STRONG"))
+        // "NONE" is the legacy PauseLevel spelling of "no pauses" (SpeedTiming).
+        assertEquals(RsvpTimeline.PauseSetting.OFF, RsvpTimeline.PauseSetting.from("NONE"))
+        // Anything else — legacy SHORT/LONG, a null key, garbage — keeps the
+        // spec default instead of silently muting or amplifying the pauses.
+        assertEquals(RsvpTimeline.PauseSetting.NORMAL, RsvpTimeline.PauseSetting.from("SHORT"))
+        assertEquals(RsvpTimeline.PauseSetting.NORMAL, RsvpTimeline.PauseSetting.from("LONG"))
+        assertEquals(RsvpTimeline.PauseSetting.NORMAL, RsvpTimeline.PauseSetting.from(null))
+        assertEquals(RsvpTimeline.PauseSetting.NORMAL, RsvpTimeline.PauseSetting.from("garbage"))
+    }
+
+    @Test
     fun `chunk delay scales the base with the word count`() {
         val chunk = listOf("incomparable", "matters")
         // base = 60000/250 × 2 = 480, longest word 12 → ×1.2, last token has no mark.

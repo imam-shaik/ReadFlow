@@ -80,7 +80,13 @@ data class SpeedUiState(
     val index: Int = 0,
     val playing: Boolean = false,
     val wpm: Int = RsvpTimeline.DEFAULT_WPM,
-    val pauses: SpeedTiming.PauseLevel = SpeedTiming.PauseLevel.NORMAL,
+    /**
+     * RP-050 (F11 §6.1): the stored "Punctuation pauses" strength driving the
+     * deadline scheduler — Off/Light/Normal/Strong, filled from settings when
+     * the window loads (the old `pauses: SpeedTiming.PauseLevel` was never
+     * read, so the setting never reached playback).
+     */
+    val pauseSetting: RsvpTimeline.PauseSetting = RsvpTimeline.PauseSetting.NORMAL,
     val message: String? = null,
     val done: Boolean = false,
     /** F11.1 grouping: tokens shown per display step (1–5). */
@@ -249,7 +255,16 @@ class SpeedViewModel @Inject constructor(
             _state.update { it.copy(loading = true, message = null) }
             val settings = settingsRepository.settings.first()
             val baseWpm = RsvpTimeline.clampWpm(settings.speedDefaultWpm)
-            _state.update { it.copy(wpm = baseWpm, appearance = settings.toSpeedAppearance()) }
+            _state.update {
+                it.copy(
+                    wpm = baseWpm,
+                    appearance = settings.toSpeedAppearance(),
+                    // RP-050: the stored strength reaches the scheduler through
+                    // this state — RsvpTimeline.PauseSetting.from tolerates any
+                    // spelling a backup may have carried.
+                    pauseSetting = RsvpTimeline.PauseSetting.from(settings.speedPunctuationPauses),
+                )
+            }
 
             val book = bookRepository.get(bookId)
             if (book == null) {
@@ -390,7 +405,10 @@ class SpeedViewModel @Inject constructor(
             // chunk table below belong to the window the cursor is in.
             var words = _state.value.words
             val grouping = RsvpTimeline.chunkSize(_state.value.grouping)
-            // RP-118 (F11.4): the chunk each cursor position falls in comes
+            // RP-050 (F11 §6.1): the stored strength, taken once per run like
+            // the grouping — Off adds no pause, Strong stretches the marks.
+            val pauseSetting = _state.value.pauseSetting
+            // RP-118 (F11.2): the chunk each cursor position falls in comes
             // from the pure, boundary-aware grouping, so a chunk stops at a
             // sentence, clause or paragraph instead of running through it.
             // [tokens] and [words] are set together when the window loads.
@@ -434,7 +452,7 @@ class SpeedViewModel @Inject constructor(
                         warmup = warmupActive,
                     )
                 }
-                scheduledMs += RsvpTimeline.chunkDelayMs(chunk, effectiveWpm)
+                scheduledMs += RsvpTimeline.chunkDelayMs(chunk, effectiveWpm, pauseSetting)
                 val remaining = anchorMs + scheduledMs - System.nanoTime() / NANOS_PER_MS
                 if (remaining > 0) delay(remaining)
                 step = chunkEnd
