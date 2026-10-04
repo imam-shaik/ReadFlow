@@ -12,6 +12,8 @@ import java.util.zip.ZipOutputStream
  */
 class EpubPackager private constructor(
     private val title: String,
+    /** RP-098: the book's own id — the OPF identifier, never a title hash. */
+    private val bookId: String,
     private val xhtmlBody: String,
     private val headings: List<DocxConverter.Heading>,
     private val images: List<DocxConverter.ImageRef>,
@@ -23,7 +25,7 @@ class EpubPackager private constructor(
     private fun buildEntries(pictures: List<DocxConverter.ImageRef>): List<Pair<String, String>> {
         val chapter = buildChapter(title, xhtmlBody)
         val nav = buildNav(headings)
-        val opf = buildOpf(title, pictures)
+        val opf = buildOpf(pictures)
         val entries = mutableListOf(MIMETYPE to MIMETYPE_CONTENT)
         entries += CONTAINER_PATH to CONTAINER_XML
         entries += CONVERTER_MARKER_PATH to CONVERTER_VERSION
@@ -163,14 +165,21 @@ class EpubPackager private constructor(
         val children = mutableListOf<NavNode>()
     }
 
-    private fun buildOpf(title: String, pictures: List<DocxConverter.ImageRef>): String = """
+    /**
+     * RP-098: `<dc:identifier>` is [bookId] — the book row's primary key, a UUID
+     * in production — not `title.hashCode()`, which collided for equal titles
+     * and changed whenever the document was renamed, so two different books
+     * could claim the same publication identity. `dcterms:modified` is the real
+     * conversion time instead of a frozen `2026-01-01` that never moved.
+     */
+    private fun buildOpf(pictures: List<DocxConverter.ImageRef>): String = """
         |<?xml version="1.0" encoding="utf-8"?>
         |<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
         |  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-        |    <dc:identifier id="bookid">urn:uuid:readflow-docx-${title.hashCode()}</dc:identifier>
+        |    <dc:identifier id="bookid">${escape(bookId)}</dc:identifier>
         |    <dc:title>${escape(title)}</dc:title>
         |    <dc:language>und</dc:language>
-        |    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+        |    <meta property="dcterms:modified">${modifiedStamp(System.currentTimeMillis())}</meta>
         |  </metadata>
         |  <manifest>
         |    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -225,8 +234,24 @@ class EpubPackager private constructor(
          * keep showing a document full of holes. Version 4 resolves headings
          * through styles.xml, adds endnotes, sub/sup and section breaks
          * (RP-085) — a v3 cache would keep a localized document's empty TOC.
+         * Version 5 identifies the package by `bookId` and stamps the real
+         * conversion time (RP-098) — a v4 cache keeps a title-hash identity
+         * and a frozen date forever.
          */
-        const val CONVERTER_VERSION = "4"
+        const val CONVERTER_VERSION = "5"
+
+        /**
+         * RP-098: `dcterms:modified` shape, per EPUB 3 —
+         * `YYYY-MM-DDTHH:mm:ssZ`, always UTC.
+         */
+        const val MODIFIED_PATTERN = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+
+        /** RP-098: [epochMillis] in the EPUB-mandated UTC form. */
+        internal fun modifiedStamp(epochMillis: Long): String =
+            java.time.format.DateTimeFormatter
+                .ofPattern(MODIFIED_PATTERN, java.util.Locale.ROOT)
+                .withZone(java.time.ZoneOffset.UTC)
+                .format(java.time.Instant.ofEpochMilli(epochMillis))
 
         /** Every converted part lives beside the chapter, so `<img src>` resolves. */
         const val OEBPS_PREFIX = "OEBPS/"
@@ -248,11 +273,14 @@ class EpubPackager private constructor(
          * [relationshipsXml], [stylesXml] and [footnotesXml]) and writes a
          * complete EPUB 3 to [target], carrying every picture out of
          * [mediaSource] (RP-084). [runningTotal] is the conversion's shared byte
-         * counter (RP-069). Thrown AppExceptions pass through (N10).
+         * counter (RP-069). [bookId] becomes the package identifier (RP-098) —
+         * the caller passes the book row's id, never a derived guess. Thrown
+         * AppExceptions pass through (N10).
          */
         fun convertTo(
             target: File,
             title: String,
+            bookId: String,
             documentXml: InputStream,
             numberingXml: InputStream? = null,
             relationshipsXml: InputStream? = null,
@@ -272,6 +300,7 @@ class EpubPackager private constructor(
             ).convert()
             EpubPackager(
                 title,
+                bookId,
                 output.xhtmlBody,
                 output.headings,
                 output.images,

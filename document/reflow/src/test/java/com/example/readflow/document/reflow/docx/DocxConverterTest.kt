@@ -378,16 +378,60 @@ class DocxConverterTest {
         assertTrue(names.contains(EpubPackager.CONVERTER_MARKER_PATH))
     }
 
+    // ---- RP-098: package identity + dcterms:modified -------------------------
+
+    @Test
+    fun `the package identifier is the book id, not a title hash`() {
+        val opf = packageEpub(bookId = "book-42").getValue(EpubPackager.OPF_PATH)
+        assertTrue(
+            "identifier must carry the book id",
+            opf.contains("<dc:identifier id=\"bookid\">book-42</dc:identifier>"),
+        )
+        // Two books that share a title still get distinct identities: the old
+        // `title.hashCode()` derived the same one for both.
+        val other = packageEpub(bookId = "book-43").getValue(EpubPackager.OPF_PATH)
+        assertTrue(
+            "equal titles must not collide on identity",
+            other.contains("<dc:identifier id=\"bookid\">book-43</dc:identifier>"),
+        )
+    }
+
+    @Test
+    fun `dcterms modified is a real UTC stamp, not the frozen build date`() {
+        val opf = packageEpub().getValue(EpubPackager.OPF_PATH)
+        val found = DCTERMS_MODIFIED.find(opf) ?: throw AssertionError("opf must declare dcterms:modified")
+        val stamp = found.groupValues[1]
+        assertFalse(
+            "the hardcoded 2026-01-01 must be gone",
+            stamp.startsWith("2026-01-01"),
+        )
+        assertTrue(
+            "EPUB 3 requires YYYY-MM-DDTHH:mm:ssZ in UTC, was $stamp",
+            UTC_STAMP.matches(stamp),
+        )
+    }
+
+    @Test
+    fun `the modified stamp formats epoch millis in the EPUB shape`() {
+        assertEquals("1970-01-01T00:00:00Z", EpubPackager.modifiedStamp(0L))
+        assertEquals(
+            "2026-10-03T10:20:30Z",
+            EpubPackager.modifiedStamp(java.time.Instant.parse("2026-10-03T10:20:30Z").toEpochMilli()),
+        )
+    }
+
     /** Converts + packages to a temp EPUB the caller owns (deletes). */
     private fun packageEpubFile(
         document: String = documentXml,
         numbering: String? = numberingXml,
         title: String = "Test book",
+        bookId: String = "test-book",
     ): java.io.File {
         val target = java.io.File.createTempFile("converted", ".epub")
         EpubPackager.convertTo(
             target,
             title,
+            bookId,
             ByteArrayInputStream(document.toByteArray()),
             numbering?.let { ByteArrayInputStream(it.toByteArray()) },
         )
@@ -399,8 +443,9 @@ class DocxConverterTest {
         document: String = documentXml,
         numbering: String? = numberingXml,
         title: String = "Test book",
+        bookId: String = "test-book",
     ): Map<String, String> {
-        val target = packageEpubFile(document, numbering, title)
+        val target = packageEpubFile(document, numbering, title, bookId)
         try {
             return readZipText(target)
         } finally {
@@ -432,5 +477,12 @@ class DocxConverterTest {
             }
         }
         return out
+    }
+
+    private companion object {
+        /** RP-098: the `dcterms:modified` declaration and EPUB's UTC shape. */
+        val DCTERMS_MODIFIED =
+            Regex("<meta property=\"dcterms:modified\">([^<]+)</meta>")
+        val UTC_STAMP = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z""")
     }
 }

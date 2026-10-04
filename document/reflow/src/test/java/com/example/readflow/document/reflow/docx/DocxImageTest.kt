@@ -298,7 +298,7 @@ class DocxImageTest {
         val target = File.createTempFile("converted", ".epub")
         try {
             documentStreamOf(source).use { document ->
-                EpubPackager.convertTo(target, "No relationships", document)
+                EpubPackager.convertTo(target, "No relationships", "no-relationships", document)
             }
             val entries = readZip(target)
             assertFalse(entries.containsKey("OEBPS/media/image1.png"))
@@ -317,6 +317,7 @@ class DocxImageTest {
                 EpubPackager.convertTo(
                     target,
                     "Picture book",
+                    "picture-book",
                     document,
                     null,
                     relationships,

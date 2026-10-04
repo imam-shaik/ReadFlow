@@ -59,6 +59,7 @@ class ReflowFragmentLifecycleTest {
         EpubPackager.convertTo(
             file,
             "Fragment lifecycle",
+            "fragment-lifecycle",
             ByteArrayInputStream(documentXml.toByteArray()),
             null,
         )
@@ -138,7 +139,6 @@ class ReflowFragmentLifecycleTest {
     }
 
     @Test
-    @Test
     fun `closing the session drops the navigator it attached`() {
         host.install(activity, CONTAINER_ID)
         assertTrue(
@@ -155,6 +155,7 @@ class ReflowFragmentLifecycleTest {
         )
     }
 
+    @Test
     fun `closing the session drops a handoff that never landed`() {
         host.install(activity, CONTAINER_ID)
         // `install` consumed the handoff; publish it again the way an install that

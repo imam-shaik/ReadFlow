@@ -37,6 +37,7 @@ class ReflowTextWindowTest {
         EpubPackager.convertTo(
             file,
             "Window continuity",
+            "window-continuity",
             ByteArrayInputStream(documentXml.toByteArray()),
             null,
         )

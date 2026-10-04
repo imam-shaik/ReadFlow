@@ -147,6 +147,7 @@ class ReflowOpenErrorTest {
         EpubPackager.convertTo(
             file,
             "Open errors",
+            "open-errors",
             ByteArrayInputStream(minimalDocumentXml.toByteArray()),
             null,
         )

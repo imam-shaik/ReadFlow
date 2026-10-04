@@ -40,6 +40,7 @@ class ReflowLocationAfterTokensTest {
         EpubPackager.convertTo(
             file,
             "Token mapping",
+            "token-mapping",
             ByteArrayInputStream(documentXml.toByteArray()),
             null,
         )

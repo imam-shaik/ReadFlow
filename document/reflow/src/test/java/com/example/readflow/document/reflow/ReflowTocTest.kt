@@ -36,6 +36,7 @@ class ReflowTocTest {
         EpubPackager.convertTo(
             file,
             "Nested toc",
+            "nested-toc",
             ByteArrayInputStream(nestedDocumentXml.toByteArray()),
             null,
         )

@@ -42,7 +42,7 @@ class DocxEngineFactory(
 
                 val converted = convertedFile(book.id)
                 if (!converted.exists() || cachedVersion(converted) != CONVERTER_VERSION) {
-                    convertTo(stored, converted, book.title)
+                    convertTo(stored, converted, book.title, book.id)
                 }
 
                 val epubBook = book.copy(storedPath = converted.absolutePath)
@@ -72,7 +72,7 @@ class DocxEngineFactory(
             zip.getInputStream(entry).bufferedReader().use { it.readText().trim() }
         } } }.getOrNull().orEmpty()
 
-    private fun convertTo(stored: File, target: File, title: String) {
+    private fun convertTo(stored: File, target: File, title: String, bookId: String) {
         val safe = SafeZipReader(stored)
         val zip = safe.open()
         try {
@@ -100,6 +100,7 @@ class DocxEngineFactory(
                         EpubPackager.convertTo(
                             tmp,
                             title,
+                            bookId,
                             doc,
                             numbering,
                             relationships,
