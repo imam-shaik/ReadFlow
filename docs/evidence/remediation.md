@@ -2952,6 +2952,52 @@ the bulk). `.\gradlew.bat assembleDebug :document:api:testDebugUnitTest
 it does not measure `WebView` destruction on a device — that is part of the
 manual performance pass.
 
+### RP-081 — static `pendingSession` never cleared — DONE 2026-10-03
+
+**Finding.** `ReflowReaderFragment.pendingSession` is a `@Volatile`,
+**process-wide** static: `ReflowReaderFragmentHost.attach()` publishes the live
+`EpubSession` (and its `Publication`, and through it the `host` and the file)
+into it, and only `onViewCreated` ever clears it. Anything that stops between
+those two points — a transaction that throws, or one that is **silently dropped**
+because the manager is already destroyed (`execSingleAction` returns without
+executing when `allowStateLoss && mDestroyed`) — left the static holding a closed
+session for the rest of the process. `install()` also set `installed = true` /
+`container = …` unconditionally, so it could report an install that was never
+made, and a configuration-change restore would read the stale static as a live
+session (`onCreate` takes the `pending != null` branch instead of the documented
+dummy-factory path).
+
+**Fix.** `clearHandoff()` drops the static **only when it belongs to this
+session** (`===` — another session's handoff is not ours to clear). It runs from
+the one path that always executes on teardown, `uninstall()` (hence `close()`),
+and from `discardInstall()`, which `install()` calls on an exception (rethrow
+after clearing) and when the wrapper did not land (checked with
+`findFragmentByTag` after the commit — "committed" is not "landed"). `installed`,
+`container` and `installedIn` are reset in the same place, so a failed install
+can never report success.
+
+**Test evidence.** Three new cases in `ReflowFragmentLifecycleTest` (now 7):
+`closing the session drops a handoff that never landed` (publish the static by
+hand, `close()`, assert null), `closing one session leaves another session's
+handoff alone` (a second `EpubSession`'s payload must survive), and
+`an install that cannot land reports nothing and keeps no handoff` (install into
+a container id no view carries → `isInstalled == false`, `installedContainerId`
+null, static null).
+
+**Mutation.** Made `clearHandoff()` a no-op (RP-080's fix left intact) → **2
+failed**: `expected null, but was: …PendingSession@…` on both the close test and
+the failed-install test; reverted → green.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` →
+BUILD SUCCESSFUL (**43/43**, +3). `.\gradlew.bat assembleDebug
+:document:api:testDebugUnitTest :document:reflow:testDebugUnitTest
+:document:api:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m
+20s. Commit `e37d4a8`.
+
+**Known gap.** The failure injection relies on an unknown container id; whether
+the fragment manager throws or drops is not asserted, only the resulting
+contract — the test message reports which happened.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
