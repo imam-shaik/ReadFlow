@@ -55,16 +55,34 @@ class ReminderEngineTest {
         )
     }
 
+    /**
+     * RP-057: a slot that is *exactly now* is due now, not a week late.
+     * `ReminderScheduler` runs this on boot-repair/restore/after a fire, and the
+     * convenience overload truncates to whole minutes — so `diff == 0` used to
+     * be skipped by `isAfter`, pushing an unfired slot to the next matching day.
+     * `shouldFire`'s `lastFiredAt` guard still stops a second post that day.
+     */
     @Test
-    fun sameDayButExactlyNow_staysPositive() {
+    fun sameDayButExactlyNow_isDueNow() {
         val minutes = ReminderEngine.minutesUntilNext(
             today = monday,
             nowMinutesOfDay = 20 * 60,
             timeMinutesOfDay = 20 * 60,
             daysMask = everyDay,
         )
-        assertTrue(minutes > 0)
-        assertEquals(ReminderEngine.MINUTES_PER_DAY.toLong(), minutes)
+        assertEquals(1L, minutes)
+    }
+
+    /** RP-057: a slot strictly in the past still rolls to the next matching day. */
+    @Test
+    fun sameDayPassedByAMinute_stillRollsToTomorrow() {
+        val minutes = ReminderEngine.minutesUntilNext(
+            today = monday,
+            nowMinutesOfDay = 20 * 60 + 1, // 20:01 — the slot is gone
+            timeMinutesOfDay = 20 * 60,
+            daysMask = everyDay,
+        )
+        assertEquals(ReminderEngine.MINUTES_PER_DAY - 1L, minutes) // 23h59m
     }
 
     // ---- RP-037: real elapsed time across a DST transition -----------------
@@ -75,10 +93,13 @@ class ReminderEngineTest {
     @Test
     fun minutesUntilNext_springForwardDayIs23HoursNot24() {
         val minutes = ReminderEngine.minutesUntilNext(
-            today = LocalDate.of(2026, 3, 7),
+            today = LocalDate.of(2026, 3, 7), // Saturday
             nowMinutesOfDay = 20 * 60,
             timeMinutesOfDay = 20 * 60,
-            daysMask = everyDay,
+            // Sunday only (bit 6), so today's slot is not a match and the scan
+            // lands on the DST day itself — RP-057 made "exactly now" due, so
+            // the old every-day mask would answer "1" instead of measuring the day.
+            daysMask = 0b0100_0000,
             zone = newYork,
         )
         assertEquals(
@@ -92,10 +113,10 @@ class ReminderEngineTest {
     @Test
     fun minutesUntilNext_fallBackDayIs25HoursNot24() {
         val minutes = ReminderEngine.minutesUntilNext(
-            today = LocalDate.of(2026, 10, 31),
+            today = LocalDate.of(2026, 10, 31), // Saturday
             nowMinutesOfDay = 20 * 60,
             timeMinutesOfDay = 20 * 60,
-            daysMask = everyDay,
+            daysMask = 0b0100_0000, // Sunday only — see the spring-forward test
             zone = newYork,
         )
         assertEquals(25 * 60L, minutes)
@@ -128,12 +149,14 @@ class ReminderEngineTest {
 
     @Test
     fun minutesUntilNextEveryNDays_springForwardCountsRealElapsedMinutes() {
-        // N = 1 aligns every day, so the slot rolls from Sat 20:00 to Sun 20:00.
+        // N = 2: today (epoch day 20519) is unaligned, so the scan lands on the
+        // spring-forward day (20520, aligned) and measures Sat 20:00 → Sun 20:00.
+        // N = 1 aligns today too, which since RP-057 answers "due now" (1).
         val minutes = ReminderEngine.minutesUntilNextEveryNDays(
             today = LocalDate.of(2026, 3, 7),
             nowMinutesOfDay = 20 * 60,
             timeMinutesOfDay = 20 * 60,
-            everyNDays = 1,
+            everyNDays = 2,
             zone = newYork,
         )
         assertEquals(23 * 60L, minutes)
@@ -274,6 +297,19 @@ class ReminderEngineTest {
             everyNDays = 3,
         )
         assertEquals(3 * ReminderEngine.MINUTES_PER_DAY - 60L, minutes)
+    }
+
+    /** RP-057: same contract on the every-N-days path — diff 0 is due now. */
+    @Test
+    fun minutesUntilNextEveryNDays_alignedTodayExactlyNow_isDueNow() {
+        val today = alignedFor(3)
+        val minutes = ReminderEngine.minutesUntilNextEveryNDays(
+            today = today,
+            nowMinutesOfDay = 20 * 60,
+            timeMinutesOfDay = 20 * 60,
+            everyNDays = 3,
+        )
+        assertEquals(1L, minutes)
     }
 
     @Test

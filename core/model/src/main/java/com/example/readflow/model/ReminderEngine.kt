@@ -43,7 +43,12 @@ object ReminderEngine {
 
     /**
      * Minutes from now until the next firing time, scanning [SCAN_DAYS] days ahead.
-     * Always positive — a passed time today rolls to the next matching weekday.
+     * Always positive — a passed time today rolls to the next matching weekday,
+     * and a slot that is **exactly now** is due now: RP-057 — a `diff == 0`
+     * must not be skipped, or a reminder scheduled in its own slot minute would
+     * be pushed to the next matching day (a week late). The answer is at least
+     * one minute, so WorkManager re-checks immediately and `shouldFire`'s
+     * `lastFiredAt` guard decides whether anything is posted.
      *
      * The clock is injected as [nowMs] so callers read it exactly once (a
      * separate `LocalDate.now()` and `LocalTime.now()` can straddle midnight),
@@ -64,7 +69,7 @@ object ReminderEngine {
         repeat(SCAN_DAYS) {
             if (GoalEngine.dayMatches(daysMask, cursor)) {
                 val occurrence = cursor.atTime(slot).atZone(zone).toInstant()
-                if (occurrence.isAfter(now)) {
+                if (!occurrence.isBefore(now)) {
                     return maxOf(Duration.between(now, occurrence).toMinutes(), 1L)
                 }
             }
@@ -150,6 +155,8 @@ object ReminderEngine {
      * Null or N < [EVERY_N_DAYS_MIN] returns [FALLBACK_DELAY_MINUTES].
      *
      * RP-037: the delay is real elapsed time in [zone], like the mask path.
+     * RP-057: an aligned slot that is exactly now is due now (delay of one
+     * minute) instead of being skipped to the next aligned day.
      */
     fun minutesUntilNextEveryNDays(
         nowMs: Long,
@@ -164,7 +171,7 @@ object ReminderEngine {
         repeat(everyNDays + 1) {
             if (isEveryNDaysOccurrence(cursor, everyNDays)) {
                 val occurrence = cursor.atTime(slot).atZone(zone).toInstant()
-                if (occurrence.isAfter(now)) {
+                if (!occurrence.isBefore(now)) {
                     return maxOf(Duration.between(now, occurrence).toMinutes(), 1L)
                 }
             }
