@@ -2473,6 +2473,51 @@ value user-configurable needs a settings entry (Wave F) **and** the reader's
 activity-report cadence to follow it (it must stay ≤ the timeout), which is
 why this row stops at the ledger.
 
+### RP-064 — `StatsEngine.goalMet` page semantics ambiguous — DONE 2026-10-03
+
+**Finding.** `StatsEngine.merge(addPages)` fed `DailyStat.pages`, which
+`SessionRecorder` fills from `pagesSinceFlush` — and `ReaderViewModel.kt:1349`
+calls `pageAdvanced()` on **every** navigation (the `forward` flag at :1343
+only feeds `uniqueTracker.onPageShown`, not the advance counter). So the day
+bucket counts navigations, not unique pages, while F10 words its reading-day
+rule "≥ 5 **unique** pages … (prevents flip-through inflation)". Meanwhile the
+unique measure exists only per session (`SessionEntity.uniquePagesRead`,
+surfaced by `observeBookTotals` as `SUM(uniquePagesRead) AS pages`), and the
+verdict is *re-derived* from `DailyStat.pages` in three read-side places
+(`GoalsViewModel:85,151`, `GoalDetailViewModel:80`) — a stored-fix alone would
+leave streaks and pace judging advances. The parameter name `addPages` hid all
+of that.
+
+**Fix (option 1 of ADR-009).** Rename `StatsEngine.merge(addPages)` →
+`addAdvancedPages` (and the private `SessionRecorder.upsertDayLocked` param +
+its two named call sites); KDoc the full contract on `merge` (bucket = advances
+(F6), `goalMet` judges them, unique pages are session-level, F10 deviation
+stated) and on `GoalEngine.qualifies(pages)`; **`docs/decisions/ADR-009-day-pages-are-advances.md`**
+records the deviation, the two rejected options (flush-time unique aggregation —
+half fix; `daily_stats.uniquePages` schema change — Wave A) and the conformance
+path. No behaviour change, no schema change.
+
+**Test evidence (red first).** Two new tests in `StatsEngineTest`
+(`merge_pagesAreAdvances_andGoalMetJudgesThatCount`,
+`merge_goalMetIsQualifiesOfTheStoredDay`) plus the rename of 4 existing named
+args. Red: `StatsEngineTest.kt:15/51/62/87 … No parameter with name
+'addAdvancedPages' found` / `No value passed for parameter 'addPages'`
+(core:model). Pin: one page navigated five times → `pages == 5` and
+`goalMet == true` (nobody can read that as spec conformance), and
+`goalMet == GoalEngine.qualifies(activeMs, pages, …)` for the stored day.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **265 / 0** (+2);
+`:core:data:testDebugUnitTest` → **140 / 0**; `:app:assembleDebug`
+`:app:lintDebug` → EXIT 0. Commit `071fa4c`.
+
+**Known gaps.** The advance-based verdict *is* the F10 deviation: flipping
+across five pages meets the day bar, and `ReminderWorker`/goal detail read that
+stored verdict. Conformance needs `daily_stats.uniquePages` (write-side fold of
+session uniques + the three read-side call sites) with a Room migration and
+backfill — data-layer work recorded in ADR-009, not smuggled into this row.
+Dashboard day totals stay advance-based while per-book totals stay unique-based;
+each is now named where it is computed.
+
 
 
 ---
