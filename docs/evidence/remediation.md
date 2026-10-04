@@ -4740,3 +4740,80 @@ emission is always real stored values rather than the `AppSettings()`
 initial. A first flaky run of the new settings test (fire-and-forget
 setter vs. immediate read) was fixed with the file's established
 `flow.first { predicate }` idiom before GREEN.
+---
+## RP-126 - Bookmarks store `p12` keys as labels | Chapter auto-label (F9.8) | label test
+
+**Status:** DONE 2026-10-03.
+
+**Finding:** Both bookmark writers stored the engine anchor key as the
+human-readable label - `ReaderViewModel.toggleBookmark` (`label = key`,
+`p12` for PDF, `r0_43` for reflow) and `SpeedViewModel.bookmarkCurrentWord`
+- and both the top-bar membership check (`bookmarkedAtCurrentLocation`)
+and the toggle matched existing rows by `it.label == key`, so display
+text had been promoted to identity. The p-keys leaked into the bookmarks
+sheet (`ReaderScreen`), the annotation export and the PDF exporter.
+Spec F9.8 (BUILD_PLAN:317) says "auto-label with chapter".
+
+**Fix:** Added the pure `chapterLabelFor(toc, location)` to
+`document/api` (`BookmarkLabels.kt`): PDF picks the deepest outline
+entry whose page is at or before the page (blank enclosing title ->
+null, no fabrication); reflow picks the first titled TOC entry whose
+spine-file href matches the position's href, with fragment/query
+stripped and absolute-vs-relative forms allowed. Identity moved off the
+label onto the stored `anchorJson` in `bookmarkedAtCurrentLocation`,
+`toggleBookmark`, the speedread bookmarked watcher and
+`bookmarkCurrentWord` (speedread keys on anchor + word); labels are now
+`chapterLabelFor(_toc.value, location)` / `chapterLabelFor(s.toc,
+location)`. Existing rows keep their old label text but still match,
+because their `anchorJson` was always stored - disclosure, not
+migration. Dead `anchorKeyOf` removed from both ViewModels;
+`bookmarkKey` became `bookmarkAnchor`.
+
+**Commands + results:**
+- RED: `.\gradlew.bat --continue :document:api:testDebugUnitTest
+  :feature:reader:testDebugUnitTest :feature:speedread:testDebugUnitTest`
+  -> exit 1: `ChapterLabelTest` compile error `Unresolved reference
+  'chapterLabelFor'` (18 sites); reader 49 tests / 3 failed
+  (`epub_bookmarkAnchor_isReflowTyped`,
+  `epub_bookmarkLabel_isTheChapterTitleNotTheProgressionKey`,
+  `pdf_bookmarkLabel_isTheChapterNotThePageKey`); speedread 50 / 1
+  failed (`bookmarkCurrentWord_persistsTheWordWithADecodableAnchor`,
+  expected `Intro`, was `p1`).
+- GREEN: `.\gradlew.bat :document:api:testDebugUnitTest
+  :feature:reader:testDebugUnitTest :feature:speedread:testDebugUnitTest
+  :document:api:lint :feature:reader:lint :feature:speedread:lint
+  :app:assembleDebug` -> exit 0, BUILD SUCCESSFUL in 3m 20s;
+  document/api 10/0, reader 49/0, speedread 50/0 = 109/0.
+- Lint: document/api 0 issues, speedread 0 issues, reader 0 errors /
+  2 warnings, both pre-existing (`PluralsCandidate` `strings.xml:6`,
+  `UseKtx` `ReaderScreen.kt:428`).
+- New/updated tests: `document/api/.../ChapterLabelTest` (10 cases:
+  nested PDF chapters, before-first, empty TOC, blank titles,
+  fragment and absolute-vs-relative hrefs, cross-format
+  non-matches); reader `pdf_bookmarkLabel_isTheChapterNotThePageKey`
+  (label, membership, double-toggle removal),
+  `epub_bookmarkLabel_isTheChapterTitleNotTheProgressionKey`;
+  `epub_bookmarkAnchor_isReflowTyped` now asserts a null label with an
+  empty TOC; `SpeedBookmarkTest`'s fake carries an "Intro" outline.
+- Mutations, each restored after capture: M1 PDF rule `lastOrNull` ->
+  `firstOrNull` -> 1 failure (`pdf_picksTheDeepestChapterAtOrBeforeThe
+  Page`); M2 membership hardcoded `any { false }` -> 1 failure
+  (`pdf_bookmarkLabel_isTheChapterNotThePageKey`); M3 speedread
+  `label = null` -> 1 failure (`bookmarkCurrentWord_persistsTheWordWith
+  ADecodableAnchor`). Post-restore rerun of the three test tasks:
+  109/0 (that build's later `:document:reflow:compileDebugKotlin`
+  failure was the concurrently edited foreign `DocxEngineFactory.kt`
+  from another session, not these modules; the 7-task GREEN gate above
+  ran on identical source). The M1 capture run also hit one transient
+  foreign lock in `:core:data:kspDebugKotlin` from the same concurrent
+  build; the ChapterLabelTest failure itself was unambiguous.
+
+**Known gaps:** EPUB TOC entries carry only the resolved href
+(`ReflowEngine.tocLocation` writes `position = 0`), so inside one
+spine file the label is the earliest titled entry - an approximation,
+stated in the function kdoc rather than invented position precision.
+Bookmarks written before this fix keep their `p12`-style label text
+(displayed as stored; identity still matches their anchor); no
+migration rewrites user rows. Locations with an empty `locatorJson`
+(engine fallback) label as null and share one anchor, exactly as the
+old `r0_0` key did.
