@@ -119,6 +119,13 @@ interface DocumentSession : AutoCloseable {
      * underline or strike — reflow engines honour what Readium 3.3.0 can draw
      * (highlight, underline) and honestly return false otherwise (ADR-006);
      * PDF returns false too, because the app's own overlay draws every style.
+     *
+     * Contract (RP-096): `false` is a **successful** outcome, not a failure —
+     * it means "the engine drew nothing, the caller's overlay owns the mark".
+     * Callers must persist and redraw the decoration exactly the same way on
+     * both results; nothing is rolled back on `false`, and no exception is
+     * thrown for a style the engine cannot draw. The return value exists only
+     * so a caller can tell "rendered by the toolkit" from "rendered by us".
      */
     suspend fun applyHighlight(
         id: String,
