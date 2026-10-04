@@ -99,7 +99,7 @@ class SessionRecorder @Inject constructor(
             session.bookId,
             session.localDate,
             addActiveMs = 0,
-            addPages = 0,
+            addAdvancedPages = 0,
             addWords = 0,
             addSessions = 1,
         )
@@ -211,7 +211,7 @@ class SessionRecorder @Inject constructor(
             session.bookId,
             session.localDate,
             addActiveMs = deltaMs,
-            addPages = pages,
+            addAdvancedPages = pages,
             addWords = words,
             addSessions = 0,
         )
@@ -222,7 +222,7 @@ class SessionRecorder @Inject constructor(
         bookId: String,
         localDate: String,
         addActiveMs: Long,
-        addPages: Int,
+        addAdvancedPages: Int,
         addWords: Int,
         addSessions: Int,
     ) {
@@ -230,11 +230,14 @@ class SessionRecorder @Inject constructor(
         // RP-031: the active goal's own minutes feed the qualify bar — a 7-minute
         // session against a 10-minute goal counts (goalMet = genuine reading done).
         val goalMinutes = goalDao.activeForBookOnce(bookId)?.minutesPerDay
+        // RP-064/ADR-009: the day bucket counts page ADVANCES (this parameter,
+        // fed from pagesSinceFlush); unique pages stay per-session and only
+        // reach the dashboard through SessionDao.observeBookTotals.
         val merged = StatsEngine.merge(
             previous,
             localDate,
             addActiveMs,
-            addPages,
+            addAdvancedPages,
             addWords = addWords,
             addSessions = addSessions,
             goalMinutes = goalMinutes,

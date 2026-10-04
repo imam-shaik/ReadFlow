@@ -9,11 +9,32 @@ import java.time.LocalDate
  */
 object StatsEngine {
 
+    /**
+     * Merges one flush's deltas into the day bucket.
+     *
+     * RP-064 contract — **unique vs advanced**, the ambiguity this parameter
+     * used to hide behind the name `addPages`:
+     *
+     * - [addAdvancedPages] and [DailyStat.pages] are **page advances** (F6):
+     *   every navigation the reader reports, forwards *and* backwards, so a
+     *   page revisited counts again. Words in the bucket derive from the same
+     *   advances (`pages × words-per-page`).
+     * - **Unique pages are not in this bucket at all.** They are a
+     *   session-level measure (`SessionEntity.uniquePagesRead`, WS-13.7 /
+     *   `UniquePages`) and surface only in per-book totals
+     *   (`SessionDao.observeBookTotals` sums them).
+     * - `goalMet` therefore judges the advance count against
+     *   [GoalEngine.qualifies]. F10 words its reading-day rule "≥ 5 **unique**
+     *   pages"; the day verdict is the advance-based approximation, which is
+     *   *at least as permissive* (flipping across five pages reaches it).
+     *   Decided in ADR-009 — a spec-faithful verdict needs a day-level unique
+     *   measure the schema does not store.
+     */
     fun merge(
         previous: DailyStat?,
         localDate: String,
         addActiveMs: Long,
-        addPages: Int,
+        addAdvancedPages: Int,
         addWords: Int,
         addSessions: Int,
         /** RP-031: the active goal's `minutesPerDay` feeding the qualify bar
@@ -30,7 +51,7 @@ object StatsEngine {
             goalMet = false,
         )
         val activeMs = (base.activeMs + addActiveMs).coerceAtLeast(0)
-        val pages = (base.pages + addPages).coerceAtLeast(0)
+        val pages = (base.pages + addAdvancedPages).coerceAtLeast(0)
         val words = (base.words + addWords).coerceAtLeast(0)
         val sessions = (base.sessions + addSessions).coerceAtLeast(0)
         return DailyStat(

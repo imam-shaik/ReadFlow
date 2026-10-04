@@ -12,7 +12,7 @@ class StatsEngineTest {
 
     @Test
     fun merge_startsFromZeroWhenNoPreviousDay() {
-        val merged = StatsEngine.merge(null, day, addActiveMs = 5 * GoalEngine.MS_PER_MINUTE, addPages = 2, addWords = 0, addSessions = 1)
+        val merged = StatsEngine.merge(null, day, addActiveMs = 5 * GoalEngine.MS_PER_MINUTE, addAdvancedPages = 2, addWords = 0, addSessions = 1)
         assertEquals(day, merged.localDate)
         assertEquals(5 * GoalEngine.MS_PER_MINUTE, merged.activeMs)
         assertEquals(2, merged.pages)
@@ -48,7 +48,7 @@ class StatsEngineTest {
             null,
             day,
             addActiveMs = 7 * GoalEngine.MS_PER_MINUTE,
-            addPages = 0,
+            addAdvancedPages = 0,
             addWords = 0,
             addSessions = 1,
             goalMinutes = 10,
@@ -59,7 +59,7 @@ class StatsEngineTest {
             null,
             day,
             addActiveMs = 4 * GoalEngine.MS_PER_MINUTE,
-            addPages = 0,
+            addAdvancedPages = 0,
             addWords = 0,
             addSessions = 1,
             goalMinutes = null,
@@ -67,9 +67,47 @@ class StatsEngineTest {
         assertFalse("4 min with no goal is under the 5-minute default", noGoal.goalMet)
     }
 
+    /**
+     * RP-064 contract (unique vs advanced): the day bucket counts **page
+     * advances** — every navigation, forwards or backwards (F6) — and
+     * `goalMet`'s page leg judges that same number. Unique pages are a
+     * session-level measure (`SessionEntity.uniquePagesRead`, WS-13.7) and are
+     * deliberately not part of this verdict; the consequence is pinned here so
+     * the ambiguity cannot creep back. See ADR-009.
+     */
+    @Test
+    fun merge_pagesAreAdvances_andGoalMetJudgesThatCount() {
+        // One page navigated to five times = five advances.
+        var dayStat: DailyStat? = null
+        repeat(5) {
+            dayStat = StatsEngine.merge(
+                dayStat,
+                day,
+                addActiveMs = 0,
+                addAdvancedPages = 1,
+                addWords = 0,
+                addSessions = 0,
+            )
+        }
+
+        assertEquals("five navigations are five advances", 5, dayStat!!.pages)
+        assertTrue("the page leg reads the advance count", dayStat!!.goalMet)
+    }
+
+    /** The verdict is derived from the stored day totals — nothing else. */
+    @Test
+    fun merge_goalMetIsQualifiesOfTheStoredDay() {
+        val four = StatsEngine.merge(null, day, addActiveMs = 0, addAdvancedPages = 4, addWords = 0, addSessions = 0)
+        val five = StatsEngine.merge(null, day, addActiveMs = 0, addAdvancedPages = 5, addWords = 0, addSessions = 0)
+
+        assertFalse("4 advances are under the 5-page bar", four.goalMet)
+        assertTrue("5 advances reach the bar", five.goalMet)
+        assertEquals(GoalEngine.qualifies(five.activeMs, five.pages, null), five.goalMet)
+    }
+
     @Test
     fun merge_neverGoesNegative() {
-        val merged = StatsEngine.merge(null, day, addActiveMs = -50, addPages = -3, addWords = -1, addSessions = -2)
+        val merged = StatsEngine.merge(null, day, addActiveMs = -50, addAdvancedPages = -3, addWords = -1, addSessions = -2)
         assertEquals(0, merged.activeMs)
         assertEquals(0, merged.pages)
         assertEquals(0, merged.words)

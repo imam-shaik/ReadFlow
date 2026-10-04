@@ -62,6 +62,11 @@ object GoalEngine {
      * active goal's `minutesPerDay`: `null` means there is **no goal or a goal
      * with no minutes target** (RP-062 — both read the same default bar), `0`
      * is an explicit zero-minute target whose bar is zero.
+     *
+     * [pages] is whatever page count the caller's bucket holds: `StatsEngine`
+     * feeds it the day's page **advances** (RP-064 / ADR-009), not unique
+     * pages — so this verdict can be reached by navigating across five pages,
+     * while unique-page counting lives per session (WS-13.7).
      */
     fun qualifies(activeMs: Long, pages: Int, goalMinutes: Int? = null): Boolean {
         val thresholdMinutes = minOf(goalMinutes ?: DEFAULT_QUALIFYING_MINUTES, DEFAULT_QUALIFYING_MINUTES)
