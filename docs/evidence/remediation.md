@@ -4066,3 +4066,23 @@ says `NORMAL`; renaming is a data migration, not a row fix (ADR-008).
 - Both mutations restored; final gate green (211/0, lints clean, BUILD SUCCESSFUL).
 
 **Known gaps:** settings-screen speed appearance lives in the reading-mode settings section, not as its own route (BUILD_PLAN:137); SettingsViewModel has no direct speedAppearance_roundTrips test - round-trip is covered by SettingsBackupTest (encode->decode->DataStore->read) and SpeedAppearanceTest (DataStore->repo->state->layout); ORP colour options cover TEXT/RED/ORANGE/BLUE/GREEN (all >= 3:1 contrast on white and black), no custom picker; build machine disk pressure (0.2 GB free) required clearing the Gradle build cache (regenerates itself) and a zero-byte test-results metadata file left by an interrupted run caused `Unknown type of test metadata` once - cleared `build/test-results`.
+
+---
+
+## RP-123 - exportInFlight bound to capture flag | Separate flags | flag tests
+
+**Status:** DONE 2026-10-03.
+
+**Finding:** `ReaderViewModel.exportAnnotatedPdf` guarded and cleared the CAPTURE flag (`_captureInFlight.compareAndSet` / `_captureInFlight.value = false`), and `ReaderScreen` wired `exportInFlight = viewModel.captureInFlight...`. One flag, two unrelated operations: an export lit the capture spinners (`saving = captureInFlight`) and made capture buttons report saving; a capture in flight made the export silently no-op (guard fails -> return, no message); the `exportInFlight` param on `ReadyReader` was declared but never read, so the export menu item never showed a busy state either.
+
+**Fix:** dedicated `_exportInFlight` StateFlow + public `exportInFlight` on `ReaderViewModel`; `exportAnnotatedPdf` guards and clears its own flag (capture ops keep `_captureInFlight`); `ReaderScreen` collects the real `exportInFlight`; the overflow menu's export item now takes `enabled = !exportInFlight` (busy state the param was meant for). Guard discipline unchanged otherwise: flag set synchronously before launch, cleared in `finally`, `_exportFailed` still reported after.
+
+**Commands + results:**
+- RED first: new `ReaderExportFlagTest.kt` failed to compile - 7x `Unresolved reference 'exportInFlight'` (ReaderExportFlagTest.kt:120,128,144,151,156,170,194).
+- `.\gradlew.bat :feature:reader:testDebugUnitTest --tests "*ReaderExportFlagTest*"` after the fix -> exit=0, 4/4: `exportInFlight_reportsTheExportNotTheCapture`, `aCaptureInFlight_neitherWearsTheExportFlagNorBlocksTheExport`, `aFailedExport_clearsItsFlagAndReportsTheFailure`, `aSecondExportTap_whileOneIsRunning_isIgnoredExactlyOnce`.
+- Full gate `.\gradlew.bat :feature:reader:testDebugUnitTest :feature:reader:lint :app:assembleDebug` -> exit=0 BUILD SUCCESSFUL, reader tests=44 failed=0 (40 existing + 4 new); lint: only the pre-existing `PluralsCandidate` warning (reader strings.xml:7).
+- Mutation M1 (export back on `_captureInFlight`, guard + finally): 3 failures - `an export must not be silently skipped just because a capture is running`, `the export flag must light as soon as export starts`, `the failure must still be reported to the UI`.
+- Mutation M2 (guard removed, flag set unconditionally): 1 failure - `the guard must use the export's own flag - one export, one render pass expected:<1> but was:<2>`.
+- Both mutations restored; final gate green (44/0, BUILD SUCCESSFUL).
+
+**Known gaps:** the export menu item shows a disabled state but no progress spinner (flag is exposed for it); `exportFailed` snackbar path unchanged (pre-existing); tests run against a fake session whose `renderFlattenedPage` is gated/null - the real PDF write path stays untestable under Robolectric (`PdfDocument().startPage` throws `document is closed!` - probed in RP-029), same coverage model as `AnnotationPdfExporterTest`.
