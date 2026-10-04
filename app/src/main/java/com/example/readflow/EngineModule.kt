@@ -42,7 +42,9 @@ class FormatAwareEngineFactory(
 @InstallIn(SingletonComponent::class)
 object EngineModule {
     @Provides
-    fun providePdfEngineFactory(): PdfEngineFactory = PdfEngineFactory()
+    fun providePdfEngineFactory(
+        @ApplicationContext context: Context,
+    ): PdfEngineFactory = PdfEngineFactory(context)
 
     @Provides
     fun provideReflowEngineFactory(

@@ -8,7 +8,6 @@ import android.os.ext.SdkExtensions
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
-import com.example.readflow.model.AppError
 
 /**
  * PDF platform capability probes (WS-7.2, spec §4.3).
@@ -41,10 +40,6 @@ internal object PdfCapabilities {
 
     /** Extension API level constant (`Build.VERSION_CODES.S`) the extension hangs on. */
     const val EXTENSION_API_LEVEL = Build.VERSION_CODES.S // 31
-
-    /** User-facing text when no renderer on this device accepts a password (RP-067). */
-    const val PASSWORD_UNSUPPORTED_MESSAGE =
-        "This Android version can't open password-protected PDFs."
 
     @ChecksSdkIntAtLeast(api = PASSWORD_MIN_SDK)
     fun supportsPassword(): Boolean = Build.VERSION.SDK_INT >= PASSWORD_MIN_SDK
@@ -89,14 +84,6 @@ internal object PdfCapabilities {
         } else {
             PdfRenderer(pfd)
         }
-
-    /**
-     * RP-067: honest typed failure for the only genuinely incapable case — a
-     * device with neither API 35 nor the extension-13 backport. The previous
-     * message claimed "Android 15 or newer", which was false: every API 31+
-     * device with S extension 13 opens passwords through [PdfRendererPreV].
-     */
-    fun passwordUnsupportedError(): AppError = AppError.Unsupported(PASSWORD_UNSUPPORTED_MESSAGE)
 
     /**
      * Adapter over one open page of either renderer for the text APIs. Method

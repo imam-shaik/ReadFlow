@@ -1,5 +1,6 @@
 package com.example.readflow.document.pdf
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -56,7 +57,7 @@ import kotlinx.coroutines.withContext
  * in-memory window (WS-7.3 UI cache); this session streams renders so memory
  * stays bounded for 500-page books.
  */
-class PdfEngineFactory : DocumentEngineFactory {
+class PdfEngineFactory(private val context: Context) : DocumentEngineFactory {
     override suspend fun open(book: Book, password: String?): Result<DocumentSession> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -97,7 +98,11 @@ class PdfEngineFactory : DocumentEngineFactory {
                     // document it). It used to fall through to AppError.Io and tell
                     // the user the file was unreadable instead of asking for the
                     // password — so password retry was unreachable.
-                    is SecurityException -> throw passwordErrorFor(password, PdfCapabilities.passwordCapable())
+                    is SecurityException -> throw passwordErrorFor(
+                        password,
+                        PdfCapabilities.passwordCapable(),
+                        context.getString(R.string.pdf_password_unsupported),
+                    )
                     else -> throw AppError.Io(cause = e)
                 }
             }
@@ -226,15 +231,10 @@ class PdfEngineFactory : DocumentEngineFactory {
         }
         return targets.map { target ->
             TocItem(
-                title = PAGE_LABEL_PREFIX + (target + 1),
+                title = context.getString(R.string.pdf_page_label, target + 1),
                 location = ReadingLocation.Pdf(page = target),
             )
         }
-    }
-
-    private companion object {
-        /** Label prefix for goto-link-derived TOC entries (issue #9 fallback). */
-        const val PAGE_LABEL_PREFIX = "Page "
     }
 }
 
@@ -519,12 +519,21 @@ private fun closeRenderer(renderer: Any?) {
  * - password supplied where no renderer accepts one (API 28–30, or 31–34 without
  *   S extension 13) → [AppError.Unsupported], because retrying can never succeed.
  *
- * Pure: the device capability is an input so the mapping is unit-testable.
+ * Pure: the device capability **and the sentence** are inputs, so the mapping
+ * is unit-testable (RP-089: this file holds no user copy of its own).
+ *
+ * RP-067: the last case is the only genuinely incapable one, and its sentence
+ * used to claim "Android 15 or newer" - false, because every API 31+ device
+ * with S extension 13 opens passwords through `PdfRendererPreV`.
  */
-internal fun passwordErrorFor(password: String?, passwordCapable: Boolean): AppError = when {
+internal fun passwordErrorFor(
+    password: String?,
+    passwordCapable: Boolean,
+    unsupportedMessage: String,
+): AppError = when {
     password == null -> AppError.PasswordRequired()
     passwordCapable -> AppError.WrongPassword()
-    else -> PdfCapabilities.passwordUnsupportedError()
+    else -> AppError.Unsupported(unsupportedMessage)
 }
 
 /**

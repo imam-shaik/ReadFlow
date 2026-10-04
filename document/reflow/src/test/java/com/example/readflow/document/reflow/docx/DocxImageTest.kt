@@ -215,7 +215,7 @@ class DocxImageTest {
             )
             throw AssertionError("expected the relationship cap to stop the pass")
         } catch (expected: DocxConverterException) {
-            assertEquals(DocxConverter.CONTENT_LIMIT_MESSAGE, expected.message)
+            assertEquals(DocxConverter.CONTENT_LIMIT_REASON, expected.message)
         }
     }
 

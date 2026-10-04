@@ -16,7 +16,18 @@ import java.util.zip.ZipFile
  */
 class SafeZipReader(private val source: File) {
 
-    class AppException(message: String) : Exception(message)
+    /**
+     * Which cap an archive tripped (RP-089).
+     *
+     * This helper is pure and holds no `Context`, so it names the case rather
+     * than the sentence: `DocxEngineFactory` maps the reason onto the
+     * translatable copy in `res/values/strings.xml`. [AppException]'s own
+     * `message` is the reason name — a stable token for logs and `cause`, never
+     * shown to the user.
+     */
+    enum class Reason { ENTRY_TOO_LARGE, ARCHIVE_TOO_LARGE }
+
+    class AppException(val reason: Reason) : Exception(reason.name)
 
     /** Opens the archive; caller must [ZipFile.close]. */
     fun open(): ZipFile = ZipFile(source)
@@ -34,7 +45,7 @@ class SafeZipReader(private val source: File) {
         val entry = zip.getEntry(name) ?: return null
         // Header size is only a pre-check — streamed archives report -1 and must
         // still be capped while reading.
-        if (entry.size > MAX_ENTRY_BYTES) throw AppException(ENTRY_TOO_LARGE)
+        if (entry.size > MAX_ENTRY_BYTES) throw AppException(Reason.ENTRY_TOO_LARGE)
         return CappedEntryStream(zip.getInputStream(entry), runningTotal)
     }
 
@@ -62,9 +73,9 @@ class SafeZipReader(private val source: File) {
 
         private fun count(n: Long) {
             entryRead += n
-            if (entryRead > MAX_ENTRY_BYTES) throw AppException(ENTRY_TOO_LARGE)
+            if (entryRead > MAX_ENTRY_BYTES) throw AppException(Reason.ENTRY_TOO_LARGE)
             runningTotal[0] += n
-            if (runningTotal[0] > MAX_TOTAL_BYTES) throw AppException(ARCHIVE_TOO_LARGE)
+            if (runningTotal[0] > MAX_TOTAL_BYTES) throw AppException(Reason.ARCHIVE_TOO_LARGE)
         }
 
         override fun close() {
@@ -78,8 +89,5 @@ class SafeZipReader(private val source: File) {
 
         /** Total uncompressed input cap (200 MB) for the whole conversion. */
         const val MAX_TOTAL_BYTES = 200L * 1024 * 1024
-
-        const val ENTRY_TOO_LARGE = "Archive entry is too large."
-        const val ARCHIVE_TOO_LARGE = "Archive expands beyond safe limits."
     }
 }

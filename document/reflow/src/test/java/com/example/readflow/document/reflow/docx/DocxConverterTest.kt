@@ -308,7 +308,7 @@ class DocxConverterTest {
             reader.openEntryBounded(zip, "word/document.xml", LongArray(1))
             throw AssertionError("expected entry-size rejection")
         } catch (expected: SafeZipReader.AppException) {
-            assertEquals(SafeZipReader.ENTRY_TOO_LARGE, expected.message)
+            assertEquals(SafeZipReader.Reason.ENTRY_TOO_LARGE, expected.reason)
         } finally {
             zip.close()
             big.delete()
@@ -330,7 +330,7 @@ class DocxConverterTest {
             }
             throw AssertionError("expected total-size rejection")
         } catch (expected: SafeZipReader.AppException) {
-            assertEquals(SafeZipReader.ARCHIVE_TOO_LARGE, expected.message)
+            assertEquals(SafeZipReader.Reason.ARCHIVE_TOO_LARGE, expected.reason)
         } finally {
             zip.close()
             small.delete()
@@ -361,7 +361,7 @@ class DocxConverterTest {
             DocxConverter(ByteArrayInputStream(doc.toByteArray()), null).convert()
             throw AssertionError("expected the conversion budget to stop the pass")
         } catch (expected: DocxConverterException) {
-            assertEquals(DocxConverter.CONTENT_LIMIT_MESSAGE, expected.message)
+            assertEquals(DocxConverter.CONTENT_LIMIT_REASON, expected.message)
         }
     }
 

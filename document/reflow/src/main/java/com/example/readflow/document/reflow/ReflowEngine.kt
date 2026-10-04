@@ -146,7 +146,10 @@ internal class EpubSession(
                 // so the user saw the generic damage copy while the useful detail
                 // was only ever reachable through `cause.message`.
                 throw AppError.Corrupt(
-                    userMessage = CORRUPT_ASSET_MESSAGE,
+                    // RP-089: the sentence is resolved from the engine's own
+                    // resources at the throw site; the Readium error still rides
+                    // in `cause`.
+                    userMessage = appContext.getString(R.string.epub_corrupt_asset),
                     cause = ErrorException(error),
                 )
             },
@@ -174,7 +177,7 @@ internal class EpubSession(
             },
         )
         if (publication.readingOrder.isEmpty()) {
-            throw AppError.Corrupt(CORRUPT_EMPTY_MESSAGE)
+            throw AppError.Corrupt(appContext.getString(R.string.epub_corrupt_empty))
         }
         positionsList = publication.positions()
         publishProgress(currentLocator)
@@ -611,9 +614,6 @@ internal class EpubSession(
 
         /** Label when positions are unavailable (never a fake page number, F6). */
         const val POSITION_LABEL_UNKNOWN = "—"
-
-        const val CORRUPT_ASSET_MESSAGE = "Could not read the EPUB file."
-        const val CORRUPT_EMPTY_MESSAGE = "This EPUB has no readable content."
 
     }
 }

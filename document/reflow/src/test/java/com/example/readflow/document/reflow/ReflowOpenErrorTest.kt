@@ -99,7 +99,7 @@ class ReflowOpenErrorTest {
             assertTrue("expected Corrupt, got $error", error is AppError.Corrupt)
             assertEquals(
                 "the human sentence belongs in userMessage, not in cause",
-                EpubSession.CORRUPT_ASSET_MESSAGE,
+                "Could not read the EPUB file.",
                 error.userMessage,
             )
             assertNotNull("the underlying failure must survive for diagnostics", error.cause)

@@ -35,7 +35,7 @@ class DocxEngineFactory(
         withContext(Dispatchers.IO) {
             runCatching {
                 if (book.format == com.example.readflow.model.BookFormat.DOC) {
-                    throw AppError.Unsupported(DOC_MESSAGE)
+                    throw AppError.Unsupported(context.getString(R.string.docx_legacy_doc_unsupported))
                 }
                 val stored = File(book.storedPath)
                 if (!stored.exists()) throw AppError.NotFound()
@@ -53,10 +53,22 @@ class DocxEngineFactory(
                     is kotlinx.coroutines.CancellationException -> throw e
                     // RP-069: hostile/oversized archives and over-budget content
                     // now fail typed with the reason, not as a generic read error.
-                    is SafeZipReader.AppException ->
-                        throw AppError.Corrupt(e.message ?: CONVERT_FAILED_MESSAGE, e)
+                    // RP-089: the helpers above are Context-free, so they name the
+                    // case and this boundary — the one place holding a Context —
+                    // turns it into the translatable sentence.
+                    is SafeZipReader.AppException -> throw AppError.Corrupt(
+                        context.getString(
+                            when (e.reason) {
+                                SafeZipReader.Reason.ENTRY_TOO_LARGE ->
+                                    R.string.docx_archive_entry_too_large
+                                SafeZipReader.Reason.ARCHIVE_TOO_LARGE ->
+                                    R.string.docx_archive_too_large
+                            },
+                        ),
+                        e,
+                    )
                     is DocxConverterException ->
-                        throw AppError.Corrupt(e.message ?: CONVERT_FAILED_MESSAGE, e)
+                        throw AppError.Corrupt(context.getString(R.string.docx_content_limit), e)
                     else -> throw AppError.Io(cause = e)
                 }
             }
@@ -115,10 +127,12 @@ class DocxEngineFactory(
                         styles?.close()
                         footnotes?.close()
                     }
-                } ?: throw DocxConverterException(MISSING_DOCUMENT_XML)
+                } ?: throw AppError.Corrupt(context.getString(R.string.docx_missing_document_part))
                 if (!tmp.renameTo(target)) {
                     target.delete()
-                    if (!tmp.renameTo(target)) throw AppError.Io(CONVERT_CACHE_MESSAGE)
+                    if (!tmp.renameTo(target)) {
+                        throw AppError.Io(context.getString(R.string.docx_convert_cache_failed))
+                    }
                 }
             } finally {
                 tmp.delete()
@@ -171,11 +185,5 @@ class DocxEngineFactory(
 
         /** Bump when the converter output changes materially (D5). */
         val CONVERTER_VERSION = com.example.readflow.document.reflow.docx.EpubPackager.CONVERTER_VERSION
-
-        const val DOC_MESSAGE =
-            "This legacy Word document can't be opened. Please save it as DOCX and import again."
-        const val MISSING_DOCUMENT_XML = "This DOCX file is missing its document part."
-        const val CONVERT_FAILED_MESSAGE = "This Word document couldn't be converted."
-        const val CONVERT_CACHE_MESSAGE = "Couldn't save the converted copy."
     }
 }

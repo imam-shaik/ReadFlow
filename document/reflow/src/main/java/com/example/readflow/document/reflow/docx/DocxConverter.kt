@@ -152,7 +152,7 @@ class DocxConverter(
                 }
                 XmlPullParser.END_TAG -> if (parser.elementName == TAG_STYLE && styleId != null) {
                     if (styleDefinitions.size >= MAX_STYLES) {
-                        throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                        throw DocxConverterException(CONTENT_LIMIT_REASON)
                     }
                     styleDefinitions[styleId] = StyleDefinition(name, basedOn, outline)
                     styleId = null
@@ -239,7 +239,7 @@ class DocxConverter(
                     footnoteId?.let { id ->
                         if (!skip) {
                             if (footnotes.size >= MAX_FOOTNOTES) {
-                                throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                                throw DocxConverterException(CONTENT_LIMIT_REASON)
                             }
                             footnotes[id] = text.toString().removeSuffix(CELL_BREAK)
                         }
@@ -347,7 +347,7 @@ class DocxConverter(
                         type != null && type.endsWith(REL_TYPE_IMAGE_SUFFIX)
                     ) {
                         if (imageTargets.size >= MAX_IMAGE_RELATIONSHIPS) {
-                            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                            throw DocxConverterException(CONTENT_LIMIT_REASON)
                         }
                         imageTargets[id] = target
                     }
@@ -672,7 +672,7 @@ class DocxConverter(
      */
     private fun spend(buf: StringBuilder, incoming: Int) {
         if (buf.length.toLong() + incoming > MAX_BODY_CHARS) {
-            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+            throw DocxConverterException(CONTENT_LIMIT_REASON)
         }
     }
 
@@ -683,7 +683,7 @@ class DocxConverter(
      */
     private fun spendFootnotes(incoming: Int) {
         if (footnoteChars.toLong() + incoming > MAX_BODY_CHARS) {
-            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+            throw DocxConverterException(CONTENT_LIMIT_REASON)
         }
         footnoteChars += incoming
     }
@@ -860,8 +860,12 @@ class DocxConverter(
         const val IMG_OPEN = "<img src=\""
         const val IMG_CLOSE = "\"/>"
 
-        /** User-facing text when the conversion budget is exceeded (N10). */
-        const val CONTENT_LIMIT_MESSAGE = "This document is too large to convert."
+        /**
+         * RP-089: stable reason token for the conversion-budget refusal. Pure
+         * code holds no "Context", so DocxEngineFactory maps this onto the
+         * translatable sentence in res/values/strings.xml at the throw boundary.
+         */
+        const val CONTENT_LIMIT_REASON = "content-limit"
 
         const val TAG_PARAGRAPH = "p"
         const val TAG_PARAGRAPH_PROPERTIES = "pPr"

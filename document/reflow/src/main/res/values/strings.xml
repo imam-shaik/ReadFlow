@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  RP-089: user-facing sentences owned by the reflow/DOCX engine.
+
+  Every sentence an engine can put in `AppError.userMessage` lives here instead
+  of a Kotlin literal, so it is translatable and lint-visible. The engine
+  resolves it at the throw site with its own Context; a reason enum carries the
+  localisation-independent case out of the pure converter/zip helpers, which
+  hold no Context (RP-047 later replaces AppError's own defaults with keys).
+-->
+<resources>
+    <string name="docx_legacy_doc_unsupported">This legacy Word document can\'t be opened. Please save it as DOCX and import again.</string>
+    <string name="docx_missing_document_part">This DOCX file is missing its document part.</string>
+    <string name="docx_convert_cache_failed">Couldn\'t save the converted copy.</string>
+    <string name="docx_content_limit">This document is too large to convert.</string>
+    <string name="docx_archive_entry_too_large">Archive entry is too large.</string>
+    <string name="docx_archive_too_large">Archive expands beyond safe limits.</string>
+    <string name="epub_corrupt_asset">Could not read the EPUB file.</string>
+    <string name="epub_corrupt_empty">This EPUB has no readable content.</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  RP-089: user-facing sentences owned by the PDF engine.
+
+  `PdfEngineFactory` resolves them with the Context it is given by the DI
+  module; the capability helpers stay Context-free and pass the resolved text
+  in (RP-047 later replaces AppError's own defaults with keys).
+-->
+<resources>
+    <string name="pdf_password_unsupported">This Android version can\'t open password-protected PDFs.</string>
+    <!-- Fallback TOC label for goto-link-only PDFs (issue #9). -->
+    <string name="pdf_page_label">Page %1$d</string>
+</resources>

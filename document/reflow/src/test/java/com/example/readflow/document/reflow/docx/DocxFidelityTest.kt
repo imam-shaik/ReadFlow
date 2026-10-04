@@ -277,7 +277,7 @@ class DocxFidelityTest {
             convert(document = documentOf(paragraph()), footnotes = footnotesOf(*notes))
             throw AssertionError("expected the footnote budget to stop the pass")
         } catch (expected: DocxConverterException) {
-            assertEquals(DocxConverter.CONTENT_LIMIT_MESSAGE, expected.message)
+            assertEquals(DocxConverter.CONTENT_LIMIT_REASON, expected.message)
         }
     }
 
@@ -290,7 +290,7 @@ class DocxFidelityTest {
             convert(document = documentOf(paragraph()), styles = stylesOf(*styles))
             throw AssertionError("expected the style budget to stop the pass")
         } catch (expected: DocxConverterException) {
-            assertEquals(DocxConverter.CONTENT_LIMIT_MESSAGE, expected.message)
+            assertEquals(DocxConverter.CONTENT_LIMIT_REASON, expected.message)
         }
     }
 }
