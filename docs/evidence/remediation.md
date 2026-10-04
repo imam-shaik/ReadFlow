@@ -3486,6 +3486,22 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 **Known gap.** Character styles (`w:rStyle` → `Strong`, `Emphasis`) are still not resolved — D5's "run styles" half; only paragraph styles affect the output, so text styled bold through a *style* rather than a direct `w:b` renders plain. Footnote bodies are emitted as plain text, so bold/italic inside a note is flattened, and Word's own footnote number format (`w:numFmt`) is ignored — numbering is 1..n per chapter. A heading paragraph split by an authored page break yields two `<hN>` and therefore two TOC entries; headings rarely contain page breaks and suppressing the break inside a heading was not worth another branch.
 
+### RP-087 — Unused `androidx.pdf` deps; ADR-001 missing — DONE 2026-10-03
+
+**Finding.** `document/pdf/build.gradle.kts` declared `libs.pdf.viewer.fragment` and `libs.pdf.core` (`androidx.pdf` `1.0.0-beta01`, which also drags in `pdf-viewer` and `pdf-document-service`), and the version catalog carried the `androidxPdf` version plus both aliases. Nothing referenced them: no source file imports `androidx.pdf.*` (the engine imports only framework `android.graphics.pdf.*` and `androidx.annotation.*`), no layout, no ProGuard rule. `android.graphics.pdf.PdfRendererPreV` comes from compileSdk and the runtime SDK extension, not from those AARs — so the app shipped four dead artifacts in the debug **and** release runtime classpath. The row's second half, "ADR-001 missing", was already stale: `docs/decisions/ADR-001-engines.md` exists (drafted by RP-194) and its §5 recorded this exact decision, including the recommendation to remove.
+
+**Fix.** Executed ADR-001 §5 **option 1** rather than re-deciding it: dropped the two `implementation(libs.pdf.…)` lines from `document/pdf/build.gradle.kts`, and the `androidxPdf` version plus both library aliases from `gradle/libs.versions.toml`. ADR-001 §5 now records the execution and the commit. No source changed — the historical note in `PdfOutlineParser.kt` explaining why the outline parser is ours is the only remaining mention outside documentation, and it is a statement about the library, not a claim of dependency.
+
+**Test evidence / dep check.**
+- Before: `git show 3cc1e2e^:document/pdf/build.gradle.kts` shows both lines, and AGP's own lint model (`document/pdf/build/intermediates/lint_model/debug/generateDebugLintModel/debug-artifact-dependencies.xml`) lists `androidx.pdf:pdf-viewer`, `pdf-document-service`, `pdf-core` and `pdf-viewer-fragment` as roots of `:document:pdf`.
+- After: `.\gradlew.bat :document:pdf:dependencies --configuration debugRuntimeClasspath` → **0 hits** for `androidx.pdf`; `git grep "androidx\.pdf\|libs\.pdf\|androidxPdf" -- ':!*/build/*'` → only the spec/plan/ADR prose and that one KDoc comment.
+
+**Mutation.** Not applicable — there is no logic branch to invert; the plan's own evidence column asks for "dep check + ADR", and both are recorded above.
+
+**Commands + results.** `.\gradlew.bat checkModuleDependencies assembleDebug :document:pdf:testDebugUnitTest :document:pdf:lintDebug` → BUILD SUCCESSFUL in 6m 26s (**59/59 tests, 0 failures**; `checkModuleDependencies` passed). Kotlin warnings in that run are pre-existing and outside this wave — the only one under `document/` is `DocxConverter.kt:306 Condition is always 'true'`, code in `parseNumbering` that neither RP-085 nor RP-087 touches.
+
+**Known gap.** ADR-001 stays **Proposed — pending owner sign-off**; removing a dead dependency does not close Phase 0's HUMAN GATE or take its owed measurements — that is the owner's call. `docs/BUILD_PLAN.md:90` (D3) still names `androidx.pdf` as the *primary candidate*, correctly left as the historical decision record; ADR-001 is where the as-built outcome lives.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

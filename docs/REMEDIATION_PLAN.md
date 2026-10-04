@@ -120,7 +120,7 @@
 | RP-084 | MED | DOCX images silently dropped | `w:drawing`/`w:pict` → EPUB media | image fixture | DONE `cb83058` |
 | RP-085 | MED | Missing `styles.xml`/footnotes/sub-sup/section breaks | Implement per D5 | fixture corpus | DONE `1fd62ca` |
 | RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | TODO |
-| RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | TODO |
+| RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | DONE `3cc1e2e` |
 | RP-088 | MED | DOCX fixed temp name race + orphan | Unique name; sweeper hook (002) | concurrent-open test | TODO |
 | RP-089 | MED | Engine user-facing strings hardcoded (Dep 047) | Resources | sweep | TODO |
 | RP-090 | MED | ZIP cap tests exercise dead path | Re-target at production path | fail-before/pass-after | TODO |

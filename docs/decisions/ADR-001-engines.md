@@ -101,6 +101,14 @@ Options:
    zero-risk but leaves dead weight and violates the DoD rule until RP-087
    runs.
 
+**Executed — RP-087 (`3cc1e2e`).** Option 1 taken: both artifacts, the
+`androidxPdf` version and the two catalog aliases are gone.
+`:document:pdf:dependencies --configuration debugRuntimeClasspath` now reports
+**zero** `androidx.pdf` modules, and `checkModuleDependencies`, `assembleDebug`,
+`:document:pdf:testDebugUnitTest` (59/59) and `:document:pdf:lintDebug` all
+stay green. The one remaining mention in the tree is the historical note in
+`PdfOutlineParser.kt` explaining why the outline parser is ours.
+
 Recorded here so RP-087 executes *this* decision rather than re-deciding it.
 
 ### 6. RP-102 notes (LOW, as-built)
