@@ -31,6 +31,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.AddPhotoAlternate
@@ -205,6 +207,12 @@ private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
 /** Issue #8: tint of the live word selection before a colour is picked. */
 private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
 
+/**
+ * RP-127 (F7): tint of the temporary search-marker overlay — amber, so it
+ * never reads as the blue word-selection tint while search is open.
+ */
+private const val SEARCH_MARKER_COLOR_ARGB = 0xFFFB8C00.toInt()
+
 /** RP-109: MIME type of the selection text sent to the share sheet. */
 private const val SHARE_MIME_TYPE = "text/plain"
 
@@ -340,6 +348,9 @@ fun ReaderScreen(
             onSearchQuery = viewModel::onSearchQuery,
             onCloseSearch = viewModel::closeSearch,
             onGoToLocation = viewModel::goToLocation,
+            // RP-127 (F7): result stepping from the search sheet.
+            onPreviousSearchResult = viewModel::previousSearchResult,
+            onNextSearchResult = viewModel::nextSearchResult,
             // RP-109 (F9.2): selection toolbar — mark styles, text actions and
             // whether this format can honestly offer strike/text actions.
             onCreateAnnotation = viewModel::createAnnotation,
@@ -527,6 +538,8 @@ private fun ReadyReader(
     onSearchQuery: (String) -> Unit,
     onCloseSearch: () -> Unit,
     onGoToLocation: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onPreviousSearchResult: () -> Unit,
+    onNextSearchResult: () -> Unit,
     onCreateAnnotation: (com.example.readflow.model.AnnotationType, Int?) -> Unit,
     onSelectionText: suspend () -> String?,
     onSearchSelection: () -> Unit,
@@ -1155,7 +1168,8 @@ private fun ReadyReader(
                                             hit.rects.forEach { rect ->
                                                 drawNorm(
                                                     rect,
-                                                    Color(SELECTION_TINT_ARGB).copy(alpha = SEARCH_MARKER_ALPHA),
+                                                    Color(SEARCH_MARKER_COLOR_ARGB)
+                                                        .copy(alpha = SEARCH_MARKER_ALPHA),
                                                 )
                                             }
                                         }
@@ -1675,6 +1689,8 @@ private fun ReadyReader(
                 searchOpen = false
                 onGoToLocation(location)
             },
+            onPrevious = onPreviousSearchResult,
+            onNext = onNextSearchResult,
             onClose = {
                 searchOpen = false
                 onCloseSearch()
@@ -1870,23 +1886,56 @@ private fun TocSheet(
     }
 }
 
-/** F7: search bottom sheet — incremental query, snippet + page label, tap to jump. */
+/**
+ * F7: search bottom sheet — incremental query, snippet + page label, next/
+ * prev stepping, tap to jump. The body lives in [SearchSheetContent] so it can
+ * be rendered directly in tests (this wrapper is a separate dialog window).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SearchSheet(
+internal fun SearchSheet(
     onQuery: (String) -> Unit,
     results: List<com.example.readflow.document.SearchHit>,
     background: Color,
     content: Color,
     onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
     onClose: () -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
     ModalBottomSheet(
         onDismissRequest = onClose,
         containerColor = background,
         contentColor = content,
     ) {
+        SearchSheetContent(
+            onQuery = onQuery,
+            results = results,
+            content = content,
+            onJump = onJump,
+            onPrevious = onPrevious,
+            onNext = onNext,
+        )
+    }
+}
+
+/**
+ * RP-127 (F7): the search sheet's body. Result rows key on [SearchHit.id] —
+ * the list-local identity the reader assigns when publishing — so duplicate
+ * excerpts at one location cannot collide as keys; the next/prev controls are
+ * labelled for TalkBack (N7) and only step while there are results.
+ */
+@Composable
+internal fun SearchSheetContent(
+    onQuery: (String) -> Unit,
+    results: List<com.example.readflow.document.SearchHit>,
+    content: Color,
+    onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = text,
             onValueChange = {
@@ -1899,13 +1948,35 @@ private fun SearchSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onPrevious, enabled = results.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.NavigateBefore,
+                    contentDescription = stringResource(ReaderR.string.reader_search_prev),
+                    tint = content,
+                )
+            }
+            IconButton(onClick = onNext, enabled = results.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.NavigateNext,
+                    contentDescription = stringResource(ReaderR.string.reader_search_next),
+                    tint = content,
+                )
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp,
             ),
         ) {
-            items(results, key = { it.location.hashCode() + it.excerpt.hashCode() }) { hit ->
+            items(results, key = { it.id }) { hit ->
                 TextButton(
                     onClick = { onJump(hit.location) },
                     colors = ButtonDefaults.textButtonColors(contentColor = content),

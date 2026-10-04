@@ -1011,18 +1011,31 @@ class ReaderViewModel @Inject constructor(
     private val _searchResults = MutableStateFlow<List<SearchHit>>(emptyList())
     val searchResults: StateFlow<List<SearchHit>> = _searchResults.asStateFlow()
 
+    /**
+     * RP-127 (F7): which published hit next/prev are stepping from, or -1
+     * before the first step. Reset whenever the query changes or closes.
+     */
+    private val _searchIndex = MutableStateFlow(-1)
+    val searchIndex: StateFlow<Int> = _searchIndex.asStateFlow()
+
     private var searchJob: Job? = null
 
     fun onSearchQuery(query: String) {
         val s = session ?: return
         searchJob?.cancel()
+        _searchIndex.value = -1
         if (query.isBlank()) {
             _searchResults.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch(context = safeHandler) {
+            // RP-127 (F7): settle before searching; the cancel above makes a
+            // burst of typing one query for the final text, not one per key.
+            delay(SEARCH_DEBOUNCE_MS)
             val hits = runCatching { s.search(query) }.getOrDefault(emptyList())
-            _searchResults.value = hits
+            // RP-127: publish list-local identities so result rows keyed on
+            // SearchHit.id can never collide on duplicate excerpts.
+            _searchResults.value = hits.mapIndexed { index, hit -> hit.copy(id = index.toString()) }
             // Issue #8: land on the first hit's page so the on-page markers are
             // immediately visible without a manual jump.
             (hits.firstOrNull()?.location as? ReadingLocation.Pdf)?.let { hitLocation ->
@@ -1034,7 +1047,32 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun closeSearch() {
+        searchJob?.cancel()
         _searchResults.value = emptyList()
+        _searchIndex.value = -1
+    }
+
+    /**
+     * RP-127 (F7): step forward through the published results, wrapping at the
+     * end, and jump the reader there. From "no current hit" the first press
+     * lands on the first result.
+     */
+    fun nextSearchResult() = stepSearchResult(+1)
+
+    /** RP-127 (F7): like [nextSearchResult], but backwards and wrapping to the last hit. */
+    fun previousSearchResult() = stepSearchResult(-1)
+
+    private fun stepSearchResult(step: Int) {
+        val results = _searchResults.value
+        if (results.isEmpty()) return
+        val current = _searchIndex.value
+        val target = when {
+            current < 0 && step > 0 -> 0
+            current < 0 -> results.lastIndex
+            else -> (current + step + results.size) % results.size
+        }
+        _searchIndex.value = target
+        goToLocation(results[target].location)
     }
 
     /** Jump to a search hit / TOC entry — both carry a ReadingLocation. */
@@ -1611,6 +1649,13 @@ class ReaderViewModel @Inject constructor(
 
         /** D14: longest a moving session may go without a position write. */
         const val PERSIST_MAX_INTERVAL_MS = 15_000L
+
+        /**
+         * RP-127 (F7): how long a keystroke must settle before the engine is
+         * queried. Each new keystroke cancels the pending search, so a burst
+         * of typing costs exactly one engine query — the final text.
+         */
+        const val SEARCH_DEBOUNCE_MS = 250L
 
         /** F10: activity reports are debounced to idle-timeout / this divisor (30 s). */
         const val ACTIVITY_REPORT_DIVISOR = 3

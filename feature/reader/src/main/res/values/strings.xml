@@ -34,6 +34,8 @@
     <string name="reader_toc">Table of contents</string>
     <string name="reader_search_hint">Search this book</string>
     <string name="reader_search_page">Page %1$s</string>
+    <string name="reader_search_prev">Previous result</string>
+    <string name="reader_search_next">Next result</string>
     <string name="reader_toc_empty">This book has no table of contents.</string>
 
     <!-- Issue #9: draw + area screenshot tools (PDF) -->

@@ -30,6 +30,13 @@ data class SearchHit(
     val rects: List<NormRect> = emptyList(),
     /** Character index of the match start inside the page text (hit ordering). */
     val textStartIndex: Int = 0,
+    /**
+     * RP-127 (F7): identity of the hit inside one published result list. The
+     * reader assigns it when results are delivered; result rows key on it so
+     * two identical excerpts at the same location stay distinct rows instead
+     * of colliding as list keys (a runtime crash).
+     */
+    val id: String = "",
 )
 
 /**
