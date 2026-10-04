@@ -5,8 +5,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -46,6 +48,39 @@ internal class ReflowReaderFragment : Fragment() {
             else -> androidx.fragment.app.FragmentFactory()
         }
         super.onCreate(savedInstanceState)
+        // RP-082 (N1/§7.2): registered before the child fragment manager dispatches
+        // its own create/restore, so every navigator and page fragment below it —
+        // including ones restored after a configuration change — is seen the first
+        // time its view appears.
+        childFragmentManager.registerFragmentLifecycleCallbacks(webViewHardening, true)
+    }
+
+    /**
+     * RP-082: harden every WebView as soon as its owning fragment's view exists.
+     *
+     * `onFragmentViewCreated` is the earliest public hook at which a WebView
+     * exists — the toolkit builds it inside its own fragment's `onCreateView` —
+     * and it fires after that fragment has already called `setWebViewClient`, so
+     * the wrapper always lands on top of the toolkit's client instead of being
+     * replaced by it. Recursive, so nested page fragments are covered too.
+     */
+    private val webViewHardening = object : FragmentManager.FragmentLifecycleCallbacks() {
+        override fun onFragmentViewCreated(
+            fm: FragmentManager,
+            f: Fragment,
+            view: View,
+            savedInstanceState: Bundle?,
+        ) {
+            hardenWebViews(view)
+        }
+    }
+
+    /** Depth-first walk over the new view tree; [ReflowWebViewHardening.harden] is idempotent. */
+    private fun hardenWebViews(view: View) {
+        if (view is WebView) ReflowWebViewHardening.harden(view)
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) hardenWebViews(view.getChildAt(index))
+        }
     }
 
     override fun onCreateView(
