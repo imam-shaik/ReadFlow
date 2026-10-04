@@ -4540,3 +4540,75 @@ it once implied - the crop flow never enforced it; if validation is
 wanted it belongs to a feature row, not this one (PR gate: data safety -
 no book/progress/annotation can be lost by deleting unread constants and
 an unsubscribed flow).
+
+---
+
+## RP-125 - Settings frozen at `open()`; `volumeKeyTurn` field missing
+
+**Status:** DONE 2026-10-03.
+
+**Finding:** `ReaderViewModel.open()` read `settingsRepository.settings.first()`
+once, seeded `Ready.settings` from it, and the progress collector kept that
+snapshot forever (`ready?.settings ?: ...`), so tap zones, handedness,
+reader theme, reduce-motion and the volume-key gate stayed at their
+`open()` values until the book was reopened. The `volumeKeyTurn` decision
+existed only as the reader-side constant `VOLUME_KEY_TURN_DEFAULT` - never
+stored in `AppSettings`, so the WS-9.5 "off" state was unreachable and no
+settings screen offered the toggle (its own comment said "wired to
+settings in WS-14.3").
+
+**Fix:**
+- `SettingsRepository`: `VOLUME_KEY_TURN` key, `AppSettings.volumeKeyTurn`
+  (default true = WS-9.5), the `settings` map entry, and
+  `setVolumeKeyTurn`.
+- `SettingsBackup`: mirrored field (defaulted from `AppSettings` so legacy
+  archives decode) + `of()` + `restoreSettings`, keeping the RP-013
+  reflection drift test and the round-trip honest.
+- `SettingsViewModel.setVolumeKeyTurn` and a `SwitchRow` in `GesturesPane`
+  (`settings_volume_key_turn` = "Volume keys turn pages").
+- `ReaderViewModel`: `init` now collects `settingsRepository.settings`;
+  `applySettings` refreshes `Ready.settings` only when the snapshot
+  actually changed (unrelated DataStore edits - a highlight colour, say -
+  are no-ops) and pushes a changed `TypographyValues` to the open session,
+  deduped through `lastAppliedTypography` (seeded by `open()`, kept by
+  `setTypography`). `toSnapshot()` reads the stored `volumeKeyTurn`; the
+  now-dead `VOLUME_KEY_TURN_DEFAULT` constant was removed.
+
+**Commands + results:**
+- RED first: `.\gradlew.bat :core:data:testDebugUnitTest
+  :feature:settings:testDebugUnitTest :feature:reader:testDebugUnitTest`
+  -> BUILD FAILED, 9 compile errors across the three test source sets
+  (`SettingsBackupTest.kt:97 Unresolved reference 'volumeKeyTurn'`,
+  `:137 No parameter with name 'volumeKeyTurn'`, `ReaderSettingsLiveTest
+  .kt:130/139 Unresolved reference 'setVolumeKeyTurn'`,
+  `SettingsViewModelTest.kt:390/392/394 Unresolved ...`).
+- GREEN: same three test tasks + `:feature:reader:lint
+  :feature:settings:lint :app:assembleDebug` -> exit 0,
+  `BUILD SUCCESSFUL in 2m 47s`; tests `core:data 140/0`,
+  `feature:settings 24/0`, `feature:reader 47/0` = 211/0. New coverage:
+  `ReaderSettingsLiveTest` (live snapshot, stored volume key gating the
+  key press, typography reaching the open session) and
+  `volumeKeyTurn_roundTripsThroughTheViewModelSetter`. The new tests
+  restore the settings they mutate in `tearDown` (DataStore is
+  process-wide in tests).
+- Mutations, each restored after capture: M1 `&& false` on the snapshot
+  update -> 2 failures (`settingsChange_whileReading_updatesTheReady
+  Snapshot`, `volumeKeyTurn_isStoredNotHardcoded_andGatesTheKey`); M2 the
+  volume gate hardcoded to `if (true)` -> 1 failure
+  (`volumeKeyTurn_isStoredNotHardcoded_andGatesTheKey`); M3 `applySettings`
+  stops pushing typography -> 1 failure
+  (`typographyChange_reachesTheOpenSessionWithoutReopen`). Final rerun
+  after restores: 211/0.
+- Lint: 0 errors, 4 warnings, all pre-existing (settings
+  `PluralsCandidate` `strings.xml:93`/`:119`, line shift +2 from the new
+  string; reader `PluralsCandidate` `strings.xml:6`, `UseKtx`
+  `ReaderScreen.kt:428`).
+
+**Known gaps:** The new switch follows `GesturesPane`'s existing row
+pattern (label + `Switch`, Compose's built-in switch semantics); no
+extra per-row content description. The reader deliberately collects the
+cold `settings` flow, not the eager `settingsState` cache, so its first
+emission is always real stored values rather than the `AppSettings()`
+initial. A first flaky run of the new settings test (fire-and-forget
+setter vs. immediate read) was fixed with the file's established
+`flow.first { predicate }` idiom before GREEN.

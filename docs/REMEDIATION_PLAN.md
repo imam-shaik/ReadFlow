@@ -163,7 +163,7 @@
 | RP-122 | MED | Speed appearance options absent | Wire settings | round-trip | DONE 2026-10-03 |
 | RP-123 | MED | `exportInFlight` bound to capture flag | Separate flags | flag tests | DONE 2026-10-03 |
 | RP-124 | MED | 10 dead members + 8 unused strings (reader) | Remove (grep-verified) | grep 0 hits | DONE 2026-10-03 |
-| RP-125 | MED | Settings frozen at `open()`; `volumeKeyTurn` field missing | Live settings collection; add field | settings-change test | TODO |
+| RP-125 | MED | Settings frozen at `open()`; `volumeKeyTurn` field missing | Live settings collection; add field | settings-change test | DONE 2026-10-03 |
 | RP-126 | MED | Bookmarks store `p12` keys as labels | Chapter auto-label (F9.8) | label test | TODO |
 | RP-127 | MED | Search: no debounce/next-prev; key collision crash | Debounce; `SearchHit.id` keys; distinct search colour | duplicate-excerpt test | TODO |
 | RP-128 | MED | 14 inline collectors → full-screen recomposition | Hoist to VM; stable params | recomposition note | TODO |
