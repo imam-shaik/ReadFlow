@@ -3866,7 +3866,7 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 **Known gap.** ADR-001 remains **Proposed — pending owner sign-off**; recording as-built notes does not close Phase 0's HUMAN GATE or take any of its owed measurements — that stays the owner's call.
 
-### RP-086 — Conversion has no progress (F5 AC) — PARTIAL (engine slice) 2026-10-04
+### RP-086 — Conversion has no progress (F5 AC) — DONE 2026-10-04
 
 **Finding.** `DocxEngineFactory.convertTo` turned a DOCX into its cached EPUB with nothing observable and nothing recorded. F5's acceptance criterion is conversion "off the main thread with progress"; the thread half already held (`withContext(Dispatchers.IO)`), the progress half did not, so a multi-megabyte book sat behind a dead card with no sign anything was happening - and no test or note anywhere said what the pass actually costs.
 
@@ -3880,9 +3880,9 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 **Timing record (the plan's "Verify: manual record").** From `DocxConversionProgressTest`'s own output on this host: `RP-086 timing: 5870 bytes, total=172ms [OPENING->READING=8ms, READING->CONVERTING=49ms, CONVERTING->WRITING=86ms, WRITING->DONE=27ms]`. Parsing dominates, which is what the `CONVERTING` fraction weight assumes.
 
-**Known gap.** **No production consumer yet.** The emission is proven on the production path but nothing collects it: `DocumentBookIndexer.indexPending(onProgress)` reports book-level `position/total` and its consumer (`LibraryViewModel`) is held by the concurrent session, and `ImportWorker` reports file-level progress only. The row's own Fix ("Progress emission + timing evidence") and Verify ("manual record") are met, so `DONE 4e7efbf` is available whenever the wiring is judged to belong to Wave D - left `TODO` for that call.
+**Known gap.** **No production consumer yet.** The emission is proven on the production path but nothing collects it: `DocumentBookIndexer.indexPending(onProgress)` reports book-level `position/total` and its consumer (`LibraryViewModel`) is held by the concurrent session, and `ImportWorker` reports file-level progress only. The row's own Fix ("Progress emission + timing evidence") and Verify ("manual record") are met, so the plan row is recorded `DONE 4e7efbf`; collecting the emission in the reader/library/speedread ViewModels stays Wave D wiring and is deliberately not part of this row.
 
-### RP-089 — Engine user-facing strings hardcoded — PARTIAL (engine slice) 2026-10-04
+### RP-089 — Engine user-facing strings hardcoded — DONE 2026-10-04
 
 **Finding.** Every sentence an engine could put in `AppError.userMessage` was a Kotlin literal - ten of them across `DocxEngineFactory`, `ReflowEngine`, `DocxConverter`, `SafeZipReader` and `PdfCapabilities`. They were untranslatable and invisible to lint, and in three cases the sentence travelled through Context-free helper code (`DocxConverter`, `SafeZipReader`, `PdfCapabilities`) that had no way to localize it.
 
@@ -3894,7 +3894,7 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 **Commands + results.** `gate.ps1 -Tasks 'assembleDebug :document:api:testDebugUnitTest :document:api:lintDebug :document:reflow:testDebugUnitTest :document:reflow:lintDebug :document:pdf:testDebugUnitTest :document:pdf:lintDebug checkModuleDependencies'` => **EXIT=0, ATTEMPT=1**; `api 27/0`, `reflow 100/0`, `pdf 74/0` (the counts before RP-086's five tests landed); lint 0 errors in all three modules.
 
-**Known gap.** `AppError`'s **own** seven default English messages live in `core:model/ResultState.kt` and are untouched - that is RP-047 ("Message keys + args"), whose row is annotated `(Dep RP-132/089)`, i.e. 089 was a prerequisite for 047, not a casualty of it. `document/pdf`'s five invariant guards and the converter's generated `<title>`/`<h1>` "Table of contents" markup are deliberately left: the first are programmer errors that never surface as `userMessage` (they fall through to `AppError.Io`'s default, RP-047's scope), the second are content written into the EPUB itself. Row left `TODO` for the same reason as RP-086; its written Verify ("sweep") is met, so `DONE e9af651` is available on the word.
+**Known gap.** `AppError`'s **own** seven default English messages live in `core:model/ResultState.kt` and are untouched - that is RP-047 ("Message keys + args"), whose row is annotated `(Dep RP-132/089)`, i.e. 089 was a prerequisite for 047, not a casualty of it. `document/pdf`'s five invariant guards and the converter's generated `<title>`/`<h1>` "Table of contents" markup are deliberately left: the first are programmer errors that never surface as `userMessage` (they fall through to `AppError.Io`'s default, RP-047's scope), the second are content written into the EPUB itself. Its written Verify ("sweep") is met, so the plan row is recorded `DONE e9af651`.
 
 
 

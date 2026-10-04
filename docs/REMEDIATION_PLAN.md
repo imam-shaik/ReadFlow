@@ -119,10 +119,10 @@
 | RP-083 | MED | EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup | Typed mapping; fix AppError args | EPUB error fixtures | DONE `1496173` |
 | RP-084 | MED | DOCX images silently dropped | `w:drawing`/`w:pict` → EPUB media | image fixture | DONE `cb83058` |
 | RP-085 | MED | Missing `styles.xml`/footnotes/sub-sup/section breaks | Implement per D5 | fixture corpus | DONE `1fd62ca` |
-| RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | TODO |
+| RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | DONE `4e7efbf` |
 | RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | DONE `3cc1e2e` |
 | RP-088 | MED | DOCX fixed temp name race + orphan | Unique name; sweeper hook (002) | concurrent-open test | DONE `3cedb61` |
-| RP-089 | MED | Engine user-facing strings hardcoded (Dep 047) | Resources | sweep | TODO |
+| RP-089 | MED | Engine user-facing strings hardcoded (Dep 047) | Resources | sweep | DONE `e9af651` |
 | RP-090 | MED | ZIP cap tests exercise dead path | Re-target at production path | fail-before/pass-after | DONE `bdabd09` |
 | RP-091 | LOW | Dead `getPfd`/`pfdOf` | Remove | build | DONE `59ce69d` |
 | RP-092 | LOW | Unused `ARG_BOOK_ID` | Use or remove | build | DONE `33fde49` |
