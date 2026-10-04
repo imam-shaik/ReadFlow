@@ -19,8 +19,6 @@ android {
 
 dependencies {
     api(project(":document:api"))
-    implementation(libs.pdf.viewer.fragment)
-    implementation(libs.pdf.core)
     implementation(libs.coroutines.android)
     implementation(libs.annotation)
 

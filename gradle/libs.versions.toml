@@ -18,7 +18,6 @@ coil = "2.7.0"
 serialization = "1.11.0"
 annotation = "1.11.0"
 readium = "3.3.0"                # pin per D4 (3.4.0 exists — evaluate in ADR-001)
-androidxPdf = "1.0.0-beta01"
 junit = "4.13.2"
 testExtJunit = "1.3.0"
 # androidx.test:runner — latest stable verified from Google's maven group-index
@@ -68,8 +67,6 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 readium-shared = { group = "org.readium.kotlin-toolkit", name = "readium-shared", version.ref = "readium" }
 readium-streamer = { group = "org.readium.kotlin-toolkit", name = "readium-streamer", version.ref = "readium" }
 readium-navigator = { group = "org.readium.kotlin-toolkit", name = "readium-navigator", version.ref = "readium" }
-pdf-viewer-fragment = { group = "androidx.pdf", name = "pdf-viewer-fragment", version.ref = "androidxPdf" }
-pdf-core = { group = "androidx.pdf", name = "pdf-core", version.ref = "androidxPdf" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 # Readium 3.3.0 AAR metadata requires desugar_jdk_libs >= 2.1.5 (verified by build).
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version = "2.1.5" }
