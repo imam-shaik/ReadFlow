@@ -91,7 +91,7 @@
 | RP-060 | LOW | `deadlineMs` O(n²), unused | Prefix sums or delete | build | DONE `9d31cad` |
 | RP-061 | LOW | `Collection` name shadowing | Rename | build | DONE `e70579e` |
 | RP-062 | LOW | `Goal.dailyMinutes` nullability contract | Document/fix | build | DONE `64e5d30` |
-| RP-063 | LOW | 90-s idle timeout not configurable | Named + configurable | ledger tests | TODO |
+| RP-063 | LOW | 90-s idle timeout not configurable | Named + configurable | ledger tests | DONE `e2a312f` |
 | RP-064 | LOW | `StatsEngine.goalMet` page semantics ambiguous | Unique-vs-advanced contract | stats tests | TODO |
 | RP-065 | LOW | `ReadingPace` vs `ProgressMath` zero-WPM semantics differ | Unify | both suites | TODO |
 

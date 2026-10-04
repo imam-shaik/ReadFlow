@@ -2431,6 +2431,48 @@ tested at repository and ViewModel level. The create dialog's
 `minutesText.toIntOrNull()` needed no change: blank = none and `0` = zero
 target is now the rule in *both* dialogs.
 
+### RP-063 — the 90 s idle timeout was not configurable — DONE 2026-10-03
+
+**Finding.** F10 defines the session as "foreground reading with screen on;
+auto-pause after 90 s without interaction **(configurable)**", but the window
+existed only as `const val IDLE_TIMEOUT_MS = 90_000L`. Every
+`ActiveTimeLedger` credited against the fixed constant — `onActivity` and
+`creditUntil` both hard-wired it — so nothing could configure it at all: the
+spec's "(configurable)" was unimplemented in the one class that applies the
+rule. (The name half was already done; the configurability half was not.)
+
+**Fix.** The window is now a per-ledger value:
+
+- `ActiveTimeLedger(frontierMs, lastActivityMs, idleTimeoutMs = IDLE_TIMEOUT_MS)`
+  — both credit rules evaluate `idleTimeoutMs`, and `startedAt(startMs,
+  idleTimeoutMs)` passes it through, so `copy` (and therefore `onActivity`)
+  carries the configured window with it.
+- `require(idleTimeoutMs > 0)` fails fast: a zero window would credit nothing
+  and quietly erase active time — the same named-contract style as
+  `GoalRepository.extend`'s `require`.
+- `IDLE_TIMEOUT_MS` stays as the spec default, so the reporting throttles in
+  `ReaderViewModel` / `SpeedViewModel` (`IDLE_TIMEOUT_MS /
+  ACTIVITY_REPORT_DIVISOR`) and `SessionRecorder`'s default ledger keep
+  working unchanged.
+
+**Test evidence (red first).** Three tests written before the parameter
+existed, **red** with `No parameter with name 'idleTimeoutMs'` /
+`Unresolved reference 'idleTimeoutMs'` at `ActiveTimeLedgerTest.kt:105, 111,
+117, 124, 131`: a 10 s window credits 10 s (not 90 s), the window survives the
+copies `onActivity` makes (16 000 ms union, not `6 s + 90 s`), and a zero
+window is rejected.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **263 / 0** (+3);
+`:core:data:testDebugUnitTest` → **140 / 0**; `:app:assembleDebug`
+`:app:lintDebug` → EXIT 0. Commit `e2a312f`.
+
+**Known gaps.** Configurable *at the model*, not yet by the user: no settings
+key, string or UI exists for it (F13 does not enumerate one), so
+`SessionRecorder` still builds its ledger with the spec default. Making the
+value user-configurable needs a settings entry (Wave F) **and** the reader's
+activity-report cadence to follow it (it must stay ≤ the timeout), which is
+why this row stops at the ledger.
+
 
 
 ---
