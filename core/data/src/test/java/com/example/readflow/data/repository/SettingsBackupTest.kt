@@ -92,6 +92,9 @@ class SettingsBackupTest {
         assertEquals(defaults.speedChunkWidthPercent, decoded.speedChunkWidthPercent)
         assertEquals(defaults.speedFontWeight, decoded.speedFontWeight)
         assertEquals(defaults.speedDyslexiaFont, decoded.speedDyslexiaFont)
+        // RP-125: an archive written before the volume-key field decodes to
+        // the WS-9.5 default (on) instead of failing the whole restore.
+        assertEquals(defaults.volumeKeyTurn, decoded.volumeKeyTurn)
     }
 
     /** Every property set to a value different from its AppSettings default. */
@@ -129,5 +132,8 @@ class SettingsBackupTest {
         speedChunkWidthPercent = 50,
         speedFontWeight = SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD,
         speedDyslexiaFont = true,
+        // RP-125 (WS-14.3): volume-key page turning, stored like every other
+        // reader preference (default true, so false is the non-default here).
+        volumeKeyTurn = false,
     )
 }

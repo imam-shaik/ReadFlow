@@ -39,6 +39,9 @@ class SettingsRepository @Inject constructor(
         val TAP_ZONE_LEFT = intPreferencesKey("tap_zone_left_percent")
         val TAP_ZONE_RIGHT = intPreferencesKey("tap_zone_right_percent")
         val LEFT_HANDED = booleanPreferencesKey("left_handed")
+        // RP-125 (WS-9.5/WS-14.3): volume keys turn pages — stored like every
+        // other reader preference instead of a reader-side constant.
+        val VOLUME_KEY_TURN = booleanPreferencesKey("volume_key_turn")
         val SPEED_DEFAULT_WPM = intPreferencesKey("speed_default_wpm")
         val SPEED_PUNCTUATION = stringPreferencesKey("speed_punctuation_pauses")
         // RP-122 (F11 appearance): how the speed display looks. Theme, font,
@@ -79,6 +82,8 @@ class SettingsRepository @Inject constructor(
         val tapZoneLeftPercent: Int = 25,
         val tapZoneRightPercent: Int = 25,
         val leftHanded: Boolean = false,
+        /** WS-9.5: volume keys turn pages; on by default, stored since RP-125. */
+        val volumeKeyTurn: Boolean = true,
         val speedDefaultWpm: Int = 250,
         val speedPunctuationPauses: String = "NORMAL",
         // RP-122 (F11 appearance, spec BUILD_PLAN:335): the speed display's
@@ -153,6 +158,7 @@ class SettingsRepository @Inject constructor(
             tapZoneLeftPercent = p[Keys.TAP_ZONE_LEFT] ?: 25,
             tapZoneRightPercent = p[Keys.TAP_ZONE_RIGHT] ?: 25,
             leftHanded = p[Keys.LEFT_HANDED] ?: false,
+            volumeKeyTurn = p[Keys.VOLUME_KEY_TURN] ?: true,
             speedDefaultWpm = p[Keys.SPEED_DEFAULT_WPM] ?: 250,
             speedPunctuationPauses = p[Keys.SPEED_PUNCTUATION] ?: "NORMAL",
             speedOrpColor = p[Keys.SPEED_ORP_COLOR] ?: AppSettings.ORP_COLOR_FOLLOW_TEXT,
@@ -205,6 +211,7 @@ class SettingsRepository @Inject constructor(
         it[Keys.TAP_ZONE_RIGHT] = right
     }
     suspend fun setLeftHanded(on: Boolean) = context.settingsStore.edit { it[Keys.LEFT_HANDED] = on }
+    suspend fun setVolumeKeyTurn(on: Boolean) = context.settingsStore.edit { it[Keys.VOLUME_KEY_TURN] = on }
     suspend fun setDefaultWpm(wpm: Int) = context.settingsStore.edit { it[Keys.SPEED_DEFAULT_WPM] = wpm }
     suspend fun setSpeedPunctuationPauses(mode: String) = context.settingsStore.edit { it[Keys.SPEED_PUNCTUATION] = mode }
 

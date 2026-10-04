@@ -73,6 +73,7 @@ class SettingsViewModel @Inject constructor(
     fun setHighContrast(on: Boolean) = launch { repository.setHighContrast(on) }
     fun setTapZones(left: Int, right: Int) = launch { repository.setTapZones(left, right) }
     fun setLeftHanded(on: Boolean) = launch { repository.setLeftHanded(on) }
+    fun setVolumeKeyTurn(on: Boolean) = launch { repository.setVolumeKeyTurn(on) }
     fun setDefaultWpm(wpm: Int) = launch { repository.setDefaultWpm(wpm) }
 
     // -- RP-122 (F11 appearance): the speed display's own options --------------

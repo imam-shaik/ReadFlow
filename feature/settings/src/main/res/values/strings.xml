@@ -13,6 +13,8 @@
     <string name="settings_high_contrast">High contrast</string>
     <string name="settings_tap_zones">Tap zones (left / right)</string>
     <string name="settings_left_handed">Left-handed controls</string>
+    <!-- RP-125 (WS-9.5): volume keys turn pages -->
+    <string name="settings_volume_key_turn">Volume keys turn pages</string>
     <string name="settings_default_wpm">Default speed (wpm)</string>
     <!-- RP-122: speed appearance (F11) -->
     <string name="settings_speed_orp_color">ORP colour</string>

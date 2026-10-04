@@ -206,6 +206,12 @@ class ReaderViewModel @Inject constructor(
     private var lastActivityReportAt: Long = 0L
 
     /**
+     * RP-125 (WS-14.3): the last typography payload handed to the session, so
+     * live settings changes re-apply only when the payload actually changed.
+     */
+    private var lastAppliedTypography: com.example.readflow.document.TypographyValues? = null
+
+    /**
      * WS-7.3: small in-memory page window (current ±2); the rest streams on demand.
      * Evicted bitmaps are dropped, never `recycle()`d — the UI may still draw the
      * last-shown bitmap while a newer page loads, and on API ≥ 26 (minSdk 28)
@@ -1127,6 +1133,11 @@ class ReaderViewModel @Inject constructor(
                 _lastHighlightColor.value = settings.lastHighlightColor
             }
         }
+        // RP-125 (WS-14.3): settings are live — the Ready snapshot and the
+        // open session follow DataStore changes instead of freezing at open().
+        viewModelScope.launch(context = safeHandler) {
+            settingsRepository.settings.collect { applySettings(it) }
+        }
         open(password = null)
     }
 
@@ -1155,7 +1166,9 @@ class ReaderViewModel @Inject constructor(
                     session = s
                     // D.2: the user's typography rides with the session (reflow engines
                     // apply it at navigation start; other engines ignore it).
-                    s.applyTypography(settings.toTypographyValues())
+                    val openTypography = settings.toTypographyValues()
+                    s.applyTypography(openTypography)
+                    lastAppliedTypography = openTypography
                     bookRepository.markOpened(bookId, System.currentTimeMillis())
                     sessionRecorder.start(bookId)
                     // F10: real words-per-page density feeds the words-read estimate.
@@ -1495,6 +1508,26 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * RP-125 (WS-14.3): one live settings emission — refresh the Ready
+     * snapshot (tap zones, handedness, theme, motion, volume keys) and push a
+     * changed typography payload to the open session. Identical payloads are
+     * not re-applied, and any DataStore edit (a highlight colour, say) that
+     * touches neither concern leaves the reader alone.
+     */
+    private fun applySettings(settings: com.example.readflow.data.repository.SettingsRepository.AppSettings) {
+        val snapshot = settings.toSnapshot()
+        val ready = _state.value as? ReaderUiState.Ready
+        if (ready != null && ready.settings != snapshot) {
+            _state.value = ready.copy(settings = snapshot)
+        }
+        val typography = settings.toTypographyValues()
+        if (typography != lastAppliedTypography) {
+            lastAppliedTypography = typography
+            session?.applyTypography(typography)
+        }
+    }
+
     /** D.2: maps stored typography settings onto the neutral engine payload. */
     private fun com.example.readflow.data.repository.SettingsRepository.AppSettings.toTypographyValues() =
         com.example.readflow.document.TypographyValues(
@@ -1520,6 +1553,7 @@ class ReaderViewModel @Inject constructor(
             repo.setTypeHyphenation(values.hyphenation)
         }
         session?.applyTypography(values)
+        lastAppliedTypography = values
     }
 
     private fun com.example.readflow.data.repository.SettingsRepository.AppSettings.toSnapshot() =
@@ -1528,7 +1562,7 @@ class ReaderViewModel @Inject constructor(
             tapZoneLeftPercent = tapZoneLeftPercent,
             tapZoneRightPercent = tapZoneRightPercent,
             leftHanded = leftHanded,
-            volumeKeyTurn = VOLUME_KEY_TURN_DEFAULT,
+            volumeKeyTurn = volumeKeyTurn,
             reduceMotion = reduceMotion,
         )
 
@@ -1615,9 +1649,6 @@ class ReaderViewModel @Inject constructor(
 
         /** RP-110: preview thumbnails kept alive while scrubbing. */
         const val THUMBNAIL_CACHE_MAX_ENTRIES = 8
-
-        /** Volume-key page turning is on by default (WS-9.5); wired to settings in WS-14.3. */
-        const val VOLUME_KEY_TURN_DEFAULT = true
 
         /** F9.3 note cap (spec: max 10 000 chars). */
         const val MAX_NOTE_CHARS = 10_000

@@ -22,6 +22,9 @@ data class SettingsBackup(
     val tapZoneLeftPercent: Int,
     val tapZoneRightPercent: Int,
     val leftHanded: Boolean,
+    // RP-125 (WS-14.3): volume-key page turning, defaulted from AppSettings so
+    // archives written before it still decode.
+    val volumeKeyTurn: Boolean = SettingsRepository.AppSettings().volumeKeyTurn,
     val speedDefaultWpm: Int,
     val speedPunctuationPauses: String,
     // RP-122 (F11 appearance): the speed display's options, defaulted from
@@ -59,6 +62,7 @@ data class SettingsBackup(
             tapZoneLeftPercent = s.tapZoneLeftPercent,
             tapZoneRightPercent = s.tapZoneRightPercent,
             leftHanded = s.leftHanded,
+            volumeKeyTurn = s.volumeKeyTurn,
             speedDefaultWpm = s.speedDefaultWpm,
             speedPunctuationPauses = s.speedPunctuationPauses,
             speedOrpColor = s.speedOrpColor,
@@ -99,6 +103,7 @@ suspend fun SettingsRepository.restoreSettings(backup: SettingsBackup) {
     setHighContrast(backup.highContrast)
     setTapZones(backup.tapZoneLeftPercent, backup.tapZoneRightPercent)
     setLeftHanded(backup.leftHanded)
+    setVolumeKeyTurn(backup.volumeKeyTurn)
     setDefaultWpm(backup.speedDefaultWpm)
     setSpeedPunctuationPauses(backup.speedPunctuationPauses)
     setSpeedOrpColor(backup.speedOrpColor)

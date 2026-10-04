@@ -485,6 +485,11 @@ private fun GesturesPane(
         checked = settings.leftHanded,
         onCheckedChange = viewModel::setLeftHanded,
     )
+    SwitchRow(
+        label = stringResource(SettingsR.string.settings_volume_key_turn),
+        checked = settings.volumeKeyTurn,
+        onCheckedChange = viewModel::setVolumeKeyTurn,
+    )
     Text(
         text = stringResource(SettingsR.string.settings_tap_zones) +
             ": ${settings.tapZoneLeftPercent}% / ${settings.tapZoneRightPercent}%",

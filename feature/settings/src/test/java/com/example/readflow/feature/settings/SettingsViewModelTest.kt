@@ -385,6 +385,17 @@ class SettingsViewModelTest {
         assertEquals(ReaderTheme.SEPIA.name, repository.settings.first().readerTheme)
     }
 
+    @Test
+    fun volumeKeyTurn_roundTripsThroughTheViewModelSetter() = runTest {
+        assertTrue(viewModel.settings.first().volumeKeyTurn)
+
+        viewModel.setVolumeKeyTurn(false)
+
+        // Suspending until the store emits makes the fire-and-forget setter
+        // deterministic; the value itself must be the stored false.
+        assertFalse(viewModel.settings.first { !it.volumeKeyTurn }.volumeKeyTurn)
+    }
+
     // -- E.2/E.3 reminder health & test-fire -------------------------------------
 
     @Test
