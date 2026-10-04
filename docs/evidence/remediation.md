@@ -2376,6 +2376,61 @@ named the old type, but any *new* code that wants the domain type must import
 `BookCollection`; the stdlib `Collection<…>` uses in `BackupManager` and
 `IndexScheduler` were never affected (they do not import the model).
 
+### RP-062 — the minutes-target nullability contract — DONE 2026-10-03
+
+**Finding.** The row names `Goal.dailyMinutes`, which does not exist: the
+stored field is `Goal.minutesPerDay: Int?` (F12.1's "optional minutes/day
+target"). Two things were wrong with its contract.
+
+1. **Undocumented.** The field carried no KDoc, while
+   `GoalCalculation.dailyMinutes` received its contract in RP-055;
+   `GoalEngine.qualifies` said "null when there is none" and
+   `StatsEngine.merge` said "null = no goal" — both imprecise, because `null`
+   also means "a goal with **no** minutes target" (same default bar).
+2. **`null` meant two different things.** Repository `edit` (RP-189) reads
+   `null` as "keep the stored value", so the one thing `null` could never say
+   is "drop this". The edit dialog *offers* clearing — it empties the field,
+   enables Save (`changed` is true) and passes `null` — and the stored target
+   silently survived: F12.1 makes the target optional, yet the app could set
+   and change it but never clear it. A second inconsistency: the edit dialog
+   dropped `0` through a `> 0` filter while the create dialog stored it, so
+   the same typed value meant "zero-minute target" in one dialog and
+   "unchanged" in the other.
+
+**Fix.**
+
+- `Goal.minutesPerDay` now documents all three states: `null` = no target (bar
+  falls back to `DEFAULT_QUALIFYING_MINUTES`), `> 0` = target (bar
+  `min(target, default)`), `0` = explicit zero-minute target (bar zero, any
+  session qualifies — the behaviour `SessionRecorderTest` pins).
+- `GoalRepository.edit(…, clearMinutesPerDay: Boolean = false)` — the second
+  documented exception to null-means-keep (after `targetDate`), and it wins
+  over `minutesPerDay`. RP-189's contract for every other parameter is
+  untouched.
+- `GoalDetailViewModel.edit` forwards the flag; `EditGoalDialog` reports
+  `clearMinutes` only when the field went **blank** on a goal that had a
+  target, and parses digits as-is so `0` reaches the model as the zero-minute
+  target.
+- `qualifies` / `merge` wording corrected.
+
+**Test evidence (red first).** Both tests were written before the parameter
+existed and ran **red** with `No parameter with name 'clearMinutesPerDay'` —
+`GoalRepositoryTest.kt:232` and `GoalDetailViewModelTest.kt:234`. A third test
+(`edit_keepsMinutesTarget_withoutTheClearFlag`) pins RP-189 against the new
+parameter. Green afterwards: clear stores `null`, a plain `null` edit still
+keeps `30`.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **260 / 0**;
+`:core:data:testDebugUnitTest` → **140 / 0** (+2);
+`:feature:goals:testDebugUnitTest` → **8 / 0** (+1); `:app:assembleDebug`
+`:app:lintDebug` → EXIT 0. Commit `64e5d30`.
+
+**Known gaps.** The dialog wiring (Compose) is compile-verified, not
+unit-tested — no JVM harness covers `EditGoalDialog`; the contract itself is
+tested at repository and ViewModel level. The create dialog's
+`minutesText.toIntOrNull()` needed no change: blank = none and `0` = zero
+target is now the rule in *both* dialogs.
+
 
 
 ---
