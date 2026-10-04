@@ -2648,6 +2648,62 @@ silent rewrite of the spec example (RP-045 precedent). If the owner later
 wants the literal example, ADR-010 lists the one-commit change (round vs
 truncate, or `currentPage/total`) with matching test edits.
 
+### RP-050 — `PauseLevel` setting never applied — DONE 2026-10-04 (⚖ owner: apply it to playback)
+
+**Finding.** The spec's "Punctuation pauses: Off / Light / Normal / Strong"
+(F6.1, F11) *is* stored — `SettingsRepository.Keys.SPEED_PUNCTUATION`
+(`speed_punctuation_pauses`, default `NORMAL`, carried in `SettingsBackup`) —
+but nothing read it. The playback loop in `SpeedViewModel` called
+`RsvpTimeline.chunkDelayMs(chunk, effectiveWpm)` with the default
+`NORMAL`, and `SpeedUiState.pauses: SpeedTiming.PauseLevel` had **zero**
+readers anywhere in the repo (`SpeedTiming.delayMsFor` was test-only).
+So a user flipping the setting changed a value nobody consumed.
+
+**Fix.**
+- `RsvpTimeline.PauseSetting.from(raw)` — the stored string becomes typed
+  before playback: case-insensitive/locale-invariant; legacy `NONE`
+  (the `SpeedTiming.PauseLevel` spelling) → `OFF`; `NORMAL` explicit;
+  anything else (null, blank, legacy `SHORT`/`LONG` from old backups,
+  garbage) → the spec default `NORMAL`, so a bad value can never mute or
+  amplify the pauses.
+- `SpeedUiState.pauses` (dead) replaced by
+  `pauseSetting: RsvpTimeline.PauseSetting`, filled in `loadText()` from
+  `settingsRepository.settings.first()` next to `wpm`/`appearance`.
+- The run captures it once beside the grouping
+  (`SpeedViewModel` L410) and passes it to
+  `RsvpTimeline.chunkDelayMs(chunk, effectiveWpm, pauseSetting)` (L455).
+
+**Test evidence (red first).**
+- `core:model`: `RsvpTimelineTest.kt:106-111 Unresolved reference 'from'`
+  (compile failure) → green after `from()`.
+- `feature:speedread`: `SpeedPauseSettingTest.kt:100/107 Unresolved
+  reference 'pauseSetting'` (compile failure) → green after wiring.
+
+**Commands + results (hash).**
+- `:core:model:testDebugUnitTest` → BUILD SUCCESSFUL, **269 tests / 0
+  failures** (was 268; `RsvpTimelineTest` 29 / 0).
+- `:feature:speedread:testDebugUnitTest` → BUILD SUCCESSFUL, **53 / 0**;
+  new `SpeedPauseSettingTest` 3 / 0 = state propagation (`STRONG`),
+  unknown-value fallback (`garbage` → `NORMAL`), and an OFF-vs-STRONG
+  virtual-time pacing comparison proving the setting reaches the
+  *scheduler*, not just the state (two runs of the same window; only the
+  stored strength differs).
+- Commits: `3e61eef` (RP-050), `7c1c4af` (spec-ID corrections: dynamic
+  chunking is `F11.2` not `F11.4`, WPM range is the `F11 Controls`
+  clause not `F11.2` — the three citations RP-059 left as a gap, plus
+  the same wrong ID in the RP-118 comments).
+- `:app:assembleDebug` `:app:lintDebug` → **not green**: `document:reflow`
+  fails on the *concurrent session's uncommitted* `DocxEngineFactory.kt`
+  (103-109, argument-type mismatches). Their WIP, not this change —
+  re-run the app gates once it compiles.
+
+**Known gaps.** No settings **UI control** for the strength yet (spec
+F6.1/F11 expose it as a setting; this row's Fix was the playback wiring,
+and the settings pane is inside the concurrent session's churn — no
+strings exist for it either). It is currently reachable only through
+`SettingsRepository.setSpeedPunctuationPauses`. A follow-up row should add
+the Off/Light/Normal/Strong selector once `feature/settings` is free.
+
 
 
 ---

@@ -78,7 +78,7 @@
 | RP-047 | MED | `AppError` hardcoded English (Dep RP-132/089) | Message keys + args | compile + sweep | TODO |
 | RP-048 | MED | `everyNDays` evaluation helper | Pure helper | engine tests | DONE `eae6436` |
 | RP-049 | MED | today-met + `lastFiredAt`-today guards | `shouldFire(reminder, today)` | max-one-per-day tests | DONE `5780226` |
-| RP-050 | MED ⚖ | `PauseLevel` setting never applied | Apply in playback or delete dead API | playback tests | TODO |
+| RP-050 | MED ⚖ | `PauseLevel` setting never applied | Apply in playback or delete dead API | playback tests | DONE `3e61eef` |
 | RP-051 | MED | Presets wrong (4×WPM, no grouping) | `(wpm, wordsPerChunk)` pairs; 150…1500 + 4 readability | preset tests | DONE `780f84b` |
 | RP-052 | MED | `UniquePages` credits without forward entry | Require forward entry + ≥3 s | both-direction cases | DONE `39b74e3` |
 | RP-053 | MED | `core:model` unused Android deps | Drop `coroutines-android`/`annotation`; evaluate kotlin-jvm | build + dependency check | DONE `f99b2bc` |
