@@ -83,8 +83,9 @@ class DocxEngineFactory(
             // 64 MB + 1 instead of being materialised. (The old `extract()` that
             // guarded these caps was never called from production.)
             val runningTotal = LongArray(1)
-            // Stage next to the target, then atomic rename (§7.7 crash recovery).
-            val tmp = File(target.parentFile, target.name + TMP_SUFFIX)
+            // RP-088: stage next to the target under a name nobody else holds,
+            // then atomic rename (§7.7 crash recovery).
+            val tmp = stagingFileFor(target)
             try {
                 safe.openEntryBounded(zip, DOCX_DOCUMENT_ENTRY, runningTotal)?.use { doc ->
                     // RP-084: relationships resolve the pictures in document.xml
@@ -133,6 +134,27 @@ class DocxEngineFactory(
 
         /** Suffix of the staged conversion, matched by the startup `*.tmp` sweeper (RP-002). */
         const val TMP_SUFFIX = ".tmp"
+
+        /**
+         * RP-088: the staging file for **one** conversion of [target].
+         *
+         * The pre-RP-088 name was the fixed `target.name + TMP_SUFFIX`, so two
+         * opens of the same book — a double-tapped card, the indexer racing the
+         * reader, a cover fetch during import — wrote the same zip from two
+         * threads and the later `renameTo` could publish a half-written file.
+         * `createTempFile` picks a name no other conversion holds and creates
+         * it atomically, in the target's own directory so the rename stays on
+         * one filesystem.
+         *
+         * The `.tmp` suffix is deliberately unchanged: RP-002's startup sweep
+         * reclaims stale `.tmp` files in `converted/`, so a conversion
+         * interrupted by process death is still deleted on the next cold start
+         * (`StorageSweeper`, `core/data`).
+         */
+        internal fun stagingFileFor(target: File): File {
+            target.parentFile?.mkdirs()
+            return File.createTempFile(target.name, TMP_SUFFIX, target.parentFile)
+        }
 
         /** DOCX main part, definitions and side parts in the OPC package. */
         const val DOCX_DOCUMENT_ENTRY = "word/document.xml"
