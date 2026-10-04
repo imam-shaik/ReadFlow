@@ -88,7 +88,7 @@ internal class ReflowReaderFragment : Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
-        val id = arguments?.getInt(ARG_CONTAINER_ID) ?: View.generateViewId()
+        val id = containerIdFrom(arguments)
         return FrameLayout(requireContext()).apply { this.id = id }
     }
 
@@ -148,6 +148,23 @@ internal class ReflowReaderFragment : Fragment() {
         const val TAG = "ReflowReaderFragment"
         const val NAVIGATOR_TAG = "reflow_navigator"
         const val ARG_CONTAINER_ID = "containerId"
+
+        /**
+         * RP-093: the container view id for this instantiation.
+         *
+         * `Bundle.getInt` returns **0** when the key is absent, so the previous
+         * `arguments?.getInt(ARG_CONTAINER_ID) ?: View.generateViewId()` never
+         * reached its fallback: a fragment installed without the argument got
+         * view id 0 and `onViewCreated` then committed the navigator into a
+         * container that does not exist. `containsKey` is the only way to tell
+         * "absent" from "present and zero"; `generateViewId` never returns 0.
+         */
+        internal fun containerIdFrom(args: Bundle?): Int =
+            if (args != null && args.containsKey(ARG_CONTAINER_ID)) {
+                args.getInt(ARG_CONTAINER_ID)
+            } else {
+                View.generateViewId()
+            }
 
         /** Centre tap zone (F7): middle 50 % of the navigator view width. */
         const val CENTRE_ZONE_START = 0.25f
