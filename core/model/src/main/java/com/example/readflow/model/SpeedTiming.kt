@@ -14,7 +14,7 @@ object SpeedTiming {
      */
     enum class PauseLevel { NONE, SHORT, NORMAL, LONG }
 
-    /** Spec F11.2: 50–3000 WPM (was capped at 1000 — spec violation, fixed WS-12.2). */
+    /** Spec F11 Controls: 50–3000 WPM (was capped at 1000 — spec violation, fixed WS-12.2). */
     const val MIN_WPM = 50
     const val MAX_WPM = 3000
     const val DEFAULT_WPM = 250
@@ -191,7 +191,7 @@ object SpeedTiming {
 
     /**
      * Groups structured tokens into display chunks of [grouping] tokens that
-     * never straddle a sentence **or a clause** (F11.4 dynamic chunking — a
+     * never straddle a sentence **or a clause** (F11.2 dynamic chunking — a
      * chunk is a phrase, so the ideas inside it stay together).
      */
     fun groupTokens(tokens: List<Token>, grouping: Int): List<List<Token>> {
@@ -219,7 +219,7 @@ object SpeedTiming {
      * exclusive end index of the chunk that contains it. Indexing rather than
      * iterating lets a loop resume from any token - the cursor may sit inside
      * a chunk after a manual step - while every chunk it then produces still
-     * stops at the same sentence, clause or paragraph (RP-118, F11.4).
+     * stops at the same sentence, clause or paragraph (RP-118, F11.2).
      *
      * The table is initialised to [tokens.size] - the safe "runs to the end"
      * answer - and then filled chunk by chunk.

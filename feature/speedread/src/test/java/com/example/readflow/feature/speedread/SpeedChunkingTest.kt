@@ -50,7 +50,7 @@ private const val FIXTURE = "One two three. Four five six. Seven eight nine."
 private const val GROUPING = 5
 
 /**
- * RP-118 - F11.4 dynamic chunking: a displayed chunk is a phrase, so it stops
+ * RP-118 - F11.2 dynamic chunking: a displayed chunk is a phrase, so it stops
  * at a sentence instead of running through it. The scheduler takes its chunk
  * ends from the pure `SpeedTiming.chunkEnds` table (which is `groupTokens`
  * flattened for indexing), and this test watches the indexes the scheduler
