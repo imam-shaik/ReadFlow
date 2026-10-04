@@ -116,7 +116,7 @@
 | RP-080 | MED | Reflow fragment never uninstalled → leak | `uninstall()` on dispose; safe commit | 100× open/close note | DONE `6e1f0e4` |
 | RP-081 | MED | Static `pendingSession` leak | Clear on failure/close | close test | DONE `e37d4a8` |
 | RP-082 | MED | WebView hardening absent (N1/§7.2) | `blockNetworkLoads=true` + `shouldInterceptRequest` deny-list | interceptor test | DONE `4042ec6` |
-| RP-083 | MED | EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup | Typed mapping; fix AppError args | EPUB error fixtures | TODO |
+| RP-083 | MED | EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup | Typed mapping; fix AppError args | EPUB error fixtures | DONE `1496173` |
 | RP-084 | MED | DOCX images silently dropped | `w:drawing`/`w:pict` → EPUB media | image fixture | TODO |
 | RP-085 | MED | Missing `styles.xml`/footnotes/sub-sup/section breaks | Implement per D5 | fixture corpus | TODO |
 | RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | TODO |

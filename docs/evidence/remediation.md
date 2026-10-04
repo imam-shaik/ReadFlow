@@ -3074,6 +3074,93 @@ afterwards is hardened; the in-process deny-list is not. Documented here rather
 than papered over: there is no Readium hook between `onCreateView` and the first
 load (`EpubNavigatorFragment` is `final`, `R2EpubPageFragment` is `final`).
 
+### RP-083 — EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup — DONE 2026-10-03
+
+**Finding.** `EpubSession.prepare()` mapped **every** `PublicationOpener.OpenError`
+to `Corrupt`/`Unsupported` and got the `AppError` arguments backwards in both
+places: `AppError.Corrupt(cause = Exception(CORRUPT_ASSET_MESSAGE))` buried the
+human sentence ("Could not read the EPUB file.") inside `cause`, so the user only
+ever saw the generic damage copy, and `AppError.Corrupt(cause =
+Exception(error.message))` / `AppError.Unsupported(error.message)` pushed Readium's
+raw detail into `userMessage`, which `feature/reader` renders verbatim —
+edgecase §105 ("never show raw exceptions"). A password- or DRM-protected EPUB
+therefore surfaced as *damaged*, and `ReaderViewModel`'s typed handling
+(`askPassword` / `retryable` are derived from the `AppError` subtype) could not
+tell it apart.
+
+Three verified facts about readium-streamer 3.3.0 (javap of the API jar) decide
+what the typed answer should be: `PublicationOpener.OpenError` has exactly two
+subtypes — `Reading(ReadError)` and `FormatNotSupported(Error)` — so no branch
+can say "wrong password"; `open(asset, credentials, allowUserInteraction)` does
+accept the password, but the opener is built with the default
+`PublicationOpener(parser)` constructor, whose only registered protection is
+`FallbackContentProtection`, and that resolves **format conformance** for LCP /
+ADEPT and never decrypts anything; and `BUILD_PLAN.md` lists "DRM (LCP/Adobe)
+decryption" as **explicitly out of scope**. Raising `PasswordRequired` would
+therefore prompt the user for a password that cannot work and loop on the retry —
+the honest typed answer for a protected EPUB is `AppError.Drm`, whose copy is the
+spec's own example (§"This EPUB is DRM-protected — ReadFlow can't open protected
+books").
+
+The one place a protected EPUB declares itself is `META-INF/encryption.xml`
+(Readium parses it too, `EpubParser.parseEncryptionData`), but the same file is
+also how EPUB 3 declares **font obfuscation** — `EpubDeobfuscator` is built from
+it — so "has an encryption manifest" is *not* "protected", and refusing on it
+would lock users out of ordinary books.
+
+**Fix.** Two parts. (1) New `ReflowEncryption.kt`: `declaresContentEncryption(xml)`
+is pure and counts an `EncryptedData` → `CipherReference/@URI` as protection
+**only** when the target has an extension that is not a font
+(`ttf/otf/ttc/woff/woff2`); a path with no extension is not refused, because a
+false "protected" costs a readable book while a false "readable" costs one
+clearer error message. `epubProtectsContent(file)` reads the manifest out of the
+zip under a hard 1 MB cap and defers to it; parsing uses `XmlPullParser` with
+`FEATURE_PROCESS_DOCDECL = false` (the same §7.3 XXE-hardening idiom as
+`DocxConverter`), and any failure — not a zip, no manifest, unparseable manifest
+— reports `false`. (2) `prepare()`: retrieve failure →
+`Corrupt(userMessage = CORRUPT_ASSET_MESSAGE, cause = ErrorException(error))`;
+`epubProtectsContent(file)` → `AppError.Drm()` *before* the opener runs;
+`OpenError.Reading` → `Corrupt(cause = ErrorException(error))` (damage copy for
+the user, full Readium chain for diagnostics); `OpenError.FormatNotSupported` →
+`Unsupported()` (ReadFlow's own copy, never a toolkit string).
+`org.readium.r2.shared.util.ErrorException` is the toolkit's `Error`→`Throwable`
+adapter, so the cause chain survives instead of being flattened to a string.
+
+**Test evidence.** `ReflowOpenErrorTest` — 8 cases (module 51 → **59/59**). Four
+pure: content encryption on a chapter / package document / image, font
+obfuscation on `.otf` and `.woff2` (must **not** flag), a manifest with no
+`CipherReference`, and malformed manifests (N10: never fatal). Four fixtures,
+built with `EpubPackager.convertTo` plus a zip-rebuild helper that injects
+`META-INF/encryption.xml` or rewrites `container.xml`: encrypted EPUB →
+`AppError.Drm` (not `Corrupt`); font-obfuscated EPUB → **still opens**; a file
+that is not a zip → `Corrupt` whose `userMessage` is `CORRUPT_ASSET_MESSAGE` and
+whose `cause` is non-null; `container.xml` pointing at a missing package document
+→ `Corrupt` with the default damage copy and a `cause` that is an
+`ErrorException` (proving the Readium chain is preserved, not stringified).
+
+**Mutation.** Four edits in one run — disabled the `Drm` check, reverted the
+retrieve mapping to `Corrupt(cause = Exception(CORRUPT_ASSET_MESSAGE))`,
+reverted `Reading` to `Exception(error.message)`, and made `isReadableResource`
+return `true` unconditionally → **4 failed** of 59
+(`an epub that encrypts its content fails as drm not damaged`,
+`font obfuscation alone is not content encryption`,
+`an unreadable file reports the readable message with a real cause`,
+`a damaged epub reports damage with the readium cause`); restored from backups →
+green.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` →
+BUILD SUCCESSFUL (**59/59**, +8). `.\gradlew.bat assembleDebug
+:document:api:testDebugUnitTest :document:reflow:testDebugUnitTest
+:document:api:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m
+33s. Commit `1496173`.
+
+**Known gap.** `OpenError.FormatNotSupported → Unsupported()` has no fixture: no
+corpus file was found that makes Readium report `FormatNotSupported` rather than
+`Reading`, so that branch is enforced only by `when` exhaustiveness. The
+`password` argument is still forwarded to `open(credentials = …)` for the day an
+EPUB protection client exists, but nothing in this path can consume it today —
+documented rather than deleted, so the next engineer does not re-derive it.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
