@@ -6,20 +6,24 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Packages converted DOCX content as a minimal, valid EPUB 3 (spec F5/D5):
- * container.xml, OPF package, nav.xhtml (from headings) and the document chapter.
- * The caller streams the result into the cached `converted/{bookId}.epub`.
+ * container.xml, OPF package, nav.xhtml (from headings), the document chapter
+ * and — RP-084 — every picture the chapter references. The caller streams the
+ * result into the cached `converted/{bookId}.epub`.
  */
 class EpubPackager private constructor(
     private val title: String,
     private val xhtmlBody: String,
     private val headings: List<DocxConverter.Heading>,
+    private val images: List<DocxConverter.ImageRef>,
+    private val mediaSource: File?,
+    private val runningTotal: LongArray,
 ) {
 
     /** Zip member name → content (small: text-only EPUBs are well under a MB). */
-    private fun buildEntries(): List<Pair<String, String>> {
+    private fun buildEntries(pictures: List<DocxConverter.ImageRef>): List<Pair<String, String>> {
         val chapter = buildChapter(title, xhtmlBody)
         val nav = buildNav(headings)
-        val opf = buildOpf(title)
+        val opf = buildOpf(title, pictures)
         val entries = mutableListOf(MIMETYPE to MIMETYPE_CONTENT)
         entries += CONTAINER_PATH to CONTAINER_XML
         entries += CONVERTER_MARKER_PATH to CONVERTER_VERSION
@@ -29,25 +33,64 @@ class EpubPackager private constructor(
         return entries
     }
 
-    /** Writes the EPUB zip to [target] (the caller arranges atomicity). */
+    /**
+     * Writes the EPUB zip to [target] (the caller arranges atomicity).
+     *
+     * RP-084: the manifest is built from the pictures that really exist in the
+     * DOCX, so a relationship pointing at a missing part degrades to no manifest
+     * item instead of an EPUB that declares an entry it never wrote.
+     */
     fun writeTo(target: File) {
         target.parentFile?.mkdirs()
-        ZipOutputStream(target.outputStream().buffered()).use { zip ->
-            var first = true
-            for ((name, content) in buildEntries()) {
-                val entry = java.util.zip.ZipEntry(name)
-                if (first) {
-                    // OCF requires STORED mimetype first, no extra field.
-                    entry.method = java.util.zip.ZipEntry.STORED
-                    entry.size = MIMETYPE_CONTENT.toByteArray().size.toLong()
-                    entry.compressedSize = entry.size
-                    entry.crc = java.util.zip.CRC32().apply {
-                        update(MIMETYPE_CONTENT.toByteArray())
-                    }.value
-                    first = false
+        val reader = mediaSource?.let { SafeZipReader(it) }
+        val source = reader?.open()
+        try {
+            val pictures = if (source == null) {
+                emptyList()
+            } else {
+                images.filter { source.getEntry(it.source) != null }
+            }
+            ZipOutputStream(target.outputStream().buffered()).use { zip ->
+                var first = true
+                for ((name, content) in buildEntries(pictures)) {
+                    val entry = java.util.zip.ZipEntry(name)
+                    if (first) {
+                        // OCF requires STORED mimetype first, no extra field.
+                        entry.method = java.util.zip.ZipEntry.STORED
+                        entry.size = MIMETYPE_CONTENT.toByteArray().size.toLong()
+                        entry.compressedSize = entry.size
+                        entry.crc = java.util.zip.CRC32().apply {
+                            update(MIMETYPE_CONTENT.toByteArray())
+                        }.value
+                        first = false
+                    }
+                    zip.putNextEntry(entry)
+                    zip.write(content.toByteArray())
+                    zip.closeEntry()
                 }
-                zip.putNextEntry(entry)
-                zip.write(content.toByteArray())
+                writePictures(zip, reader, source, pictures)
+            }
+        } finally {
+            source?.close()
+        }
+    }
+
+    /**
+     * RP-084: streams each picture out of the DOCX into `OEBPS/` under the
+     * conversion's shared byte counter (RP-069), so a media-heavy document is
+     * held to the same budget as `document.xml` instead of bypassing it.
+     */
+    private fun writePictures(
+        zip: ZipOutputStream,
+        reader: SafeZipReader?,
+        source: java.util.zip.ZipFile?,
+        pictures: List<DocxConverter.ImageRef>,
+    ) {
+        if (reader == null || source == null) return
+        for (picture in pictures) {
+            reader.openEntryBounded(source, picture.source, runningTotal)?.use { input ->
+                zip.putNextEntry(java.util.zip.ZipEntry(OEBPS_PREFIX + picture.path))
+                input.copyTo(zip, COPY_BUFFER_BYTES)
                 zip.closeEntry()
             }
         }
@@ -120,7 +163,7 @@ class EpubPackager private constructor(
         val children = mutableListOf<NavNode>()
     }
 
-    private fun buildOpf(title: String): String = """
+    private fun buildOpf(title: String, pictures: List<DocxConverter.ImageRef>): String = """
         |<?xml version="1.0" encoding="utf-8"?>
         |<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
         |  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -131,13 +174,27 @@ class EpubPackager private constructor(
         |  </metadata>
         |  <manifest>
         |    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-        |    <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+        |    <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>${imageManifestItems(pictures)}
         |  </manifest>
         |  <spine>
         |    <itemref idref="chapter"/>
         |  </spine>
         |</package>
     """.trimMargin()
+
+    /**
+     * RP-084: one `<item>` per picture, in first-reference order. Without it the
+     * OPF declares no resource for the `<img>` in the chapter and a validating
+     * reader refuses the publication (or, worse, renders a placeholder).
+     */
+    private fun imageManifestItems(pictures: List<DocxConverter.ImageRef>): String = buildString {
+        pictures.forEachIndexed { index, picture ->
+            append("\n    <item id=\"image-").append(index)
+                .append("\" href=\"").append(escape(picture.path))
+                .append("\" media-type=\"").append(DocxImage.mediaType(picture.path))
+                .append("\"/>")
+        }
+    }
 
     private fun escape(value: String): String = value
         .replace("&", "&amp;")
@@ -163,9 +220,17 @@ class EpubPackager private constructor(
         /**
          * Bump when the converter output changes materially (D5). Version 2
          * added heading anchors and `<a href>` nav links (RP-070), so cached
-         * EPUBs without them must be rebuilt.
+         * EPUBs without them must be rebuilt. Version 3 carries the pictures
+         * the chapter references (RP-084) — a cache built without them would
+         * keep showing a document full of holes.
          */
-        const val CONVERTER_VERSION = "2"
+        const val CONVERTER_VERSION = "3"
+
+        /** Every converted part lives beside the chapter, so `<img src>` resolves. */
+        const val OEBPS_PREFIX = "OEBPS/"
+
+        /** RP-069: copy chunk for picture parts (rule 13 — no magic number). */
+        const val COPY_BUFFER_BYTES = 8 * 1024
 
         val CONTAINER_XML = """
             |<?xml version="1.0" encoding="utf-8"?>
@@ -177,17 +242,58 @@ class EpubPackager private constructor(
         """.trimMargin()
 
         /**
-         * Entry point: converts [documentXml] (+ optional [numberingXml]) and writes
-         * a complete EPUB 3 to [target]. Thrown AppExceptions pass through (N10).
+         * Entry point: converts [documentXml] (plus optional [numberingXml] and
+         * [relationshipsXml]) and writes a complete EPUB 3 to [target], carrying
+         * every picture out of [mediaSource] (RP-084). [runningTotal] is the
+         * conversion's shared byte counter (RP-069). Thrown AppExceptions pass
+         * through (N10).
          */
         fun convertTo(
             target: File,
             title: String,
             documentXml: InputStream,
             numberingXml: InputStream? = null,
+            relationshipsXml: InputStream? = null,
+            mediaSource: File? = null,
+            runningTotal: LongArray = LongArray(1),
         ) {
-            val output = DocxConverter(documentXml, numberingXml).convert()
-            EpubPackager(title, output.xhtmlBody, output.headings).writeTo(target)
+            val available = mediaSource?.let { availableMedia(it) }.orEmpty()
+            val output = DocxConverter(
+                documentXml,
+                numberingXml,
+                relationshipsXml,
+                imageExists = { it in available },
+            ).convert()
+            EpubPackager(
+                title,
+                output.xhtmlBody,
+                output.headings,
+                output.images,
+                mediaSource,
+                runningTotal,
+            ).writeTo(target)
+        }
+
+        /**
+         * RP-084: the DOCX entries that could become `<img>`. Read **before** the
+         * chapter is written, so a relationship with no part behind it never
+         * reaches the body — the converted EPUB cannot reference media it does
+         * not contain. Absent or unreadable media simply yields no names, which
+         * leaves the document text-only rather than failing the conversion.
+         */
+        private fun availableMedia(source: File): Set<String> {
+            val zip = SafeZipReader(source).open()
+            try {
+                val names = HashSet<String>()
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val name = entries.nextElement().name
+                    if (DocxImage.isSupported(name)) names += name
+                }
+                return names
+            } finally {
+                zip.close()
+            }
         }
     }
 }

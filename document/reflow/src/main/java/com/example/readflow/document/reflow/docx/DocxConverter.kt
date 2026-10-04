@@ -19,7 +19,9 @@ import org.xmlpull.v1.XmlPullParserFactory
  * - tables → table/tr/th|td;
  * - runs: bold/italic/underline/strike; internal-anchor hyperlinks stay links;
  * - external hyperlink targets are stripped to plain text (§7.3 — no live
- *   external references in converted documents).
+ *   external references in converted documents);
+ * - embedded pictures (RP-084) become `<img>` plus an [ImageRef] the packager
+ *   copies into the EPUB, resolved through `word/_rels/document.xml.rels`.
  *
  * RP-069: both accumulators — the per-paragraph text buffer and the class-level
  * output buffer — are capped at [MAX_BODY_CHARS] so a hostile archive fails
@@ -31,10 +33,27 @@ internal class DocxConverterException(message: String, cause: Throwable? = null)
 class DocxConverter(
     private val documentXml: InputStream,
     private val numberingXml: InputStream? = null,
+    private val relationshipsXml: InputStream? = null,
+    private val imageExists: (String) -> Boolean = { true },
 ) {
 
-    /** Result of a conversion pass. */
-    data class Output(val xhtmlBody: String, val headings: List<Heading>)
+    /**
+     * Result of a conversion pass. [images] lists the picture parts the body
+     * now references, so the packager writes exactly what the chapter points at.
+     */
+    data class Output(
+        val xhtmlBody: String,
+        val headings: List<Heading>,
+        val images: List<ImageRef> = emptyList(),
+    )
+
+    /**
+     * RP-084: one embedded picture carried into the EPUB. [source] is its entry
+     * inside the DOCX (`word/media/image1.png`), [path] the entry it becomes in
+     * the package (`OEBPS/` + [path]) — which is also the `<img src>` the
+     * chapter resolves, since the chapter itself lives at `OEBPS/chapter.xhtml`.
+     */
+    data class ImageRef(val source: String, val path: String)
 
     /**
      * RP-070: one TOC entry. [id] is the anchor emitted on the heading element
@@ -47,13 +66,24 @@ class DocxConverter(
     /** numId → ordered? resolved from numbering.xml; unknown ids default to unordered. */
     private val orderedLists: MutableSet<String> = HashSet()
 
+    /** RP-084: relationship id → package part, for image relationships only. */
+    private val imageTargets: MutableMap<String, String> = HashMap()
+
+    /** RP-084: EPUB path → DOCX part, in first-reference order (dedupes hrefs). */
+    private val images: MutableMap<String, String> = LinkedHashMap()
+
     private val body = StringBuilder()
     private val headings = mutableListOf<Heading>()
 
     fun convert(): Output {
         numberingXml?.use { parseNumbering(it) }
+        relationshipsXml?.use { parseRelationships(it) }
         documentXml.use { parseDocument(it) }
-        return Output(body.toString(), headings.toList())
+        return Output(
+            body.toString(),
+            headings.toList(),
+            images.map { (path, source) -> ImageRef(source = source, path = path) },
+        )
     }
 
     // ---- numbering.xml: which list ids are ordered -----------------------
@@ -98,6 +128,42 @@ class DocxConverter(
         }
     }
 
+    // ---- _rels/document.xml.rels: which rIds name a package picture --------
+
+    /**
+     * RP-084: relationship id → target for **image** relationships only. The
+     * map is the only per-document structure this pass retains, so it is capped
+     * at [MAX_IMAGE_RELATIONSHIPS] — a rels part listing a million pictures
+     * fails typed instead of allocating a million entries (rule 13, N10).
+     *
+     * External relationships (`TargetMode`) are skipped here: §7.3 forbids the
+     * converted document from carrying a live reference to anything outside the
+     * package, which is also what keeps a hostile `Target` from becoming a
+     * network fetch in the reader.
+     */
+    private fun parseRelationships(input: InputStream) {
+        val parser = newParser(input)
+        loop@ while (true) {
+            when (parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break@loop
+                XmlPullParser.START_TAG -> if (parser.elementName == TAG_RELATIONSHIP) {
+                    val id = parser.attrValue(ATTR_REL_ID)
+                    val target = parser.attrValue(ATTR_TARGET)
+                    val type = parser.attrValue(ATTR_TYPE)
+                    val internal = parser.attrValue(ATTR_TARGET_MODE) == null
+                    if (id != null && target != null && internal &&
+                        type != null && type.endsWith(REL_TYPE_IMAGE_SUFFIX)
+                    ) {
+                        if (imageTargets.size >= MAX_IMAGE_RELATIONSHIPS) {
+                            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                        }
+                        imageTargets[id] = target
+                    }
+                }
+            }
+        }
+    }
+
     // ---- document.xml: body emission -------------------------------------
 
     private fun parseDocument(input: InputStream) {
@@ -117,6 +183,10 @@ class DocxConverter(
         val listState = ArrayDeque<String>() // open <ol>/<ul> tags
         var linkStart = -1
         var linkTarget: String? = null
+        // RP-084: depth of open w:drawing/w:pict/w:object groups. The ids a
+        // group collects are consumed exactly once, at that group's END_TAG.
+        var imageGroupDepth = 0
+        val imageRelIds = mutableListOf<String>()
 
         loop@ while (true) {
             when (val event = parser.next()) {
@@ -180,6 +250,16 @@ class DocxConverter(
                     TAG_TABLE_CELL -> if (tableDepth == 1) {
                         cellParagraphs = mutableListOf()
                     }
+                    TAG_DRAWING, TAG_PICT, TAG_OBJECT -> if (imageGroupDepth == 0) {
+                        // RP-084: the outermost picture group owns the ids below.
+                        imageGroupDepth = 1
+                        imageRelIds.clear()
+                    } else imageGroupDepth++
+                    TAG_IMAGE_REFERENCE, TAG_IMAGE_REFERENCE_VML -> if (imageGroupDepth > 0) {
+                        // DrawingML names the part in r:embed, legacy VML in r:id.
+                        parser.attrValue(ATTR_EMBED)?.let(imageRelIds::add)
+                        parser.attrValue(ATTR_IMAGE_REF)?.let(imageRelIds::add)
+                    }
                 }
                 XmlPullParser.END_TAG -> when (parser.elementName) {
                     TAG_PARAGRAPH_PROPERTIES -> inPPr = false
@@ -220,11 +300,60 @@ class DocxConverter(
                         tableDepth--
                         if (tableDepth == 0) emitTable(tableRows)
                     }
+                    TAG_DRAWING, TAG_PICT, TAG_OBJECT -> if (imageGroupDepth > 0) {
+                        imageGroupDepth--
+                        if (imageGroupDepth == 0) emitImage(imageRelIds, textBuf)
+                    }
                 }
             }
         }
         closeLists(body, listState)
         body.append(BODY_CLOSE)
+    }
+
+    // ---- embedded pictures (RP-084) ---------------------------------------
+
+    /**
+     * Turns the relationship ids collected inside one `w:drawing`/`w:pict`/
+     * `w:object` into a single `<img>` in the paragraph buffer. A drawing
+     * carries at most one real picture part — the rest are fallbacks — so the
+     * first id that resolves to a supported, present part wins and the others
+     * are ignored rather than stacked in the text flow.
+     */
+    private fun emitImage(relIds: List<String>, textBuf: StringBuilder) {
+        val markup = imageMarkup(relIds) ?: return
+        spend(textBuf, markup.length)
+        textBuf.append(markup)
+    }
+
+    private fun imageMarkup(relIds: List<String>): String? {
+        for (id in relIds) {
+            val target = imageTargets[id] ?: continue
+            val source = packagePart(target) ?: continue
+            if (!DocxImage.isSupported(source)) continue
+            if (!imageExists(source)) continue
+            images[source.removePrefix(PACKAGE_WORD_PREFIX)] = source
+            return IMG_OPEN + escape(source.removePrefix(PACKAGE_WORD_PREFIX)) + IMG_CLOSE
+        }
+        return null
+    }
+
+    /**
+     * RP-084 (§7.3): resolves a relationship `Target` against the `word/` part
+     * directory into the entry name inside the DOCX. A target that would climb
+     * out of the archive — `..`, a URI scheme, a drive letter — returns null,
+     * so neither the copy step nor the `<img src>` it emits can ever point
+     * outside the package (and, in the EPUB, outside `OEBPS/`).
+     */
+    private fun packagePart(target: String): String? {
+        val slashed = target.replace('\\', '/')
+        val absolute = slashed.startsWith('/')
+        val normalized = slashed.removePrefix("/")
+        if (normalized.isEmpty() || normalized.contains(':')) return null
+        val segments = normalized.split('/').filter { it.isNotEmpty() && it != "." }
+        if (segments.isEmpty() || segments.any { it == ".." }) return null
+        val relative = segments.joinToString("/")
+        return if (absolute) relative else PACKAGE_WORD_PREFIX + relative
     }
 
     private fun flushParagraph(
@@ -238,8 +367,12 @@ class DocxConverter(
         // RP-069: the output buffer is the memory a conversion actually keeps.
         spend(body, text.length + MARKUP_SLACK)
         val level = paragraph.headingLevel()
+        // RP-084: a heading whose whole label is markup — a picture (RP-084) or
+        // a lone <br/> — has nothing to print in the TOC, so it falls through
+        // to body text and the nav never gains a blank entry (RP-070).
+        val headingTitle = if (level == null) "" else rawHeadingTitle(text)
         when {
-            level != null -> {
+            level != null && headingTitle.isNotEmpty() -> {
                 closeLists(body, listState)
                 // RP-070: without a stable anchor the nav can only print a
                 // label, and Readium reports an empty table of contents.
@@ -248,7 +381,7 @@ class DocxConverter(
                     .append(" id=\"").append(id).append("\">")
                     .append(text)
                     .append("</h").append(level).append(">\n")
-                headings += Heading(id = id, level = level, title = rawHeadingTitle(text))
+                headings += Heading(id = id, level = level, title = headingTitle)
             }
             paragraph.numId != null -> {
                 val ordered = orderedLists.contains(paragraph.numId)
@@ -426,6 +559,23 @@ class DocxConverter(
         /** `<td>`/`</td>` (9) plus row markup, per table cell. */
         const val CELL_TAG_SLACK = 16
 
+        /**
+         * RP-084: relationship map cap. Word writes a handful of relationships
+         * per picture; 4096 is far above any real document and keeps a hostile
+         * rels part from turning into an unbounded table (rule 13).
+         */
+        const val MAX_IMAGE_RELATIONSHIPS = 4096
+
+        /**
+         * RP-084: where a relationship `Target` that is not package-absolute
+         * resolves from (`word/document.xml`'s own directory).
+         */
+        const val PACKAGE_WORD_PREFIX = "word/"
+
+        /** RP-084: the `<img>` emitted into the paragraph buffer. */
+        const val IMG_OPEN = "<img src=\""
+        const val IMG_CLOSE = "\"/>"
+
         /** User-facing text when the conversion budget is exceeded (N10). */
         const val CONTENT_LIMIT_MESSAGE = "This document is too large to convert."
 
@@ -452,10 +602,31 @@ class DocxConverter(
         const val TAG_NUM = "num"
         const val TAG_NUM_FMT = "numFmt"
 
+        /** RP-084: elements that open one embedded-picture group. */
+        const val TAG_DRAWING = "drawing"
+        const val TAG_PICT = "pict"
+        const val TAG_OBJECT = "object"
+
+        /** RP-084: the leaf that names the picture part (DrawingML and VML). */
+        const val TAG_IMAGE_REFERENCE = "blip"
+        const val TAG_IMAGE_REFERENCE_VML = "imagedata"
+
+        /** RP-084: `_rels/document.xml.rels` shapes. */
+        const val TAG_RELATIONSHIP = "Relationship"
+        const val REL_TYPE_IMAGE_SUFFIX = "/image"
+
         const val ATTR_ABSTRACT_NUM_ID = "abstractNumId"
         const val ATTR_NUM_ID = "numId"
         const val ATTR_ANCHOR = "anchor"
         const val ATTR_VAL = "val"
+
+        /** RP-084: relationship attributes — `r:embed`, `r:id`, and the rels part's. */
+        const val ATTR_EMBED = "embed"
+        const val ATTR_IMAGE_REF = "id"
+        const val ATTR_REL_ID = "Id"
+        const val ATTR_TARGET = "Target"
+        const val ATTR_TARGET_MODE = "TargetMode"
+        const val ATTR_TYPE = "Type"
 
         val ORDERED_FORMATS = listOf("decimal", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman")
 

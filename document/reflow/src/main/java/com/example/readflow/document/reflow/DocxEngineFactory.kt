@@ -76,19 +76,37 @@ class DocxEngineFactory(
         val safe = SafeZipReader(stored)
         val zip = safe.open()
         try {
-            // RP-069: one shared byte counter across both parts, so the caps apply
-            // to the streams this conversion actually reads — a 200 MB
-            // `document.xml` is refused at byte 64 MB + 1 instead of being
-            // materialised. (The old `extract()` that guarded these caps was
-            // never called from production.)
+            // RP-069/RP-084: one shared byte counter across every part this
+            // conversion reads — text, definitions, relationships and pictures —
+            // so the caps apply to what the conversion actually consumes: a
+            // 200 MB `document.xml` (or media collection) is refused at byte
+            // 64 MB + 1 instead of being materialised. (The old `extract()` that
+            // guarded these caps was never called from production.)
             val runningTotal = LongArray(1)
             // Stage next to the target, then atomic rename (§7.7 crash recovery).
             val tmp = File(target.parentFile, target.name + TMP_SUFFIX)
             try {
                 safe.openEntryBounded(zip, DOCX_DOCUMENT_ENTRY, runningTotal)?.use { doc ->
-                    safe.openEntryBounded(zip, DOCX_NUMBERING_ENTRY, runningTotal)?.use { num ->
-                        EpubPackager.convertTo(tmp, title, doc, num)
-                    } ?: EpubPackager.convertTo(tmp, title, doc)
+                    // RP-084: relationships resolve the pictures in document.xml
+                    // and [stored] supplies their bytes; one shared counter keeps
+                    // the whole conversion — text plus media — under the cap.
+                    val numbering = safe.openEntryBounded(zip, DOCX_NUMBERING_ENTRY, runningTotal)
+                    val relationships =
+                        safe.openEntryBounded(zip, DOCX_RELATIONSHIPS_ENTRY, runningTotal)
+                    try {
+                        EpubPackager.convertTo(
+                            tmp,
+                            title,
+                            doc,
+                            numbering,
+                            relationships,
+                            stored,
+                            runningTotal,
+                        )
+                    } finally {
+                        numbering?.close()
+                        relationships?.close()
+                    }
                 } ?: throw DocxConverterException(MISSING_DOCUMENT_XML)
                 if (!tmp.renameTo(target)) {
                     target.delete()
@@ -110,9 +128,10 @@ class DocxEngineFactory(
         /** Suffix of the staged conversion, matched by the startup `*.tmp` sweeper (RP-002). */
         const val TMP_SUFFIX = ".tmp"
 
-        /** DOCX main part and list definitions inside the OPC package. */
+        /** DOCX main part, list definitions and picture relationships in the OPC package. */
         const val DOCX_DOCUMENT_ENTRY = "word/document.xml"
         const val DOCX_NUMBERING_ENTRY = "word/numbering.xml"
+        const val DOCX_RELATIONSHIPS_ENTRY = "word/_rels/document.xml.rels"
 
         /** Cache-invalidation marker entry read from the generated EPUB. */
         val MARKER_ENTRY = com.example.readflow.document.reflow.docx.EpubPackager.CONVERTER_MARKER_PATH
