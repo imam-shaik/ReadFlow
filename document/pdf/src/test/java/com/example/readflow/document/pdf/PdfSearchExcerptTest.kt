@@ -57,4 +57,31 @@ class PdfSearchExcerptTest {
             excerptAround("short", 999, 4, 10) == "short",
         )
     }
+
+    /**
+     * The contract the two pure tests above cannot reach: every string that
+     * goes **into** `pageTextCache`, and every string handed to
+     * [canonicalPageText], must be produced without trimming.
+     *
+     * [PdfPageTextCacheTest] proves the cache stores what it is given, and the
+     * tests above prove [canonicalPageText] and [excerptAround] measure the
+     * same string. What is left is the wiring — `searchPage`'s cache fill and
+     * `extractPageText`'s return — which needs a live text layer to exercise
+     * and is therefore asserted against the source, like the RP-100 release
+     * wiring. Trimming at either site is what misaligned every excerpt on a
+     * whitespace-led page.
+     */
+    @Test
+    fun `no producer of cached or indexed page text trims it`() {
+        val offenders = EngineSource.text().lines().filter { line ->
+            (line.contains("pageTextCache.put(") || line.contains("pageTextCache.getOrPut(") ||
+                line.contains("canonicalPageText(page.textContents)")) &&
+                line.contains(".trim()")
+        }
+        assertEquals(
+            "page-text producers must hand over the platform's exact string: $offenders",
+            emptyList<String>(),
+            offenders,
+        )
+    }
 }

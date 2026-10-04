@@ -63,6 +63,22 @@ class PdfPageTextCacheTest {
     }
 
     @Test
+    fun `the cache stores page text byte-exactly, whitespace included`() {
+        // RP-094: search indices are counted over the *untrimmed* page text, so
+        // anything that trims, collapses or re-joins the value on its way into
+        // (or out of) the cache moves every later excerpt. The reader trims on
+        // the way out — the cache itself must be inert.
+        val canonical = "  Lead line\nSecond line   "
+        val cache = PageTextCache()
+        cache.put(0, canonical)
+        assertEquals(canonical, cache.get(0))
+        assertEquals(canonical, cache.getOrPut(0) { "recomputed" })
+        assertEquals("  padded  ", cache.getOrPut(5) { "  padded  " })
+        assertEquals("  padded  ", cache.get(5))
+        assertEquals(2, cache.size())
+    }
+
+    @Test
     fun `the cache evicts past its bound instead of growing`() {
         val cache = PageTextCache()
         val inserted = PageTextCache.TEXT_CACHE_MAX_ENTRIES * 2

@@ -782,6 +782,11 @@ internal class PdfSession(
             val pageW = page.width.toFloat()
             val pageH = page.height.toFloat()
             for (match in page.searchText(query)) {
+                // RP-094: canonical (untrimmed) text only — `match.textStartIndex`
+                // counts characters the platform saw over that exact string, so
+                // anything trimmed here shifts every excerpt on the page. The
+                // cache must therefore never hold a normalised variant, or a
+                // later reader of this page would disagree with search.
                 val text = pageTextCache.getOrPut(pageIndex) { canonicalPageText(page.textContents) }
                 val excerpt = excerptAround(
                     text,
