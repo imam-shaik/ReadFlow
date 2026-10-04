@@ -1250,22 +1250,26 @@ private fun ReadyReader(
                                                 // pointers are treated as palms and ignored.
                                                 val stylus = down.type == PointerType.Stylus
                                                 val points = mutableListOf(down.position)
+                                                // RP-129: one delete per stroke per gesture — the
+                                                // set is born with the gesture and dedupes every
+                                                // later re-hit (per point or per motion event).
+                                                val erased = mutableSetOf<InkStroke>()
                                                 if (captureModeNow == CaptureMode.ERASER) {
                                                     // Erase by hit-test: any committed ink point
                                                     // under the eraser radius loses its stroke.
                                                     val radius = size.width * inkToolNow.widthDp /
                                                         INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
-                                                    inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
-                                                        pageInk.forEach { stroke ->
-                                                            stroke.points.forEach { p ->
-                                                                val dx = p.x * size.width - down.position.x
-                                                                val dy = p.y * size.height - down.position.y
-                                                                if (dx * dx + dy * dy <= radius * radius) {
-                                                                    onEraseStroke(page, stroke)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                                    InkErasePolicy.strokesToErase(
+                                                        strokes = inkStrokeList
+                                                            .filter { it.first == page }
+                                                            .flatMap { it.second },
+                                                        hitX = down.position.x,
+                                                        hitY = down.position.y,
+                                                        canvasWidth = size.width.toFloat(),
+                                                        canvasHeight = size.height.toFloat(),
+                                                        radiusPx = radius,
+                                                        erased = erased,
+                                                    ).forEach { onEraseStroke(page, it) }
                                                 }
                                                 drag(down.id) { change ->
                                                     change.consume()
@@ -1275,17 +1279,17 @@ private fun ReadyReader(
                                                     } else {
                                                         val radius = size.width * inkToolNow.widthDp /
                                                             INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
-                                                        inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
-                                                            pageInk.forEach { stroke ->
-                                                                stroke.points.forEach { p ->
-                                                                    val dx = p.x * size.width - change.position.x
-                                                                    val dy = p.y * size.height - change.position.y
-                                                                    if (dx * dx + dy * dy <= radius * radius) {
-                                                                        onEraseStroke(page, stroke)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
+                                                        InkErasePolicy.strokesToErase(
+                                                            strokes = inkStrokeList
+                                                                .filter { it.first == page }
+                                                                .flatMap { it.second },
+                                                            hitX = change.position.x,
+                                                            hitY = change.position.y,
+                                                            canvasWidth = size.width.toFloat(),
+                                                            canvasHeight = size.height.toFloat(),
+                                                            radiusPx = radius,
+                                                            erased = erased,
+                                                        ).forEach { onEraseStroke(page, it) }
                                                     }
                                                 }
                                                 if (captureModeNow == CaptureMode.DRAW && points.size >= DRAW_MIN_LIVE_POINTS) {
