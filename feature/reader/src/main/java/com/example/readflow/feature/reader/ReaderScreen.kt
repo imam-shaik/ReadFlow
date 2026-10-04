@@ -391,7 +391,7 @@ fun ReaderScreen(
             renderThumbnail = viewModel::renderThumbnail,
             // Issue #5: export the annotated PDF (ink flattened into pages).
             onExportAnnotatedPdf = viewModel::exportAnnotatedPdf,
-            exportInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
+            exportInFlight = viewModel.exportInFlight.collectAsStateWithLifecycle().value,
             exportFailed = viewModel.exportFailed.collectAsStateWithLifecycle().value,
             onConsumeExportFailure = viewModel::consumeExportFailure,
             // Issue #8: live search hits for the on-page markers.
@@ -836,6 +836,11 @@ private fun ReadyReader(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(ReaderR.string.reader_export_annotated)) },
+                                    // RP-123: the export's own flag disables the
+                                    // item while one is running (the guard inside
+                                    // the VM is the backstop; this is the visible
+                                    // disabled state + a11y announcement).
+                                    enabled = !exportInFlight,
                                     onClick = {
                                         overflowOpen = false
                                         exportLauncher.launch(EXPORT_SUGGESTED_NAME)

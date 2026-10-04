@@ -477,6 +477,15 @@ class ReaderViewModel @Inject constructor(
     private val _captureInFlight = MutableStateFlow(false)
     val captureInFlight: StateFlow<Boolean> = _captureInFlight.asStateFlow()
 
+    /**
+     * RP-123 (Issue #5): the annotated-PDF export's OWN busy flag. The export
+     * used to share `_captureInFlight`, so it wore capture's spinners and was
+     * silently skipped whenever a capture was running (and a capture was
+     * skipped during an export) — two ops, one flag, both lied to the UI.
+     */
+    private val _exportInFlight = MutableStateFlow(false)
+    val exportInFlight: StateFlow<Boolean> = _exportInFlight.asStateFlow()
+
     fun setCaptureMode(mode: CaptureMode) {
         _captureMode.value = mode
         if (mode == CaptureMode.NONE) _pdfWordSelection.value = null
@@ -574,7 +583,7 @@ class ReaderViewModel @Inject constructor(
      */
     fun exportAnnotatedPdf(destination: android.net.Uri) {
         val s = session ?: return
-        if (!_captureInFlight.compareAndSet(expect = false, update = true)) return
+        if (!_exportInFlight.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch(context = safeHandler) {
             var failed = false
             try {
@@ -612,7 +621,7 @@ class ReaderViewModel @Inject constructor(
             } catch (e: Exception) {
                 failed = true
             } finally {
-                _captureInFlight.value = false
+                _exportInFlight.value = false
             }
             _exportFailed.value = failed
         }
