@@ -278,8 +278,10 @@ class EpubPackager private constructor(
          * RP-084: the DOCX entries that could become `<img>`. Read **before** the
          * chapter is written, so a relationship with no part behind it never
          * reaches the body — the converted EPUB cannot reference media it does
-         * not contain. Absent or unreadable media simply yields no names, which
-         * leaves the document text-only rather than failing the conversion.
+         * not contain. An archive holding no supported parts yields no names,
+         * which leaves the document text-only rather than failing the
+         * conversion; an archive that cannot be opened at all propagates and is
+         * reported typed by the caller (N10).
          */
         private fun availableMedia(source: File): Set<String> {
             val zip = SafeZipReader(source).open()
