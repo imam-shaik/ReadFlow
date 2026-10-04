@@ -117,7 +117,7 @@
 | RP-081 | MED | Static `pendingSession` leak | Clear on failure/close | close test | DONE `e37d4a8` |
 | RP-082 | MED | WebView hardening absent (N1/§7.2) | `blockNetworkLoads=true` + `shouldInterceptRequest` deny-list | interceptor test | DONE `4042ec6` |
 | RP-083 | MED | EPUB password/DRM → "damaged"; `userMessage`/`cause` mixup | Typed mapping; fix AppError args | EPUB error fixtures | DONE `1496173` |
-| RP-084 | MED | DOCX images silently dropped | `w:drawing`/`w:pict` → EPUB media | image fixture | TODO |
+| RP-084 | MED | DOCX images silently dropped | `w:drawing`/`w:pict` → EPUB media | image fixture | DONE `cb83058` |
 | RP-085 | MED | Missing `styles.xml`/footnotes/sub-sup/section breaks | Implement per D5 | fixture corpus | TODO |
 | RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | TODO |
 | RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | TODO |
@@ -162,7 +162,7 @@
 | RP-121 | MED | No `mode=SPEED` sessions | Inject `SessionRecorder` | session row test | DONE 2026-10-03 |
 | RP-122 | MED | Speed appearance options absent | Wire settings | round-trip | DONE 2026-10-03 |
 | RP-123 | MED | `exportInFlight` bound to capture flag | Separate flags | flag tests | DONE 2026-10-03 |
-| RP-124 | MED | 10 dead members + 8 unused strings (reader) | Remove (grep-verified) | grep 0 hits | TODO |
+| RP-124 | MED | 10 dead members + 8 unused strings (reader) | Remove (grep-verified) | grep 0 hits | DONE 2026-10-03 |
 | RP-125 | MED | Settings frozen at `open()`; `volumeKeyTurn` field missing | Live settings collection; add field | settings-change test | TODO |
 | RP-126 | MED | Bookmarks store `p12` keys as labels | Chapter auto-label (F9.8) | label test | TODO |
 | RP-127 | MED | Search: no debounce/next-prev; key collision crash | Debounce; `SearchHit.id` keys; distinct search colour | duplicate-excerpt test | TODO |

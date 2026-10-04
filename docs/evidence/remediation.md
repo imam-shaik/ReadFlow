@@ -3161,7 +3161,125 @@ corpus file was found that makes Readium report `FormatNotSupported` rather than
 EPUB protection client exists, but nothing in this path can consume it today —
 documented rather than deleted, so the next engineer does not re-derive it.
 
+### RP-084 — DOCX images silently dropped — DONE 2026-10-03
+
+**Finding.** `DocxConverter` is a single-pass state machine with a `when` that
+recognised paragraphs, runs, tables, lists and hyperlinks — and no branch for
+`w:drawing` or `w:pict`. `EpubPackager` wrote exactly six text entries
+(`mimetype`, `container.xml`, marker, `content.opf`, `nav.xhtml`,
+`chapter.xhtml`): it never opened `word/_rels/document.xml.rels`, never copied a
+`word/media/*` part, and its manifest listed only `nav` and `chapter`. A DOCX
+that explained itself visually — screenshots, diagrams, equation images —
+therefore converted *without exceptions* (satisfying the F5 fixture-corpus AC)
+into a chapter full of holes. The defect is invisible to every existing check:
+no error fires, the word count is unchanged, the TOC still builds.
+
+The same change had to close a second hole. `flushParagraph` chose the heading
+branch on `level != null` alone, so a heading made only of markup already could
+produce an empty TOC label (`<w:p style="Heading1"><w:r><w:br/></w:r></w:p>`);
+an image-only heading made that reachable from an ordinary document, which
+RP-070 explicitly forbids ("the nav never shows a blank entry").
+
+**Fix.** Four files, each with one job.
+
+*New `DocxImage.kt`* — the single source of truth for what a browser can draw:
+`SUPPORTED_EXTENSIONS` (`png/jpg/jpeg/gif/bmp/svg/webp` — deliberately **not**
+TIFF/EMF/WMF, which ship with Word documents daily and are invisible to a
+WebView) and `mediaType(path)` for the OPF `media-type`.
+
+*`DocxConverter`* — an optional `relationshipsXml` stream is parsed first into
+`imageTargets` (rId → target), keeping **only** `Type` ending in `/image` and
+**skipping `TargetMode`** entries (§7.3: no live reference outside the package).
+The map is capped at `MAX_IMAGE_RELATIONSHIPS = 4096` and throws the existing
+`CONTENT_LIMIT_MESSAGE` when exceeded, so a hostile rels part cannot become an
+unbounded table. `parseDocument` tracks a `imageGroupDepth` for
+`w:drawing`/`w:pict`/`w:object`, collects `r:embed` (DrawingML `a:blip`) and
+`r:id` (VML `v:imagedata`) while inside one group, and at that group's own
+`END_TAG` resolves — in order — the first id whose target (a) sanitises to an
+in-package part, (b) has a drawable extension and (c) `imageExists`. `packagePart`
+is the §7.3 gate: backslashes normalised, `:` rejected outright (URI scheme or
+drive letter), `..` segments rejected, `word/` prepended for non-absolute
+targets. The result is `Output.images: List<ImageRef(source, path)]`, which
+deduplicates by path, plus a `<img src="…"/>` appended to the paragraph buffer
+under the existing `spend()` budget. `flushParagraph` now takes the heading
+branch only when `rawHeadingTitle(text)` is non-empty.
+
+*`EpubPackager`* — `availableMedia(source)` lists the DOCX's drawable entries
+**before** the converter runs, so a relationship with no part behind it never
+reaches the body; `writeTo` then filters the declared pictures against the
+archive once more and builds `buildOpf` from exactly that list, so the manifest
+can never point at an entry that was not written. `writePictures` streams each
+part into `OEBPS/<path>` through `SafeZipReader.openEntryBounded` with the
+conversion's **shared** `runningTotal` — media is held to the same 64 MB/200 MB
+caps as `document.xml` rather than bypassing them. `CONVERTER_VERSION` 2 → 3
+(D5: cached EPUBs without pictures must be rebuilt).
+
+*`DocxEngineFactory`* — opens `word/_rels/document.xml.rels` with
+`openEntryBounded` alongside the existing two parts (closing both in a
+`finally`) and hands the already-open DOCX `File` plus the one shared counter to
+`EpubPackager.convertTo`.
+
+**Test evidence.** Two new classes, **module 60 → 73/73**.
+
+`DocxImageTest` — 13 cases. Nine converter-level (injectable presence predicate,
+so the logic is pure): DrawingML `w:drawing` → `<p><img src="media/image1.png"/></p>`
+plus the right `ImageRef`; legacy VML `w:pict`/`v:imagedata`; **two** external
+relationships (a `https://` target *and* a `TargetMode="External"` target shaped
+like an in-package part, which only the `TargetMode` guard can reject); `.emf`
+dropped; `../../escape.png` refused; unknown rId ignored; the same picture
+referenced twice emitted twice but packaged once; `imageExists = { false }`;
+and the 4096+1 relationship cap raising `DocxConverterException`. One heading
+case: an image-only `Heading1` paragraph must fall back to `<p>` and leave
+`headings` empty. Three packager round-trips against a real DOCX file: bytes +
+`<img>` + `<item id="image-0" … media-type="image/png"/>` all present; a
+relationship with **no** media part reaching neither chapter nor manifest; and a
+DOCX with no rels part staying text-only.
+
+`DocxEngineImageTest` — the production hop: builds a DOCX, runs
+`DocxEngineFactory(context, ReflowEngineFactory(context)).open(book, null)`, and
+asserts the staged `converted/rp084.epub` carries the picture bytes, the `<img>`,
+the manifest item and the bumped marker. The EPUB is staged *before* Readium
+opens it, so the assertions hold whether or not the fixture opens as a book.
+
+**Mutation.** Seven edits in one run — dropped the `imageExists` check; dropped
+the `..` rejection in `packagePart`; forced the `TargetMode` guard to `true`;
+reverted the `headingTitle.isNotEmpty()` guard; made `imageManifestItems`
+iterate an empty list; made `writePictures` iterate an empty list; and passed
+`null` for the relationships part in `DocxEngineFactory` — → **7 failed** of 73
+(`the picture is refused when the declared part is absent`,
+`relationship without a media part never reaches the chapter or manifest`,
+`relationship targets that escape the archive are refused`,
+`external image relationships are never embedded`,
+`heading made only of a picture is body text so the toc has a label`,
+`packaged epub carries the picture bytes its manifest declares`,
+`importing a docx keeps its pictures in the staged epub`). Restored from
+`$env:TEMP\opencode\{DocxConverter,EpubPackager,DocxEngineFactory}.rp084.bak` →
+green. The seventh mutation is what the engine test exists for: nothing in the
+converter or packager can see that `DocxEngineFactory` forgot to open the rels
+part.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` →
+BUILD SUCCESSFUL (**73/73**, +13). `.\gradlew.bat assembleDebug
+:document:api:testDebugUnitTest :document:reflow:testDebugUnitTest
+:document:api:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m
+20s (the only Kotlin warning, `DocxConverter.kt:114 Condition is always
+'true'`, is pre-existing code in `parseNumbering` that this change does not
+touch). Commit `cb83058`.
+
+**Known gap.** EMF/WMF/TIFF pictures are dropped on purpose — the reader cannot
+decode them — so a document whose only illustration is an EMF still loses it,
+now for a stated reason instead of an unstated one; converting them is out of
+scope (they are not a browser format). `availableMedia` opens the DOCX a second
+time for a directory listing only; if that open fails the error propagates and
+is mapped to `AppError.Io` by the factory rather than degrading to text-only.
+An image that survives every other check but whose bytes vanished between the
+two opens would be listed in the manifest and not written — impossible for a
+file the same process just read, so it is guarded by the second `getEntry`
+filter rather than by a test.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
+
+
 
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
@@ -4250,3 +4368,78 @@ says `NORMAL`; renaming is a data migration, not a row fix (ADR-008).
 - Both mutations restored; final gate green (44/0, BUILD SUCCESSFUL).
 
 **Known gaps:** the export menu item shows a disabled state but no progress spinner (flag is exposed for it); `exportFailed` snackbar path unchanged (pre-existing); tests run against a fake session whose `renderFlattenedPage` is gated/null - the real PDF write path stays untestable under Robolectric (`PdfDocument().startPage` throws `document is closed!` - probed in RP-029), same coverage model as `AnnotationPdfExporterTest`.
+
+---
+
+## RP-124 - 10 dead members + 8 unused strings (reader)
+
+**Status:** DONE 2026-10-03.
+
+**Finding:** Every `fun`/`val`/`var`/`const val` declaration in the three
+`feature:reader` main sources (400 declarations) was counted against all
+193 repo `.kt` files (tests included, `build/` excluded). 8 members had
+exactly one occurrence - their own declaration - and 2 more died as the
+write-only plumbing behind them was removed. A parallel scan of all 72
+`<string>` defs in `feature/reader/src/main/res/values/strings.xml`
+against every `.kt`/`.xml` in the repo found 6 strings with zero
+references. The row's estimate of 8 dates from plan creation
+(`951dda2`), when 16 further reader strings were also unreferenced;
+RP-109/RP-110 selection work later wired those, and
+`git diff 951dda2..HEAD -- .../strings.xml` shows no string was removed
+since - so 6 is the true count now.
+
+Dead members removed (all `grep 0 hits` afterwards):
+1. `SHORT_PAGE_VERTICAL_BIAS` (ReaderScreen.kt) - Issue #7 bias; the
+   live centring computes `centreWeight` (ReaderScreen.kt:1001).
+2. `AREA_MIN_SIZE` (ReaderScreen.kt) - area-crop guard never consulted.
+3. `createHighlight` (ReaderViewModel.kt) - F9.2 shorthand; callers go
+   through `createAnnotation` directly.
+4. `deleteHighlight` (ReaderViewModel.kt) - the UI uses
+   `deleteHighlightById` (ReaderScreen.kt:372).
+5. `INK_WIDTH_CHOICES_DP` (ReaderViewModel.kt companion) - identical
+   list lives on as `INK_TOOL_WIDTHS_DP` (ReaderScreen.kt:188), used by
+   the draw toolbar at :1323.
+6. `searchActive` (ReaderViewModel.kt) - public flow with zero
+   subscribers; the search sheet's open state is local to ReaderScreen.
+7. `searchRectsOnPage` (ReaderViewModel.kt) - marker rects are computed
+   in ReaderScreen (`searchRects`).
+8. `usesEngineHost` (ReaderViewModel.kt) - no readers.
+9. `_searchActive` (ReaderViewModel.kt) - after #6 the field was
+   write-only (two assignments, no reads).
+10. `openSearch` (ReaderViewModel.kt) - after #9 its body was empty; the
+    one call (inside `searchSelection`) was dropped with it. Observable
+    behaviour is unchanged: `searchSelection` still runs
+    `onSearchQuery(text)` on the selected phrase. `closeSearch` was
+    kept - it still clears `_searchResults`.
+
+Unused strings removed: `reader_page_range`, `reader_open_book`,
+`reader_password_hint`, `reader_volume_keys_hint`, `reader_ink_clear_page`,
+`reader_page_centred` (plus the Issue #7 comment that labelled only the
+last one).
+
+**Fix:** deleted the declarations/definitions above; reworded the
+`searchSelection` kdoc to "seeds the search with the current selection"
+so no comment still refers to the removed `openSearch`.
+
+**Commands + results:**
+- Grep gate: 16 names (10 members + 6 strings) x all `.kt`/`.xml` files
+  with `build/` excluded - `0 hits` for every one (the row's
+  `grep 0 hits` Verify; `deleteHighlightById` correctly survives the
+  `\bdeleteHighlight\b` probe).
+- `.\gradlew.bat :feature:reader:testDebugUnitTest :feature:reader:lint
+  :app:assembleDebug` -> exit 0, `BUILD SUCCESSFUL in 2m 24s`.
+  Reader tests: `total=44 failed=0` across the 10 result suites
+  (`ReaderExportFlagTest` 4/0).
+- Lint: 2 findings, 0 errors, both pre-existing and untouched by this
+  change: `PluralsCandidate` on `strings.xml:6` `reader_pages_left`
+  (line shift only - was :7 before `reader_page_range` was removed) and
+  `UseKtx` on `ReaderScreen.kt:428` `Uri.parse` (was :434, recorded
+  before this change).
+
+**Known gaps:** The row says 8 unused strings; exactly 6 exist at
+execution time (provenance above) and no unreferenced reader string
+remains. Removing `AREA_MIN_SIZE` does not add the crop-size validation
+it once implied - the crop flow never enforced it; if validation is
+wanted it belongs to a feature row, not this one (PR gate: data safety -
+no book/progress/annotation can be lost by deleting unread constants and
+an unsubscribed flow).
