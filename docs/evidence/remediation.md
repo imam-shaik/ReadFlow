@@ -3616,6 +3616,201 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 **Known gap.** The concurrent-open test cannot *guarantee* the two conversions overlap; the deterministic fail-before is the staging-name test, and the open test exercises the production path. Two conversions of the same book still duplicate the work (last `renameTo` wins); a per-book conversion lock is not claimed by any issue and is left out deliberately.
 
+### RP-090 — ZIP cap tests exercise dead path — DONE 2026-10-04
+
+**Finding.** Both zip-bomb caps were proven against a method no production code ever called. The tests drove `SafeZipReader.extract()`; the DOCX conversion reads through `SafeZipReader.open()` → `DocxConverter`'s stream, so a bomb reached `EpubPackager` completely unguarded while `MAX_ENTRY_BYTES` and `MAX_TOTAL_BYTES` were green on dead code.
+
+**Fix.** The caps moved onto the read path the conversion actually uses: `SafeZipReader.openEntryBounded(zip, name, runningTotal)` checks the central-directory size on open, then re-checks the bytes actually read against a shared `LongArray` running total across every part. Both tests were re-targeted at that method. Landed with RP-069 in `bdabd09` (the two issues share one commit by design — the caps and their tests are the same change).
+
+**Test evidence.** `DocxConverterTest` — `oversized document part is refused while opening the conversion stream` (entry of `MAX_ENTRY_BYTES + 1` → `ENTRY_TOO_LARGE`), `shared byte counter trips the archive cap across parts` (running total pre-filled at `MAX_TOTAL_BYTES - 8`, a 64-byte part pushes it over → `ARCHIVE_TOO_LARGE`), `absent document part still reports the missing-part error`.
+
+**Mutation.** Three, all restored green afterwards:
+- `rp090m1` — neuter the central-directory size pre-check → **RED** on `oversized document part is refused while opening the conversion stream`.
+- `rp090m2` — neuter the streaming `entryRead > MAX_ENTRY_BYTES` check → **GREEN**, expected: the header check still rejects that entry first, so this branch is reached only by a part that lies about its size. Recorded so the GREEN is not read as "untested" (the header check is what m1 proved).
+- `rp090m3` — `runningTotal[0] > MAX_TOTAL_BYTES` → `false` → **RED** on `shared byte counter trips the archive cap across parts`.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` green with these tests; full wave gate below.
+
+**Known gap.** Neither test materialises a real 200 MB archive: the archive-cap test pre-fills the running total instead of streaming the bytes (stated in the test). That proves the trip wire, not the cost of inflating 200 MB through the deflate reader.
+
+### RP-091 — Dead `getPfd`/`pfdOf` — DONE 2026-10-04
+
+**Finding.** `PdfEngine` carried two `private fun getPfd(...)` overloads (one per renderer class) plus `pfdOf(renderer)` — thin wrappers over `PfdAccess.descriptorOf`. Once RP-066 gave the outline parse its own stream over raw bytes, nothing called them. Dead code that still read like an invitation to borrow the session's descriptor.
+
+**Fix.** All three removed in `59ce69d`, the same commit that made them dead (RP-066). Nothing else changed in that hunk; the outline parse keeps using `PfdAccess.descriptorOf` directly.
+
+**Test evidence.** Build + reference check: `git grep -n 'getPfd\|pfdOf' -- ':!*/build/*'` → 0 source hits (only this plan row and the RP-066 evidence prose remain).
+
+**Mutation.** Not applicable — deletion of unreferenced code; the plan's evidence column says "build", and the reference check above is the proof.
+
+**Commands + results.** `59ce69d`; gate green (below).
+
+**Known gap.** None. RP-091 intentionally shares `59ce69d` with RP-066 — the removal is part of the refactor that orphaned it.
+
+### RP-092 — Unused `ARG_BOOK_ID` — DONE 2026-10-04
+
+**Finding.** `ReaderFragmentHost` — the `document/api` contract every engine fragment implements — exposed `companion object { const val ARG_BOOK_ID = "bookId" }` documented as "required for `FragmentFactory` restoration". Nothing in `document/` read it: fragments receive the book through their own args. The key was a promise nothing kept, and a future host could set it and believe restoration worked.
+
+**Fix.** The companion object dropped entirely from `document/api/.../ReaderFragmentHost.kt` — five lines, no other source touched (`33fde49`). The `ARG_BOOK_ID` constants that still exist in `core/data` (`BookIndexWorker`) and `feature/library` (`BookDetailViewModel`) are unrelated, separately declared keys for those components' own arguments and were left alone.
+
+**Test evidence.** Build. `git grep -n 'ARG_BOOK_ID' -- document/` → 0 hits after the change; `.\gradlew.bat assembleDebug :document:api:lintDebug checkModuleDependencies` green.
+
+**Mutation.** Not applicable — pure deletion of a `const`, no branch.
+
+**Commands + results.** Gate below.
+
+**Known gap.** None.
+
+### RP-093 — `ARG_CONTAINER_ID` elvis bug — DONE 2026-10-04
+
+**Finding.** `ReflowReaderFragment.containerIdFrom` chose the id with `args?.getInt(ARG_CONTAINER_ID) ?: View.generateViewId()`. `Bundle.getInt` never returns null — it returns the default `0` when the key is absent — so the elvis arm was dead and a caller that forgot the key silently received container id **0** instead of a fresh generated view id, colliding with whatever id 0 already belonged to.
+
+**Fix.** The branch is now `if (args != null && args.containsKey(ARG_CONTAINER_ID)) { args.getInt(ARG_CONTAINER_ID) } else { View.generateViewId() }` — presence of the key decides, not nullability of the result (`8c8b02b`). `0` remains a legal *explicit* value; only a *missing* key falls back.
+
+**Test evidence.** New `ReflowContainerIdTest` (4 tests): `a missing argument falls back to a generated id instead of zero`, plus the present-key, `null`-args and explicit-zero cases. Green in `:document:reflow:testDebugUnitTest`.
+
+**Mutation.** `rp093m1` — `if (args != null && args.containsKey(ARG_CONTAINER_ID)) {` → `if (args != null) {` (the old elvis semantics, reintroduced as a single-line edit) → **RED**, `a missing argument falls back to a generated id instead of zero` (4 tests completed, 1 failed). Restored green.
+
+**Commands + results.** Gate below; reflow 100/100.
+
+**Known gap.** None — the fallback returning a *different* id on each call is the intended contract and is what the test asserts.
+
+### RP-094 — Search excerpt offset misalignment — DONE 2026-10-04
+
+**Finding.** One page, two strings. `pageText` cached and handed out **trimmed** text while the platform's `textStartIndex` counted over the **untrimmed** join of the page's text blocks. Every page starting with whitespace produced an excerpt shifted right by that whitespace — and a page first reached by search poisoned `pageTextCache` with the string search measured against, so later readers of that page inherited the wrong text.
+
+**Fix.** `canonicalPageText(contents)` (`contents.joinToString(TEXT_BLOCK_SEPARATOR) { it.text }`, untrimmed) is now the single string used for indexing *and* for the cache; the trim happens only on the value handed to a reader, and `excerptAround(canonical, start, queryLength, context)` opens the window from that canonical string (`acf6541`).
+
+**Test evidence.** New `PdfSearchExcerptTest` (4 tests): `the canonical text is the untrimmed join of the blocks`, `the window opens where the platform counted, not where trimming would`, `the window keeps the query and context on both sides`, `a window near the page edges is clamped to the text`.
+
+**Mutation.** Two, restored green:
+- `rp094m1` — trim inside `searchPage`'s cache population → **GREEN**. Recorded as a real gap, not a pass: the tests pin the two pure functions, they do not drive `searchPage`.
+- `rp094m2` — `canonicalPageText` → join + `.trim()` → **RED**, `the canonical text is the untrimmed join of the blocks` (1 failure).
+
+**Commands + results.** Gate below; `:document:pdf:testDebugUnitTest` 70/70.
+
+**Known gap.** `searchPage`/`pageText` wiring is not driven end-to-end — that needs a PDF fixture with a real text layer, which `document/pdf` does not have. The alignment contract lives in the two pure functions the tests do pin; `rp094m1` GREEN is the evidence for this gap.
+
+### RP-095 — Block bounds fallback first-line-only — DONE 2026-10-04
+
+**Finding.** When a text block's platform bounds came back block-level (count ≠ the `'\n'` splits), `lineBoxes` fell back to `listOf(text to bounds.first())`: the **whole block's** text paired with the **first line's** rectangle. `wordAt` then failed `rect.contains` for any tap below the first line and reported no word, so most of such a block was untappable — and the proportional word estimate was taken from the wrong line anyway.
+
+**Fix.** The fallback pairs **every** line with the **union** of all the bounds: the union covers the block vertically so any line can be hit, while each candidate still carries its own line's text so the estimate comes from the line the user tapped. `bounds.isEmpty()` returns `emptyList()` — no candidates, nothing to hit (`acf6541`).
+
+**Test evidence.** New `PdfBlockBoundsTest`, including `a block-level fallback keeps every line, not just the block text` and `the fallback rectangle spans the whole block so lower lines can be hit`. This is the one `document/pdf` test that needs Android graphics types, so `document/pdf/build.gradle.kts` gained the Robolectric setup `document/reflow` already uses (`@RunWith(AndroidJUnit4::class)`, `@Config(sdk = [34])`) — the same house pattern, extended to a second module, not a new framework.
+
+**Mutation.** `rp095m1` — `return lines.map { it to block }` → `return listOf(text to bounds.first())` (the old fallback) → **RED**, 2 failures: both tests above. Restored green.
+
+**Commands + results.** Gate below; pdf 70/70, `:document:pdf:lintDebug` green.
+
+**Known gap.** The fixture synthesises the rects; it does not prove a device returns block-level bounds in exactly that shape. That half rests on the platform contract quoted in the KDoc.
+
+### RP-096 — `applyHighlight=false` undocumented — DONE 2026-10-04
+
+**Finding.** `DocumentSession.applyHighlight` returns `Boolean` and every engine returns `false` for styles it cannot draw — but nothing said whether `false` was a failure, whether the caller should roll back, or whether an exception was coming. A caller could reasonably treat it as "not applied" and drop a decoration the engine expected it to keep.
+
+**Fix.** KDoc on `DocumentSession.applyHighlight` (`document/api/.../DocumentEngine.kt`) now states the contract: `false` is a **successful** outcome — "the engine drew nothing, the caller's overlay owns the mark"; callers persist and redraw identically on both results; nothing is rolled back on `false`; no exception is thrown for a style the engine cannot draw; the value exists only to distinguish "rendered by the toolkit" from "rendered by us" (`dca1253`).
+
+**Test evidence.** Docs only — no behaviour changed. `.\gradlew.bat :document:api:lintDebug assembleDebug` green with the KDoc in place.
+
+**Mutation.** Not applicable — comment only; the plan's evidence column says "docs".
+
+**Commands + results.** Gate below.
+
+**Known gap.** The contract is stated once, at the interface. Callers in `feature/reader` are not audited for `false` handling here — that belongs to the wave that owns those files, not to Wave C.
+
+### RP-097 — Search swallows iterator failure — DONE 2026-10-04
+
+**Finding.** `ReflowEngine.search` consumed Readium's `SearchIterator` with `iterator.next().getOrNull() ?: break`. Readium's `Try` distinguishes **exhausted** (`Try.success(null)`) from **failed** (`Try.failure(SearchError)`) — collapsing both into `break` turned a chapter that could not be read (I/O error, a malformed EPUB entry mid-scan) into "0 results", which is indistinguishable from "the book does not contain that word". The user silently got the wrong answer.
+
+**Fix.** `val page = iterator.next()` … `page.failureOrNull()?.let { throw searchFailure(it) }` — exhaustion still ends the loop; a failure now throws `AppError.Io(cause = ErrorException(error))` through the existing typed-error path. New private helper `searchFailure(SearchError): AppError`. The Readium surface was verified from bytecode (`javap` over the extracted `classes.jar` of `readium-shared-3.3.0.aar`): `next(): Try<LocatorCollection, SearchError>`, `SearchError.Engine(ThrowableError)` / `Reading(ReadError)` — no source jar is published, so the signature was read, not guessed (`f9feb05`).
+
+**Test evidence.** New `ReflowSearchFailureTest` (2 tests) with a hand-built 2-chapter EPUB fixture and `corruptEntry()` byte surgery — central-directory parse, then the entry payload overwritten with `0xFF` (a reserved deflate BTYPE): `a healthy book still returns its matches` and `a chapter that cannot be read fails the search instead of reporting no matches`.
+
+**Mutation.** `rp097m1` — revert to `getOrNull() ?: break` → **RED** on `a chapter that cannot be read fails the search instead of reporting no matches`. Restored green.
+
+**Commands + results.** Gate below; reflow 100/100.
+
+**Known gap.** Only the `SearchError.Engine` arm is provoked; `SearchError.Reading(ReadError)` maps through the same helper and is covered by review only. The fixture needs ≥2 spine items because Readium's `StringSearchService.Iterator.next()` body loops while `index < readingOrder.size - 1`, so a 1-chapter book yields zero hits — recorded here so nobody "simplifies" the fixture later.
+
+### RP-098 — `urn:uuid` from `title.hashCode`; hardcoded `dcterms:modified` — DONE 2026-10-04
+
+**Finding.** Two identity bugs in the DOCX→EPUB package. `<dc:identifier>` was derived from `title.hashCode()`, so two books with equal titles claimed the same publication identity, and renaming a document silently changed that identity. `<meta property="dcterms:modified">` was frozen at `2026-01-01`, so every conversion reported a build date instead of when it actually ran.
+
+**Fix.** `EpubPackager.buildOpf` writes `escape(bookId)` — the book row's primary key — as the identifier and `modifiedStamp(System.currentTimeMillis())` as `dcterms:modified`; `DocxEngineFactory` threads the real book id through (`9db6884`). The new argument changed five other reflow tests' call sites and one `DocxImageTest` assertion.
+
+**Test evidence.** `DocxConverterTest` → `the package identifier is the book id, not a title hash` (asserts `book-42`, and that `book-43` under the *same* title gets a different identity) and `dcterms modified is a real UTC stamp, not the frozen build date` (regex-parses the stamp out of the OPF and asserts it is not `2026-01-01…`).
+
+**Mutation.** Two, restored green:
+- `rp098m1` — identifier → `escape(title.hashCode().toString())` → **RED**, `the package identifier is the book id, not a title hash`.
+- `rp098m2` — `modifiedStamp(System.currentTimeMillis())` → the literal `2026-01-01T00:00:00Z` → **RED**, `dcterms modified is a real UTC stamp, not the frozen build date`.
+
+**Commands + results.** Gate below; reflow 100/100.
+
+**Known gap.** The timestamp is read once per package build, so two conversions completing in the same millisecond share a stamp. Harmless — `dcterms:modified` is not an identity field.
+
+### RP-099 — `close()` doesn't detach fragment/WebView — DONE 2026-10-04
+
+**Finding.** `EpubSession.close()` released the Readium resources but left the fragment's navigator and the highlight buffer's push state attached: the session kept a live reference to a destroyed view tree, and `HighlightBuffer` could still be mid-push after close.
+
+**Fix.** `close()` now drops `navigator` and `listenerNavigator` and detaches `highlights`. The test-visible contract is exposed as `internal val EpubSession.holdsNavigator` (`navigator != null || listenerNavigator != null || highlights.isPushing`) and `internal val HighlightBuffer.isPushing` — observability only, no behaviour added (`f9feb05`).
+
+**Test evidence.** `ReflowFragmentLifecycleTest` → `closing the session drops the navigator it attached`.
+
+**Mutation.** Two, restored green:
+- `rp099m1` — `navigator = null` → `navigator = navigator` (no detach) → **RED** on the same test.
+- `rp099m2` — `highlights.detach()` → `Unit` → **RED** on the same test.
+
+**Commands + results.** Gate below; reflow 100/100.
+
+**Known gap.** `listenerNavigator` is asserted only through `holdsNavigator`'s disjunction, not on its own — the buffer half has its own mutation, the second navigator field does not.
+
+### RP-100 — Renderer leak if session ctor throws — DONE 2026-10-04
+
+**Finding.** `PdfEngineFactory.open` opened a `ParcelFileDescriptor`, then a renderer, then ran `requirePages`, `readOutlineToc` and `PdfSession(...)`. Only the descriptor was closed on failure, so every throw after the renderer existed leaked one native document — and its memory — per failed open.
+
+**Fix.** The middle of `open` is wrapped in `try { … } catch (e: Throwable) { releaseAll({ closeRenderer(created) }, { pfd.close() }); throw e }`, with `var created: Any?` tracking the renderer. `releaseAll(vararg actions)` runs the actions in order, containing each with `runCatching` so a throwing `close()` never skips the next one and never escapes over the original failure; `closeRenderer(Any?)` closes a `PdfRenderer` or a `PdfRendererPreV` and no-ops on null or unknown types. The `PdfRendererPreV` branch is guarded by `PdfCapabilities.textOnPreVRenderer()` inside the `when`, the only form lint accepts as an SDK guard (same shape as `PdfSession.close`) — the earlier `is PdfRendererPreV ->` form produced two `NewApi` lint errors at `PdfEngine.kt:505` and was rewritten before the gate (`3db134c`).
+
+**Test evidence.** New `PdfOpenFailureTest` (3 tests) pinning `releaseAll`'s contract: `every registered handle is released` (order: renderer, then descriptor), `a release that throws never skips the next one`, `a release never throws out, so the original failure is what propagates`.
+
+**Mutation.** Three, restored green afterwards:
+- `rp100m1` — `for (action in actions) runCatching { action() }` → `action()` (no containment) → **RED**, 2 failures: the last two tests above.
+- `rp100m2b` — same loop over `actions.reversed()` (wrong order) → **RED**, 2 failures: `every registered handle is released` and `a release that throws never skips the next one`. The first attempt at this mutation used `asReversed()` and failed to **compile** (`Unresolved reference 'asReversed'` on `Array<out () -> Unit>`); it is recorded so that run's RED is not mistaken for a test result.
+- `rp100m3` — drop the factory's `releaseAll({ closeRenderer(created) }, { pfd.close() })` back to `pfd.close()` (the pre-RP-100 behaviour) → **GREEN**.
+
+**Commands + results.** `.\gradlew.bat assembleDebug :document:api:lintDebug :document:reflow:testDebugUnitTest :document:reflow:lintDebug :document:pdf:testDebugUnitTest :document:pdf:lintDebug checkModuleDependencies` → **EXIT=0, BUILD SUCCESSFUL in 41s**, reflow **100/100** (14 classes), pdf **70/70** (12 classes).
+
+**Known gap.** `rp100m3` GREEN is the honest finding: **no test drives `PdfEngineFactory.open` far enough to observe that the renderer was closed.** `document/pdf` tests are deliberately pure — no Robolectric PDF fixtures — the same shape RP-067 used for `passwordErrorFor`, and an end-to-end assertion needs an open-file-descriptor probe, which is not portable to the Windows CI host. The wiring inside the catch is therefore verified by review under RP-101, where the plan puts it.
+
+### RP-101 — Triple pfd ownership — DONE 2026-10-04
+
+**Finding.** The descriptor had three apparent owners: the factory created it, `PdfSession.close()` closed it, and the failure path closed it too. Nothing said which one was authoritative, so a later edit could easily close it twice or not at all.
+
+**Fix.** One owner per path, stated at both ends. The factory **never** closes `pfd` on the success path — ownership transfers to `PdfSession`, which closes it in `PdfSession.close`; on **any** failure the factory's catch owns both handles and releases them through `releaseAll`. The rule is written into the KDoc of `PdfEngineFactory.open` and of `PdfSession.close`, and `releaseAll`/`closeRenderer` are the only release helpers in the file (`3db134c`).
+
+**Test evidence.** Review, backed by the `releaseAll` contract tests recorded under RP-100. `git grep -n 'pfd.close()' -- document/pdf/src/main` → exactly two sites: `PdfEngine.kt:88` (the factory's failure catch) and `PdfEngine.kt:1062` (`PdfSession.close`, the success owner).
+
+**Mutation.** Not applicable — the plan's evidence column says "review"; the contract tests that back it are listed under RP-100.
+
+**Commands + results.** Gate below.
+
+**Known gap.** The "exactly two sites" property is a grep, not a rule — nothing stops a future third close from appearing. A detekt/lint rule for it would be a new dependency and was not added.
+
+### RP-102 — `PdfRendererPreV` availability + `search: List` vs `Flow` — DONE 2026-10-04
+
+**Finding.** Two as-built realities were nowhere written down: the availability window of `PdfRendererPreV` (API 31–34 require SDK extension ≥ 13, device-dependent, so "PDF has no text layer" and "PDF has no backport renderer" are different conditions on different devices), and the fact that `DocumentSession.search(query): List<SearchHit>` returns a completed list rather than a `Flow`.
+
+**Fix.** `docs/decisions/ADR-001-engines.md` §6 `### 6. RP-102 notes (LOW, as-built)` records both: the availability window with `PdfCapabilities` as the single gate over every use, and the `List`-vs-`Flow` decision — in-book search produces a bounded, fully-materialised result set, so a `Flow` would only wrap an already-complete list; revisit if a query ever streams (`0087fcc`).
+
+**Test evidence.** ADR only. `.\gradlew.bat assembleDebug :document:pdf:lintDebug` green with the section in the tree.
+
+**Mutation.** Not applicable — documentation; the plan's evidence column says "ADR".
+
+**Commands + results.** Gate below.
+
+**Known gap.** ADR-001 remains **Proposed — pending owner sign-off**; recording as-built notes does not close Phase 0's HUMAN GATE or take any of its owed measurements — that stays the owner's call.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

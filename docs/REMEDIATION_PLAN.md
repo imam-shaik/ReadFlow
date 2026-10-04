@@ -123,19 +123,19 @@
 | RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | DONE `3cc1e2e` |
 | RP-088 | MED | DOCX fixed temp name race + orphan | Unique name; sweeper hook (002) | concurrent-open test | DONE `3cedb61` |
 | RP-089 | MED | Engine user-facing strings hardcoded (Dep 047) | Resources | sweep | TODO |
-| RP-090 | MED | ZIP cap tests exercise dead path | Re-target at production path | fail-before/pass-after | TODO |
-| RP-091 | LOW | Dead `getPfd`/`pfdOf` | Remove | build | TODO |
-| RP-092 | LOW | Unused `ARG_BOOK_ID` | Use or remove | build | TODO |
-| RP-093 | LOW | `ARG_CONTAINER_ID` elvis bug | `containsKey` default | missing-arg test | TODO |
-| RP-094 | LOW | Search excerpt offset misalignment | Align with rendered text | excerpt test | TODO |
-| RP-095 | LOW | Block bounds fallback first-line-only | Fix + test | fixture test | TODO |
-| RP-096 | LOW | `applyHighlight=false` undocumented | KDoc contract | docs | TODO |
-| RP-097 | LOW | Search swallows iterator failure | Propagate | failure test | TODO |
-| RP-098 | LOW | `urn:uuid` from `title.hashCode`; hardcoded `dcterms:modified` | `book.id`; real timestamp | packaging test | TODO |
-| RP-099 | LOW | `close()` doesn't detach fragment/WebView | Detach on close | close test | TODO |
-| RP-100 | LOW | Renderer leak if session ctor throws | Close on throw | ctor-throw test | TODO |
-| RP-101 | LOW | Triple pfd ownership | Single owner | review | TODO |
-| RP-102 | LOW ⚖ | `PdfRendererPreV` availability + `search:List` vs `Flow` | ADR notes | ADR | TODO |
+| RP-090 | MED | ZIP cap tests exercise dead path | Re-target at production path | fail-before/pass-after | DONE `bdabd09` |
+| RP-091 | LOW | Dead `getPfd`/`pfdOf` | Remove | build | DONE `59ce69d` |
+| RP-092 | LOW | Unused `ARG_BOOK_ID` | Use or remove | build | DONE `33fde49` |
+| RP-093 | LOW | `ARG_CONTAINER_ID` elvis bug | `containsKey` default | missing-arg test | DONE `8c8b02b` |
+| RP-094 | LOW | Search excerpt offset misalignment | Align with rendered text | excerpt test | DONE `acf6541` |
+| RP-095 | LOW | Block bounds fallback first-line-only | Fix + test | fixture test | DONE `acf6541` |
+| RP-096 | LOW | `applyHighlight=false` undocumented | KDoc contract | docs | DONE `dca1253` |
+| RP-097 | LOW | Search swallows iterator failure | Propagate | failure test | DONE `f9feb05` |
+| RP-098 | LOW | `urn:uuid` from `title.hashCode`; hardcoded `dcterms:modified` | `book.id`; real timestamp | packaging test | DONE `9db6884` |
+| RP-099 | LOW | `close()` doesn't detach fragment/WebView | Detach on close | close test | DONE `f9feb05` |
+| RP-100 | LOW | Renderer leak if session ctor throws | Close on throw | ctor-throw test | DONE `3db134c` |
+| RP-101 | LOW | Triple pfd ownership | Single owner | review | DONE `3db134c` |
+| RP-102 | LOW ⚖ | `PdfRendererPreV` availability + `search:List` vs `Flow` | ADR notes | ADR | DONE `0087fcc` |
 
 ## WAVE D — `feature:reader` + `feature:speedread` (RP-103…144)
 
