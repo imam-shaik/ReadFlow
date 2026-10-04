@@ -2998,7 +2998,84 @@ BUILD SUCCESSFUL (**43/43**, +3). `.\gradlew.bat assembleDebug
 the fragment manager throws or drops is not asserted, only the resulting
 contract — the test message reports which happened.
 
+### RP-082 — WebView hardening absent (N1/§7.2) — DONE 2026-10-03
+
+**Finding.** Nothing under `document/*` ever set `WebSettings.blockNetworkLoads`
+and no `WebViewClient` stood between a page and the network. Three facts make
+that a real gap rather than a hypothetical one: (a) Readium never sets
+`blockNetworkLoads` — zero hits across `readium-navigator-3.3.0`'s classes — so
+ReadFlow inherited the platform default, and `WebSettings.setBlockNetworkLoads`
+(javadoc, android-36.1 sources) defaults that flag to `false` **whenever the app
+holds `android.permission.INTERNET`**, so one future permission or one library
+manifest merge would silently turn the reader into a network client; (b)
+`android.permission.INTERNET` appears in **no** manifest in the repo —
+`app/src/main/AndroidManifest.xml` and every merged manifest under
+`app/build/intermediates` — which is both why the reader already works under the
+implicit ban and why making it explicit changes no behaviour; (c)
+`EpubNavigatorFragment` is `final` with no WebView hooks, and `setWebViewClient`
+is called only from `R2EpubPageFragment` / `R2FXLPageFragment`, so the only
+injection points ReadFlow owns are the fragment lifecycle and the client itself.
+
+**Fix.** Two independent controls. `ReflowWebViewHardening.harden(webView)` sets
+`blockNetworkLoads = true` (explicit, manifest-independent) and wraps the
+toolkit's client once — idempotent, so a second pass never stacks a wrapper —
+with `DenyingWebViewClient`, which consults the toolkit first for the two
+URL-bearing callbacks and refuses with an empty `403` anything
+`isNetworkRequest()` rejects. The wrapper extends the framework `WebViewClient`
+(not `WebViewClientCompat`, which is not on this module's compile classpath) and
+forwards exactly the four methods readium-navigator 3.3.0 overrides — verified in
+the bytecode of `R2EpubPageFragment$onCreateView$3`: `shouldOverrideUrlLoading`,
+`shouldOverrideKeyEvent`, `onPageFinished`, `shouldInterceptRequest` — so content
+interception (the asset loader), key handling and page tracking are untouched.
+`ReflowReaderFragment` registers a recursive `FragmentLifecycleCallbacks` in
+`onCreate` (before the child manager dispatches its own create/restore, so
+restored fragments are covered too) and walks each new view tree for `WebView`s.
+`WebViewServer` is `internal` to Readium, so its two hosts are mirrored as the
+named `SERVED_HOSTNAMES` set rather than imported — the allow-list is mandatory,
+because the toolkit serves its content as **absolute `https://` URLs** on
+`https://readium_package/` and `https://readium_assets/`, which a scheme-only
+deny-list would refuse.
+
+**Test evidence.** 8 new cases in `ReflowWebViewHardeningTest` (module 43 →
+**51/51**): the deny/allow matrix (6 network schemes + a hostless `https:///`
+are denied; `file:`/`content:`/`data:`/`about:`/`blob:`/relative and both
+`readium_*` hosts are allowed), `the_served_hostnames_still_match_the_toolkit`
+(reflects `WebViewServer.PACKAGE_HOSTNAME`/`ASSETS_HOSTNAME` — a toolkit upgrade
+that renames a host fails here instead of refusing to render the reader's own
+pages), `a_denied_subresource_never_reaches_the_toolkit_client` (403 +
+`delegate.intercepts == 0`), `an_allowed_subresource_is_forwarded_unchanged`
+(same response instance returned), navigation claim/forward, toolkit-callback
+forwarding, `harden_blocks_the_network_and_wraps_the_toolkit_client_exactly_once`
+(two passes, `delegate` still the original client), and
+`harden_survives_a_webview_that_has_no_client_set_yet` (Robolectric's
+`ShadowWebView` starts with a `null` client — proven by `assertNull` before
+`harden`, which is why the delegate is never allowed to be null).
+
+**Mutation.** In one run: removed `blockNetworkLoads = true`, short-circuited
+`shouldInterceptRequest` straight to the delegate, and dropped the host
+allow-list → **4 failed** (`remote_urls_are_denied_while_everything_readflow_serves_itself_is_allowed`,
+`the_served_hostnames_still_match_the_toolkit`,
+`harden_blocks_the_network_and_wraps_the_toolkit_client_exactly_once`,
+`a_denied_subresource_never_reaches_the_toolkit_client`) out of 51; restored
+from backup → BUILD SUCCESSFUL (51/51).
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` →
+BUILD SUCCESSFUL (**51/51**, +8). `.\gradlew.bat assembleDebug
+:document:api:testDebugUnitTest :document:reflow:testDebugUnitTest
+:document:api:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in 40s.
+Commit `4042ec6`.
+
+**Known gap.** `onFragmentViewCreated` is the earliest public hook at which a
+`WebView` exists, and it runs after the toolkit's own `onCreateView` — so the
+first `loadUrl` of a freshly created page can precede `harden()`. The
+platform-level `blockNetworkLoads` covers that window (it is already `true` from
+WebView construction while the app has no `INTERNET`), and every WebView created
+afterwards is hardened; the in-process deny-list is not. Documented here rather
+than papered over: there is no Readium hook between `onCreateView` and the first
+load (`EpubNavigatorFragment` is `final`, `R2EpubPageFragment` is `final`).
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
+
 
 Scoped-gate note: at the time of this batch a concurrent session held Wave C
 files (`document/*`, `feature/reader/*`) mid-edit, so the full-tree aggregate
