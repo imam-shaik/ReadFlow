@@ -66,8 +66,13 @@ class PdfEngineFactory : DocumentEngineFactory {
                 // two renderer classes do not share file state, so the factory
                 // opens one descriptor per renderer it may create.
                 val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                // RP-100: kept so a failure *after* the renderer exists can close
+                // it too — the session constructor, a rejected page count or an
+                // outline parse can all throw with the native document live.
+                var created: Any? = null
                 try {
                     val renderer = openRenderer(pfd, password)
+                    created = renderer
                     // RP-073: reject a zero-page renderer here, before the
                     // session's `coerceIn(0, pageCount - 1)` can hit an empty
                     // range and crash on a malformed/empty PDF.
@@ -77,7 +82,10 @@ class PdfEngineFactory : DocumentEngineFactory {
                     val toc = readOutlineToc(file, renderer)
                     PdfSession(book.id, renderer, toc, pfd)
                 } catch (e: Throwable) {
-                    runCatching { pfd.close() }
+                    // RP-100/RP-101: one owner on every failed path — the renderer
+                    // first (it may itself hold the descriptor), the descriptor
+                    // second, and neither skipped because the other threw.
+                    releaseAll({ closeRenderer(created) }, { pfd.close() })
                     throw e
                 }
             }.recoverCatching { e ->
@@ -107,9 +115,11 @@ class PdfEngineFactory : DocumentEngineFactory {
      *    renders fine everywhere from API 28; only text and password loading
      *    degrade, and the latter fails typed at the factory boundary.
      *
-     * Ownership: this method never closes [pfd] (RP-101). Either the renderer it
-     * returns takes the descriptor, or the throw propagates to the factory's
-     * catch, which closes it — exactly one owner on every path.
+     * Ownership (RP-101): this method never closes [pfd]. On success the
+     * session owns both handles and closes them in [PdfSession.close]; on any
+     * failure the factory's catch releases both through [releaseAll] —
+     * including a renderer it opened and then could not hand over (RP-100),
+     * which used to leak one native document per failed open.
      */
     private fun openRenderer(pfd: ParcelFileDescriptor, password: String?): Any =
         when {
@@ -466,6 +476,40 @@ internal fun pageCountOf(renderer: Any): Int = when {
 internal fun requirePages(pageCount: Int): Int {
     if (pageCount <= 0) throw AppError.Corrupt()
     return pageCount
+}
+
+/**
+ * RP-100/RP-101: releases everything an unfinished open acquired, in order.
+ *
+ * The factory opens a descriptor and then a renderer, and only hands either
+ * over once `PdfSession` exists. A failure anywhere in between must give both
+ * back, so [actions] run in sequence and **none of them can stop the next**: a
+ * renderer whose `close()` throws must not strand the descriptor, and a
+ * descriptor whose `close()` throws must not escape on top of the original
+ * failure the caller is about to see. Every action is contained individually —
+ * the exception being handled is always the one that propagates.
+ */
+internal fun releaseAll(vararg actions: () -> Unit) {
+    for (action in actions) runCatching { action() }
+}
+
+/**
+ * RP-100: closes the renderer of a failed open, whichever handle backs it.
+ * Null (the renderer was never created — `openRenderer` itself threw) and
+ * unknown types are deliberate no-ops, so a failed renderer construction never
+ * trips over this on its way out.
+ */
+private fun closeRenderer(renderer: Any?) {
+    when {
+        renderer is PdfRenderer -> renderer.close()
+        // Same shape as PdfSession.close: the capability probe is what proves
+        // this branch runs on a device where PdfRendererPreV exists (API 31–34
+        // with S extension 13), which is the only place openRenderer ever
+        // hands one back — and the only thing lint accepts as an SDK guard.
+        PdfCapabilities.textOnPreVRenderer() && renderer is PdfRendererPreV ->
+            renderer.close()
+        else -> Unit
+    }
 }
 
 /**
