@@ -222,9 +222,11 @@ class EpubPackager private constructor(
          * added heading anchors and `<a href>` nav links (RP-070), so cached
          * EPUBs without them must be rebuilt. Version 3 carries the pictures
          * the chapter references (RP-084) — a cache built without them would
-         * keep showing a document full of holes.
+         * keep showing a document full of holes. Version 4 resolves headings
+         * through styles.xml, adds endnotes, sub/sup and section breaks
+         * (RP-085) — a v3 cache would keep a localized document's empty TOC.
          */
-        const val CONVERTER_VERSION = "3"
+        const val CONVERTER_VERSION = "4"
 
         /** Every converted part lives beside the chapter, so `<img src>` resolves. */
         const val OEBPS_PREFIX = "OEBPS/"
@@ -242,11 +244,11 @@ class EpubPackager private constructor(
         """.trimMargin()
 
         /**
-         * Entry point: converts [documentXml] (plus optional [numberingXml] and
-         * [relationshipsXml]) and writes a complete EPUB 3 to [target], carrying
-         * every picture out of [mediaSource] (RP-084). [runningTotal] is the
-         * conversion's shared byte counter (RP-069). Thrown AppExceptions pass
-         * through (N10).
+         * Entry point: converts [documentXml] (plus optional [numberingXml],
+         * [relationshipsXml], [stylesXml] and [footnotesXml]) and writes a
+         * complete EPUB 3 to [target], carrying every picture out of
+         * [mediaSource] (RP-084). [runningTotal] is the conversion's shared byte
+         * counter (RP-069). Thrown AppExceptions pass through (N10).
          */
         fun convertTo(
             target: File,
@@ -254,6 +256,8 @@ class EpubPackager private constructor(
             documentXml: InputStream,
             numberingXml: InputStream? = null,
             relationshipsXml: InputStream? = null,
+            stylesXml: InputStream? = null,
+            footnotesXml: InputStream? = null,
             mediaSource: File? = null,
             runningTotal: LongArray = LongArray(1),
         ) {
@@ -262,6 +266,8 @@ class EpubPackager private constructor(
                 documentXml,
                 numberingXml,
                 relationshipsXml,
+                stylesXml,
+                footnotesXml,
                 imageExists = { it in available },
             ).convert()
             EpubPackager(

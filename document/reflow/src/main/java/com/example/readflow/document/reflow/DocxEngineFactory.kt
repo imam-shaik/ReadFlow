@@ -93,6 +93,8 @@ class DocxEngineFactory(
                     val numbering = safe.openEntryBounded(zip, DOCX_NUMBERING_ENTRY, runningTotal)
                     val relationships =
                         safe.openEntryBounded(zip, DOCX_RELATIONSHIPS_ENTRY, runningTotal)
+                    val styles = safe.openEntryBounded(zip, DOCX_STYLES_ENTRY, runningTotal)
+                    val footnotes = safe.openEntryBounded(zip, DOCX_FOOTNOTES_ENTRY, runningTotal)
                     try {
                         EpubPackager.convertTo(
                             tmp,
@@ -100,12 +102,16 @@ class DocxEngineFactory(
                             doc,
                             numbering,
                             relationships,
+                            styles,
+                            footnotes,
                             stored,
                             runningTotal,
                         )
                     } finally {
                         numbering?.close()
                         relationships?.close()
+                        styles?.close()
+                        footnotes?.close()
                     }
                 } ?: throw DocxConverterException(MISSING_DOCUMENT_XML)
                 if (!tmp.renameTo(target)) {
@@ -128,10 +134,14 @@ class DocxEngineFactory(
         /** Suffix of the staged conversion, matched by the startup `*.tmp` sweeper (RP-002). */
         const val TMP_SUFFIX = ".tmp"
 
-        /** DOCX main part, list definitions and picture relationships in the OPC package. */
+        /** DOCX main part, definitions and side parts in the OPC package. */
         const val DOCX_DOCUMENT_ENTRY = "word/document.xml"
         const val DOCX_NUMBERING_ENTRY = "word/numbering.xml"
         const val DOCX_RELATIONSHIPS_ENTRY = "word/_rels/document.xml.rels"
+
+        /** RP-085: style definitions (heading names) and footnotes (endnotes). */
+        const val DOCX_STYLES_ENTRY = "word/styles.xml"
+        const val DOCX_FOOTNOTES_ENTRY = "word/footnotes.xml"
 
         /** Cache-invalidation marker entry read from the generated EPUB. */
         val MARKER_ENTRY = com.example.readflow.document.reflow.docx.EpubPackager.CONVERTER_MARKER_PATH

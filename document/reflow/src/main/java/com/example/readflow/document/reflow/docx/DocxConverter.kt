@@ -17,11 +17,19 @@ import org.xmlpull.v1.XmlPullParserFactory
  *   `sec-N` anchor so the EPUB nav can link to it (RP-070, drives the TOC);
  * - numbered/bulleted lists via word/numbering.xml (numFmt decimal-family → ol);
  * - tables → table/tr/th|td;
- * - runs: bold/italic/underline/strike; internal-anchor hyperlinks stay links;
+ * - runs: bold/italic/underline/strike plus **sub/sup** (`w:vertAlign`, D5);
+ *   internal-anchor hyperlinks stay links;
  * - external hyperlink targets are stripped to plain text (§7.3 — no live
  *   external references in converted documents);
  * - embedded pictures (RP-084) become `<img>` plus an [ImageRef] the packager
- *   copies into the EPUB, resolved through `word/_rels/document.xml.rels`.
+ *   copies into the EPUB, resolved through `word/_rels/document.xml.rels`;
+ * - headings resolve through **`word/styles.xml`** (RP-085): a localized
+ *   `pStyle` id (`berschrift1`, `Titre1`) reaches its canonical `heading N`
+ *   name via `w:name`/`w:basedOn`, so non-English documents keep their TOC;
+ * - **`word/footnotes.xml`** references become numbered endnotes appended to
+ *   the chapter (D5 "footnotes as endnotes"), and an authored page break
+ *   (`w:br w:type="page"` / `w:pageBreakBefore`) becomes a visible section
+ *   break (D5 "page breaks → section breaks").
  *
  * RP-069: both accumulators — the per-paragraph text buffer and the class-level
  * output buffer — are capped at [MAX_BODY_CHARS] so a hostile archive fails
@@ -34,6 +42,8 @@ class DocxConverter(
     private val documentXml: InputStream,
     private val numberingXml: InputStream? = null,
     private val relationshipsXml: InputStream? = null,
+    private val stylesXml: InputStream? = null,
+    private val footnotesXml: InputStream? = null,
     private val imageExists: (String) -> Boolean = { true },
 ) {
 
@@ -72,18 +82,200 @@ class DocxConverter(
     /** RP-084: EPUB path → DOCX part, in first-reference order (dedupes hrefs). */
     private val images: MutableMap<String, String> = LinkedHashMap()
 
+    /** RP-085: styleId → canonical name / inherited base / outline level. */
+    private val styleDefinitions: MutableMap<String, StyleDefinition> = LinkedHashMap()
+
+    /** RP-085: footnote id → its text, escaped once, in document order. */
+    private val footnotes: MutableMap<String, String> = LinkedHashMap()
+
+    /**
+     * RP-085: footnote id → endnote number, assigned in **reference** order so
+     * the first note the reader meets is `1` however Word numbered the part.
+     * Doubly-referenced notes keep their first number.
+     */
+    private val footnoteNumbers: MutableMap<String, Int> = LinkedHashMap()
+
+    /** RP-085: retained footnote text (all of it is re-emitted as endnotes). */
+    private var footnoteChars = 0
+
     private val body = StringBuilder()
     private val headings = mutableListOf<Heading>()
 
     fun convert(): Output {
         numberingXml?.use { parseNumbering(it) }
         relationshipsXml?.use { parseRelationships(it) }
+        stylesXml?.use { parseStyles(it) }
+        footnotesXml?.use { parseFootnotes(it) }
         documentXml.use { parseDocument(it) }
         return Output(
             body.toString(),
             headings.toList(),
             images.map { (path, source) -> ImageRef(source = source, path = path) },
         )
+    }
+
+    // ---- styles.xml: which style id means a heading (RP-085) ---------------
+
+    /**
+     * RP-085 (D5): `word/styles.xml` is the only place a non-English document
+     * names its headings — Word localizes the `w:styleId` (`berschrift1`,
+     * `Titre1`, `Rubriek1`) but keeps `w:name w:val="heading 1"`. Reading just
+     * `document.xml` (as this pass did before RP-085) therefore produced an
+     * empty table of contents for every such document.
+     *
+     * Only the three fields that change output are kept; the rest of the style
+     * record is ignored. The map is capped at [MAX_STYLES] so a hostile part
+     * fails typed instead of growing without bound (rule 13, N10).
+     */
+    private fun parseStyles(input: InputStream) {
+        val parser = newParser(input)
+        var styleId: String? = null
+        var name: String? = null
+        var basedOn: String? = null
+        var outline = -1
+
+        loop@ while (true) {
+            when (parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break@loop
+                XmlPullParser.START_TAG -> when (parser.elementName) {
+                    TAG_STYLE -> {
+                        styleId = parser.attrValue(ATTR_STYLE_ID)
+                        name = null
+                        basedOn = null
+                        outline = -1
+                    }
+                    TAG_STYLE_NAME -> if (styleId != null) name = parser.attrValue(ATTR_VAL)
+                    TAG_BASED_ON -> if (styleId != null) basedOn = parser.attrValue(ATTR_VAL)
+                    TAG_OUTLINE_LEVEL -> if (styleId != null) {
+                        outline = parser.attrValue(ATTR_VAL)?.toIntOrNull() ?: -1
+                    }
+                }
+                XmlPullParser.END_TAG -> if (parser.elementName == TAG_STYLE && styleId != null) {
+                    if (styleDefinitions.size >= MAX_STYLES) {
+                        throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                    }
+                    styleDefinitions[styleId] = StyleDefinition(name, basedOn, outline)
+                    styleId = null
+                }
+            }
+        }
+    }
+
+    /**
+     * RP-085: walks `w:basedOn` from [styleId] to the first name and outline
+     * level it inherits. The chain is bounded by [MAX_STYLE_CHAIN_DEPTH], which
+     * is what keeps a document whose styles reference each other in a circle
+     * from spinning forever — a malformed but perfectly reachable input.
+     */
+    private fun resolveStyle(styleId: String?): StyleDefinition? {
+        if (styleId.isNullOrEmpty() || styleDefinitions.isEmpty()) return null
+        var id: String? = styleId
+        var name: String? = null
+        var outline = -1
+        var depth = 0
+        while (id != null && depth < MAX_STYLE_CHAIN_DEPTH) {
+            val definition = styleDefinitions[id] ?: break
+            if (name == null && !definition.name.isNullOrEmpty()) name = definition.name
+            if (outline < 0 && definition.outlineLvl in 0..5) outline = definition.outlineLvl
+            id = definition.basedOn
+            depth++
+        }
+        return if (name == null && outline < 0) null else StyleDefinition(name, null, outline)
+    }
+
+    /** RP-085: heading level for [paragraph], resolved through styles.xml when present. */
+    private fun headingLevel(paragraph: Paragraph): Int? {
+        val resolved = resolveStyle(paragraph.style)
+        val name = resolved?.name ?: paragraph.style
+        val fromStyle = name?.let { HEADING_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        val outline = if (paragraph.outline in 0..5) paragraph.outline else resolved?.outlineLvl
+        val level = fromStyle ?: if (outline != null && outline in 0..5) outline + 1 else null
+        return level?.coerceIn(1, 6)
+    }
+
+    // ---- footnotes.xml: D5 "footnotes as endnotes" (RP-085) ----------------
+
+    /**
+     * RP-085: collects the note text (escaped once, paragraph breaks kept as
+     * `<br/>`) for every footnote body in [footnotes]. Word's two reserved
+     * entries — the separator and continuation separator, always ids -1 and 0
+     * with a `w:type` — are dropped so they can never reach the page.
+     *
+     * Retained text is bounded twice: per note by the shared
+     * [MAX_BODY_CHARS] budget and in count by [MAX_FOOTNOTES].
+     */
+    private fun parseFootnotes(input: InputStream) {
+        val parser = newParser(input)
+        var footnoteId: String? = null
+        var skip = false
+        val text = StringBuilder()
+
+        loop@ while (true) {
+            when (parser.next()) {
+                XmlPullParser.END_DOCUMENT -> break@loop
+                XmlPullParser.START_TAG -> when (parser.elementName) {
+                    TAG_FOOTNOTE -> {
+                        val id = parser.attrValue(ATTR_ID)
+                        footnoteId = id
+                        skip = parser.attrValue(ATTR_W_TYPE) != null ||
+                            id == SEPARATOR_ID_NEGATIVE ||
+                            id == SEPARATOR_ID_ZERO
+                        text.setLength(0)
+                    }
+                    TAG_TEXT -> if (footnoteId != null) {
+                        val raw = parser.nextText()
+                        if (!skip) {
+                            spendFootnotes(raw.length)
+                            text.append(escape(raw))
+                        }
+                    }
+                    TAG_PARAGRAPH -> if (footnoteId != null && !skip && text.isNotEmpty()) {
+                        // Multi-paragraph notes are joined as one endnote block.
+                        spendFootnotes(CELL_BREAK.length)
+                        text.append(CELL_BREAK)
+                    }
+                }
+                XmlPullParser.END_TAG -> if (parser.elementName == TAG_FOOTNOTE) {
+                    footnoteId?.let { id ->
+                        if (!skip) {
+                            if (footnotes.size >= MAX_FOOTNOTES) {
+                                throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+                            }
+                            footnotes[id] = text.toString().removeSuffix(CELL_BREAK)
+                        }
+                    }
+                    footnoteId = null
+                }
+            }
+        }
+    }
+
+    /**
+     * RP-085: the superscript marker in the body. The very first reference to a
+     * note also carries the anchor the endnote's back-link points at — later
+     * repetitions of the same note must not emit a second `id` (a document
+     * citing one footnote twice would otherwise produce invalid XHTML).
+     */
+    private fun footnoteMark(number: Int, firstReference: Boolean): String {
+        val anchor = if (firstReference) " id=\"fnref-$number\"" else ""
+        return "<sup><a$anchor href=\"#fn-$number\">$number</a></sup>"
+    }
+
+    /** RP-085: the endnote section, appended once at the end of the chapter. */
+    private fun appendEndnotes() {
+        if (footnoteNumbers.isEmpty()) return
+        val notes = StringBuilder()
+        notes.append("<h2 id=\"").append(ENDNOTES_ANCHOR).append("\">")
+            .append(ENDNOTES_HEADING).append("</h2>\n")
+        footnoteNumbers.forEach { (id, number) ->
+            notes.append("<p id=\"fn-").append(number).append("\"><sup>")
+                .append(number).append(".</sup> ").append(footnotes[id].orEmpty())
+                .append(" <a href=\"#fnref-").append(number).append("\">")
+                .append(BACKLINK).append("</a></p>\n")
+        }
+        // RP-069: the endnotes are retained output like everything else.
+        spend(body, notes.length)
+        body.append(notes)
     }
 
     // ---- numbering.xml: which list ids are ordered -----------------------
@@ -202,6 +394,7 @@ class DocxConverter(
                     TAG_OUTLINE_LEVEL -> if (inPPr) {
                         paragraph.outline = parser.attrValue(ATTR_VAL)?.toIntOrNull() ?: -1
                     }
+                    TAG_PAGE_BREAK_BEFORE -> if (inPPr) paragraph.pageBreakBefore = true
                     TAG_NUMBERING_PROPERTIES -> if (inPPr) inNumPr = true
                     TAG_NUM_ID -> if (inNumPr) {
                         paragraph.numId = parser.attrValue(ATTR_VAL)
@@ -215,6 +408,12 @@ class DocxConverter(
                     TAG_ITALIC -> if (inRun) runFormat.italic = !parser.isFalseVal()
                     TAG_UNDERLINE -> if (inRun) runFormat.underline = true
                     TAG_STRIKE -> if (inRun) runFormat.strike = !parser.isFalseVal()
+                    TAG_VERT_ALIGN -> if (inRun) when (parser.attrValue(ATTR_VAL)) {
+                        // RP-085 (D5): sub/superscript are semantics, not decoration —
+                        // H2O and m2 must read as sub/sup, not as plain "H2O".
+                        SUBSCRIPT_VALUE -> runFormat.sub = true
+                        SUPERSCRIPT_VALUE -> runFormat.sup = true
+                    }
                     TAG_TEXT -> {
                         val raw = parser.nextText()
                         // Input-side bound first (before escaping can multiply a
@@ -227,7 +426,35 @@ class DocxConverter(
                         textBuf.append(content)
                     }
                     TAG_TAB -> textBuf.append(SPACE)
-                    TAG_BREAK -> textBuf.append(BR)
+                    TAG_BREAK -> if (tableDepth == 0 &&
+                        parser.attrValue(ATTR_W_TYPE) == PAGE_BREAK_VALUE
+                    ) {
+                        // RP-085 (D5 "page breaks → section breaks"): the author asked
+                        // for a break here, so close the block it sits in, close any
+                        // open list (a `<hr/>` may not nest inside `<ul>`), then drop
+                        // the rule at body level. The list reopens on the next
+                        // paragraph through the existing listState check.
+                        flushParagraph(paragraph, textBuf, listState)
+                        closeLists(body, listState)
+                        spend(body, PAGE_BREAK_MARKUP.length)
+                        body.append(PAGE_BREAK_MARKUP)
+                    } else {
+                        textBuf.append(BR)
+                    }
+                    TAG_FOOTNOTE_REFERENCE -> {
+                        val id = parser.attrValue(ATTR_ID)
+                        // Only notes that really exist get a number, so an
+                        // endnote number is never spent on a dangling reference.
+                        if (id != null && footnotes.containsKey(id)) {
+                            val firstReference = !footnoteNumbers.containsKey(id)
+                            val number = footnoteNumbers.getOrPut(id) {
+                                footnoteNumbers.size + 1
+                            }
+                            val mark = footnoteMark(number, firstReference)
+                            spend(textBuf, mark.length)
+                            textBuf.append(mark)
+                        }
+                    }
                     TAG_HYPERLINK -> {
                         // §7.3: only internal anchors (w:anchor) become links; runs
                         // inside the hyperlink append text normally and the slice is
@@ -258,7 +485,7 @@ class DocxConverter(
                     TAG_IMAGE_REFERENCE, TAG_IMAGE_REFERENCE_VML -> if (imageGroupDepth > 0) {
                         // DrawingML names the part in r:embed, legacy VML in r:id.
                         parser.attrValue(ATTR_EMBED)?.let(imageRelIds::add)
-                        parser.attrValue(ATTR_IMAGE_REF)?.let(imageRelIds::add)
+                        parser.attrValue(ATTR_ID)?.let(imageRelIds::add)
                     }
                 }
                 XmlPullParser.END_TAG -> when (parser.elementName) {
@@ -308,6 +535,8 @@ class DocxConverter(
             }
         }
         closeLists(body, listState)
+        // RP-085 (D5): notes read at the end of the chapter, not as pop-ups.
+        appendEndnotes()
         body.append(BODY_CLOSE)
     }
 
@@ -363,10 +592,17 @@ class DocxConverter(
     ) {
         val text = textBuf.toString().trim()
         textBuf.setLength(0)
+        if (paragraph.pageBreakBefore) {
+            // RP-085: consumed on first sight — a paragraph flushed twice (once
+            // when a table follows it, once at its own end tag) emits one rule.
+            paragraph.pageBreakBefore = false
+            spend(body, PAGE_BREAK_MARKUP.length)
+            body.append(PAGE_BREAK_MARKUP)
+        }
         if (text.isEmpty()) return
         // RP-069: the output buffer is the memory a conversion actually keeps.
         spend(body, text.length + MARKUP_SLACK)
-        val level = paragraph.headingLevel()
+        val level = headingLevel(paragraph)
         // RP-084: a heading whose whole label is markup — a picture (RP-084) or
         // a lone <br/> — has nothing to print in the TOC, so it falls through
         // to body text and the nav never gains a blank entry (RP-070).
@@ -440,18 +676,32 @@ class DocxConverter(
         }
     }
 
+    /**
+     * RP-085: footnote text is retained before it is ever referenced, so a
+     * `footnotes.xml` nobody cites must still be held to a budget — otherwise
+     * it is the one part of the archive the caps never reach.
+     */
+    private fun spendFootnotes(incoming: Int) {
+        if (footnoteChars.toLong() + incoming > MAX_BODY_CHARS) {
+            throw DocxConverterException(CONTENT_LIMIT_MESSAGE)
+        }
+        footnoteChars += incoming
+    }
+
     // ---- model ------------------------------------------------------------
+
+    /** RP-085: one `w:style` record — everything that can change the output. */
+    private data class StyleDefinition(
+        val name: String?,
+        val basedOn: String?,
+        val outlineLvl: Int,
+    )
 
     private class Paragraph {
         var style: String? = null
         var outline: Int = -1
         var numId: String? = null
-
-        fun headingLevel(): Int? {
-            val fromStyle = style?.let { HEADING_REGEX.find(it)?.groupValues?.get(1)?.toIntOrNull() }
-            val level = fromStyle ?: if (outline in 0..5) outline + 1 else null
-            return level?.coerceIn(1, 6)
-        }
+        var pageBreakBefore = false
     }
 
     private class RunFormat {
@@ -459,15 +709,22 @@ class DocxConverter(
         var italic = false
         var underline = false
         var strike = false
+        var sub = false
+        var sup = false
 
-        val any: Boolean get() = bold || italic || underline || strike
+        val any: Boolean
+            get() = bold || italic || underline || strike || sub || sup
 
         fun wrap(content: String): String = buildString {
             if (bold) append("<b>")
             if (italic) append("<i>")
             if (underline) append("<u>")
             if (strike) append("<s>")
+            if (sub) append("<sub>")
+            if (sup) append("<sup>")
             append(content)
+            if (sup) append("</sup>")
+            if (sub) append("</sub>")
             if (strike) append("</s>")
             if (underline) append("</u>")
             if (italic) append("</i>")
@@ -567,6 +824,33 @@ class DocxConverter(
         const val MAX_IMAGE_RELATIONSHIPS = 4096
 
         /**
+         * RP-085: `word/styles.xml` cap. A real document defines tens to a few
+         * hundred styles; 1024 leaves room for imported templates while keeping
+         * a hostile part from turning into an unbounded map (rule 13).
+         */
+        const val MAX_STYLES = 1024
+
+        /**
+         * RP-085: `word/footnotes.xml` cap, and the depth a `w:basedOn` chain
+         * may walk before it is treated as malformed (a cycle such as
+         * A→B→A would otherwise never terminate).
+         */
+        const val MAX_FOOTNOTES = 1024
+        const val MAX_STYLE_CHAIN_DEPTH = 16
+
+        /**
+         * RP-085: the section break an authored Word page break becomes (D5).
+         * `<hr/>` is block-level content, so it is always written between
+         * blocks — never inside a `<p>` or a `<ul>`.
+         */
+        const val PAGE_BREAK_MARKUP = "<hr/>\n"
+
+        /** RP-085: the endnote section heading and its back-link glyph. */
+        const val ENDNOTES_ANCHOR = "endnotes"
+        const val ENDNOTES_HEADING = "Notes"
+        const val BACKLINK = "\u21A9"
+
+        /**
          * RP-084: where a relationship `Target` that is not package-absolute
          * resolves from (`word/document.xml`'s own directory).
          */
@@ -602,6 +886,22 @@ class DocxConverter(
         const val TAG_NUM = "num"
         const val TAG_NUM_FMT = "numFmt"
 
+        /** RP-085: sub/superscript, authored page breaks, `word/styles.xml`. */
+        const val TAG_VERT_ALIGN = "vertAlign"
+        const val TAG_PAGE_BREAK_BEFORE = "pageBreakBefore"
+        const val TAG_STYLE = "style"
+        const val TAG_STYLE_NAME = "name"
+        const val TAG_BASED_ON = "basedOn"
+
+        /** RP-085: `word/footnotes.xml` shapes. */
+        const val TAG_FOOTNOTE = "footnote"
+        const val TAG_FOOTNOTE_REFERENCE = "footnoteReference"
+
+        /** RP-085: `w:vertAlign`/`w:br` values that change the output. */
+        const val SUBSCRIPT_VALUE = "subscript"
+        const val SUPERSCRIPT_VALUE = "superscript"
+        const val PAGE_BREAK_VALUE = "page"
+
         /** RP-084: elements that open one embedded-picture group. */
         const val TAG_DRAWING = "drawing"
         const val TAG_PICT = "pict"
@@ -622,11 +922,24 @@ class DocxConverter(
 
         /** RP-084: relationship attributes — `r:embed`, `r:id`, and the rels part's. */
         const val ATTR_EMBED = "embed"
-        const val ATTR_IMAGE_REF = "id"
         const val ATTR_REL_ID = "Id"
         const val ATTR_TARGET = "Target"
         const val ATTR_TARGET_MODE = "TargetMode"
         const val ATTR_TYPE = "Type"
+
+        /**
+         * RP-085: the local name `id` — `r:id` on a VML picture reference and
+         * `w:id` on a footnote / its reference.
+         */
+        const val ATTR_ID = "id"
+
+        /** RP-085: `w:styleId` on a `w:style`, and the OOXML `w:type` attribute. */
+        const val ATTR_STYLE_ID = "styleId"
+        const val ATTR_W_TYPE = "type"
+
+        /** RP-085: the two reserved footnote entries Word always writes. */
+        const val SEPARATOR_ID_NEGATIVE = "-1"
+        const val SEPARATOR_ID_ZERO = "0"
 
         val ORDERED_FORMATS = listOf("decimal", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman")
 

@@ -3455,6 +3455,37 @@ two opens would be listed in the manifest and not written — impossible for a
 file the same process just read, so it is guarded by the second `getEntry`
 filter rather than by a test.
 
+### RP-085 — Missing `styles.xml`/footnotes/sub-sup/section breaks — DONE 2026-10-03
+
+**Finding.** `DocxConverter` opened only `word/document.xml`, `word/numbering.xml` and `_rels`, while D5 (`BUILD_PLAN.md:283`) requires `styles.xml`, `footnotes.xml`, sub/sup and page breaks. Every omission was user-visible:
+
+- Word localizes `w:styleId` — `berschrift1` (German), `Titre1` (French), `Rubriek1` (Dutch) — and keeps the canonical name in `<w:name w:val="heading 1"/>`. The heading test ran on the raw id, so **every non-English document converted to an EPUB with an empty table of contents** (RP-070's flat single-entry fallback). The same held for a style that inherits its heading through `w:basedOn`, and for an `outlineLvl` declared on the *style* rather than on the paragraph.
+- `w:vertAlign w:val="subscript"|"superscript"` was ignored, so `H2O`/`m2` read as ordinary text where the document said subscript/superscript.
+- `word/footnotes.xml` was never opened: `<w:footnoteReference>` produced nothing and the note — frequently the citation itself — vanished.
+- An authored page break (`<w:br w:type="page"/>`, `<w:pageBreakBefore/>`) was emitted as an inline `<br/>` inside the very paragraph it was meant to split, or dropped.
+
+**Fix.** `DocxConverter` gained two optional part streams (`stylesXml`, `footnotesXml`, inserted before `imageExists`) and three new passes:
+
+1. **`parseStyles`** keeps exactly `w:name` / `w:basedOn` / `w:outlineLvl` per `w:styleId`, capped at `MAX_STYLES` = 1024. **`resolveStyle`** walks `w:basedOn` to the first name and outline level inherited, bounded by `MAX_STYLE_CHAIN_DEPTH` = 16 — that bound is what stops a document whose styles reference each other in a circle (`A→B→A`) from spinning forever. **`headingLevel`** now tests `resolved.name ?: raw pStyle id` first, then the paragraph's own `outlineLvl`, then the style's. With no `styles.xml` the raw-id path is exactly what it was, so the pre-existing heading tests are untouched.
+2. **`parseFootnotes`** collects each note's text (escaped once, paragraph breaks kept as `<br/>`), drops the reserved entries Word always writes (`w:type` present, or ids `-1`/`0`) so a body reference to one collapses instead of minting an empty endnote, and bounds the count by `MAX_FOOTNOTES` = 1024 and the text by the shared `MAX_BODY_CHARS` — footnote text is retained before anyone cites it, so it needs its own budget. In the body, `<w:footnoteReference>` emits `<sup><a [id="fnref-N" ]href="#fn-N">N</a></sup>` with the id on a note's **first** reference only (citing one footnote twice must not produce duplicate ids), and `appendEndnotes()` writes the numbered section after `closeLists` and before `</body>`.
+3. **Run and block breaks.** `w:vertAlign` fills `RunFormat.sub`/`sup` like the other run flags. An authored page break is a *block* event: at `tableDepth == 0` (a `<hr/>` may not nest in a `<td>`), `w:br w:type="page"` flushes the paragraph, closes any open list and writes `PAGE_BREAK_MARKUP` = `<hr/>\n` at body level — the list reopens on the next paragraph through the existing `listState` check. `w:pageBreakBefore` sets a flag consumed once by `flushParagraph`, so a paragraph flushed twice (once when a table follows it, once at its own end tag) emits one rule. Word's `w:lastRenderedPageBreak` is a *printer* hint and is deliberately not honoured: obeying it would salt a reflowable book with a rule per printed page.
+
+Mapping decision: D5 says "page breaks → section breaks" without naming the markup; `<hr/>` is the choice because it is block-level, valid XHTML, and renders as a visible section boundary in every reader without depending on an `epub:type` vocabulary.
+
+`EpubPackager.convertTo` forwards the two new streams; `DocxEngineFactory` opens `word/styles.xml` and `word/footnotes.xml` through the same shared `runningTotal` and closes both in the existing `finally`. `CONVERTER_VERSION` 3 → 4: a v3 cache would keep a localized document's empty TOC forever.
+
+**Test evidence.** `document/reflow/src/test/java/com/example/readflow/document/reflow/docx/DocxFidelityTest.kt` (**+15, written first**) — localized style id → `<h1 id="sec-1">` plus a TOC entry; `basedOn` inheritance; style-declared `outlineLvl` → `<h2>`; a looping `basedOn` chain terminates with the text still a `<p>`; no `styles.xml` → the raw id still decides (regression); sub/sup markup; manual page break → `<p>Before</p>\n<hr/>\n<p>After</p>`; `pageBreakBefore` → rule between blocks; `lastRenderedPageBreak` → no rule and the text intact; footnotes → one endnote per distinct note in reference order; separators never rendered; a body reference to a reserved id emits nothing; footnote text escaped exactly once; `MAX_FOOTNOTES + 1` and `MAX_STYLES + 1` fail typed with `CONTENT_LIMIT_MESSAGE`. `DocxImageTest` and the `DocxConverter` call sites moved to named arguments for the shifted parameters. Reflow module **88/88** (was 73).
+
+**Mutation.** 10 isolated edits → 14 failures: `resolveStyle` bypassed (3), `w:basedOn` ignored (1), `<sub>`/`<sup>` dropped from `RunFormat.wrap` (1), page-break type check neutered (1), `pageBreakBefore` guarded with `!inPPr` (1), the reserved-entry skip removed (1), `appendEndnotes()` not called (3), the anchor emitted on every reference (1), `MAX_FOOTNOTES` check removed (1), `MAX_STYLES` check removed (1). Restored from `$env:TEMP\opencode\rp085m*.bak` → green after every restore.
+
+**Commands + results.** `.\gradlew.bat :document:reflow:testDebugUnitTest` → BUILD SUCCESSFUL (**88 tests, 0 failures**). `.\gradlew.bat assembleDebug :document:reflow:testDebugUnitTest :document:api:lintDebug :document:reflow:lintDebug` → BUILD SUCCESSFUL in 1m 4s, no warnings introduced.
+
+The full gate including `:document:api:testDebugUnitTest` is red **on files this wave does not own**: `ChapterLabelTest.pdf_picksTheDeepestChapterAtOrBeforeThePage` (expected `Chapter One`, was `Intro`) fails on two *untracked* files — `document/api/src/main/java/com/example/readflow/document/BookmarkLabels.kt` and `document/api/src/test/` — a concurrent session's work in progress, referenced by nothing in this change.
+
+**Commit.** The five source files were staged and committed in consecutive commands, but the concurrent session opened the shared index in between and its `6de0c5b fix(model): one zero-WPM answer for time-left [RP-065] [F6]` swept them — the same mechanism as `6af260f` for RP-077. The RP-085 code is therefore in `6de0c5b` (5 files, +648/−23), the working tree is clean for `document/reflow`, and this row cites `6de0c5b`.
+
+**Known gap.** Character styles (`w:rStyle` → `Strong`, `Emphasis`) are still not resolved — D5's "run styles" half; only paragraph styles affect the output, so text styled bold through a *style* rather than a direct `w:b` renders plain. Footnote bodies are emitted as plain text, so bold/italic inside a note is flattened, and Word's own footnote number format (`w:numFmt`) is ignored — numbering is 1..n per chapter. A heading paragraph split by an authored page break yields two `<hN>` and therefore two TOC entries; headings rarely contain page breaks and suppressing the break inside a heading was not worth another branch.
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

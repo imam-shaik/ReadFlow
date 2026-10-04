@@ -101,7 +101,7 @@ class DocxImageTest {
         ByteArrayInputStream(document.toByteArray()),
         null,
         rels?.let { ByteArrayInputStream(it.toByteArray()) },
-        imageExists,
+        imageExists = imageExists,
     ).convert()
 
     // ---- converter: which pictures become <img> ----------------------------
@@ -320,7 +320,7 @@ class DocxImageTest {
                     document,
                     null,
                     relationships,
-                    source,
+                    mediaSource = source,
                 )
             }
         }
