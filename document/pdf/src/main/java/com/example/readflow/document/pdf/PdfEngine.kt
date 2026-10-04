@@ -527,6 +527,64 @@ internal fun passwordErrorFor(password: String?, passwordCapable: Boolean): AppE
     else -> PdfCapabilities.passwordUnsupportedError()
 }
 
+/**
+ * RP-094: the page's canonical text — the exact string the platform's
+ * `textStartIndex` indexes into.
+ *
+ * Every consumer has to build it identically. The cache used to hold the
+ * **trimmed** text (it was produced by `pageText`) while search measured its
+ * window against indices the platform counted over the untrimmed join, so any
+ * page that began with whitespace reported an excerpt shifted by those leading
+ * characters — and a search that reached a page first left the cache holding
+ * untrimmed text for every later reader.
+ */
+internal fun canonicalPageText(contents: List<PdfCapabilities.PdfTextContent>): String =
+    contents.joinToString(PdfSession.TEXT_BLOCK_SEPARATOR) { it.text }
+
+/**
+ * RP-094: the excerpt around a match at [start], [context] characters of lead
+ * and trail.
+ *
+ * [text] must be [canonicalPageText]'s output: [start] counts characters the
+ * platform saw, including leading whitespace that trimming removes, so a
+ * trimmed string opens the window late and shows text from the wrong place.
+ * The result is display text (newlines flattened, edges trimmed) and is never
+ * used for indexing.
+ */
+internal fun excerptAround(text: String, start: Int, queryLength: Int, context: Int): String {
+    val at = start.coerceIn(0, text.length)
+    val begin = (at - context).coerceAtLeast(0)
+    val end = (at + queryLength + context).coerceAtMost(text.length)
+    return text.substring(begin, end).replace('\n', ' ').trim()
+}
+
+/**
+ * RP-095: the text each candidate line box carries, paired with its rectangle.
+ *
+ * Platform bounds are **line** boxes only when their count matches the `'\n'`
+ * splits of the block's text. When it does not, the list is block-level, and
+ * the old fallback paired the whole block's text with `bounds.first()` — a tap
+ * below the first line then failed `rect.contains`, so `wordAt` reported no
+ * word at all for most of a block whose counts disagreed. The fallback now
+ * pairs *every* line with the union of all the bounds: the union covers the
+ * block vertically, so any line can be hit, while each candidate still carries
+ * its own line's text, so the proportional word estimate is taken from the
+ * line the user actually tapped.
+ *
+ * No bounds → no candidates: there is nothing to hit.
+ */
+internal fun lineBoxes(
+    text: String,
+    bounds: List<android.graphics.RectF>,
+): List<Pair<String, android.graphics.RectF>> {
+    if (bounds.isEmpty()) return emptyList()
+    val lines = text.split('\n')
+    if (bounds.size == lines.size) return lines.zip(bounds)
+    val block = android.graphics.RectF(bounds.first())
+    for (index in 1 until bounds.size) block.union(bounds[index])
+    return lines.map { it to block }
+}
+
 /** The word under a tap inside one line box: text plus its proportional edges. */
 internal data class WordBox(val word: String, val left: Float, val right: Float)
 
@@ -700,23 +758,21 @@ internal class PdfSession(
 
     private suspend fun extractPageText(pageIndex: Int): String? {
         if (!PdfCapabilities.supportsText()) return null
-        return withTextPage(pageIndex) { page ->
-            page.textContents
-                .joinToString(separator = TEXT_BLOCK_SEPARATOR) { it.text }
-                .trim()
-        }
+        return withTextPage(pageIndex) { page -> canonicalPageText(page.textContents) }
     }
 
     /** Returns the page text or null when the platform/text layer cannot provide it. */
     private suspend fun pageText(pageIndex: Int): String? {
-        pageTextCache.get(pageIndex)?.let { return it }
+        pageTextCache.get(pageIndex)?.let { return it.trim() }
         // RP-074: the cache lock is deliberately *not* held across this suspend
         // call — extractPageText needs the renderer mutex, and holding both
         // would let the two locks form a cycle.
         val extracted = extractPageText(pageIndex) ?: return null
+        // RP-094: the cache holds canonical (untrimmed) text; only the value
+        // handed to a reader is trimmed, so search indices stay aligned.
         pageTextCache.put(pageIndex, extracted)
-        if (pageIndex == 0 && extracted.isEmpty()) textLayerAbsent = true
-        return extracted
+        if (pageIndex == 0 && extracted.isBlank()) textLayerAbsent = true
+        return extracted.trim()
     }
 
     private suspend fun searchPage(pageIndex: Int, query: String): List<SearchHit> {
@@ -726,13 +782,13 @@ internal class PdfSession(
             val pageW = page.width.toFloat()
             val pageH = page.height.toFloat()
             for (match in page.searchText(query)) {
-                val text = pageTextCache.getOrPut(pageIndex) {
-                    page.textContents.joinToString(TEXT_BLOCK_SEPARATOR) { it.text }
-                }
-                val start = match.textStartIndex.coerceIn(0, text.length)
-                val end = (start + query.length + SEARCH_CONTEXT_CHARS).coerceAtMost(text.length)
-                val begin = (start - SEARCH_CONTEXT_CHARS).coerceAtLeast(0)
-                val excerpt = text.substring(begin, end).replace('\n', ' ').trim()
+                val text = pageTextCache.getOrPut(pageIndex) { canonicalPageText(page.textContents) }
+                val excerpt = excerptAround(
+                    text,
+                    match.textStartIndex,
+                    query.length,
+                    SEARCH_CONTEXT_CHARS,
+                )
                 // Issue #8: glyph-accurate rects ship with every hit so the
                 // reader can draw live markers over the page itself.
                 val rects = match.bounds.map { b ->
@@ -929,15 +985,7 @@ internal class PdfSession(
                 val text = content.text
                 val bounds = content.bounds
                 if (text.isBlank() || bounds.isEmpty()) continue
-                val lines = text.split('\n')
-                val lineRects: List<Pair<String, android.graphics.RectF>> =
-                    if (bounds.size == lines.size) {
-                        lines.zip(bounds)
-                    } else {
-                        // Counts disagree (block-level bounds): fall back to
-                        // treating the whole block as one line box.
-                        listOf(text to bounds.first())
-                    }
+                val lineRects = lineBoxes(text, bounds)
                 for ((lineText, rect) in lineRects) {
                     if (lineText.isBlank() || !rect.contains(x, y)) continue
                     // RP-068: slicing and edges come from the same [start, end)
