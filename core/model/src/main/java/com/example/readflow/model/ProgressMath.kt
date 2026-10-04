@@ -24,6 +24,8 @@ object ProgressMath {
      * (a part-minute still needs its minute). Zero words → zero minutes.
      * Non-positive [wpm] yields 0 rather than dividing by zero — callers pass
      * [DEFAULT_READING_WPM] or their session median; the label stays "estimate" (F6).
+     * RP-065: [ReadingPace.minutesLeft] delegates here, so the reader chrome and
+     * the library card share this one answer for every input, zero WPM included.
      */
     fun timeLeftMinutes(wordsLeft: Int, wpm: Int): Int {
         if (wordsLeft <= 0) return 0

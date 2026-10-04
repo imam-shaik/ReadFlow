@@ -41,12 +41,17 @@ object ReadingPace {
         return credible[credible.size / 2]
     }
 
-    /** Minutes left for [wordsLeft] at [wpm] (rounds up; 0 when nothing is left). */
-    fun minutesLeft(wordsLeft: Int, wpm: Int): Int {
-        if (wordsLeft <= 0) return 0
-        val safeWpm = wpm.coerceAtLeast(1)
-        return (wordsLeft + safeWpm - 1) / safeWpm
-    }
+    /**
+     * Minutes left for [wordsLeft] at [wpm] (rounds up; 0 when nothing is left).
+     *
+     * RP-065: this is a delegation to [ProgressMath.timeLeftMinutes] — one
+     * implementation so the reader chrome and the library card cannot show two
+     * different estimates. Non-positive [wpm] yields **0** (it used to be read
+     * as "1 wpm", i.e. `wordsLeft` minutes). Production never passes one:
+     * [rollingWpm] returns a credible speed or [WPM_DEFAULT].
+     */
+    fun minutesLeft(wordsLeft: Int, wpm: Int): Int =
+        ProgressMath.timeLeftMinutes(wordsLeft, wpm)
 
     /** Words left in a book with [totalWords] words at [fraction] read (0..1). */
     fun wordsLeft(totalWords: Int?, fraction: Float): Int {

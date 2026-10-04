@@ -71,6 +71,26 @@ class ReadingPaceTest {
         assertEquals(2, ReadingPace.minutesLeft(251, 250))
     }
 
+    /**
+     * RP-065: `ReadingPace.minutesLeft` and `ProgressMath.timeLeftMinutes` are
+     * the same estimate shown by two screens — a non-positive WPM must not make
+     * them disagree (the reader used to answer `wordsLeft` minutes at 1 wpm
+     * where the library card answered 0).
+     */
+    @Test
+    fun minutesLeft_agreesWithProgressMath_onNonPositiveWpm() {
+        assertEquals(0, ReadingPace.minutesLeft(100, 0))
+        assertEquals(0, ReadingPace.minutesLeft(100, -40))
+        assertEquals(
+            ProgressMath.timeLeftMinutes(500, 230),
+            ReadingPace.minutesLeft(500, 230),
+        )
+        assertEquals(
+            ProgressMath.timeLeftMinutes(1, 250),
+            ReadingPace.minutesLeft(1, 250),
+        )
+    }
+
     @Test
     fun wordsLeft_projects_from_fraction() {
         assertEquals(0, ReadingPace.wordsLeft(1000, 1f))
