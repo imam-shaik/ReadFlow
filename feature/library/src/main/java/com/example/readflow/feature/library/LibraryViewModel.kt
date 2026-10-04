@@ -10,7 +10,7 @@ import com.example.readflow.data.worker.IndexScheduler
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
-import com.example.readflow.model.Collection
+import com.example.readflow.model.BookCollection
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
@@ -43,7 +43,7 @@ data class LibraryUiState(
     /** F1.6 (Wave C): set while an undoable removal is showing. */
     val undoPending: Boolean = false,
     /** C.3: collections for the filter menu; null id = no collection filter. */
-    val collections: List<Collection> = emptyList(),
+    val collections: List<BookCollection> = emptyList(),
     val collectionFilterId: String? = null,
 )
 
@@ -118,7 +118,7 @@ class LibraryViewModel @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             val undo = values[8] as UndoableRemoval?
             @Suppress("UNCHECKED_CAST")
-            val collections = values[9] as List<Collection>
+            val collections = values[9] as List<BookCollection>
             val query = values[0] as String
             LibraryUiState(
                 query = query,
@@ -314,7 +314,7 @@ class LibraryViewModel @Inject constructor(
 
     // -- F1.4 collections (Wave C) --------------------------------------------
 
-    val collectionsFlow: StateFlow<List<Collection>> =
+    val collectionsFlow: StateFlow<List<BookCollection>> =
         bookRepository.observeCollections()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

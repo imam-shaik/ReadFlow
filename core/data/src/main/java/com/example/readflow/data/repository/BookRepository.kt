@@ -16,7 +16,7 @@ import com.example.readflow.data.local.CollectionDao
 import com.example.readflow.data.local.CollectionEntity
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookStatus
-import com.example.readflow.model.Collection
+import com.example.readflow.model.BookCollection
 import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ProgressSnapshot
 import kotlinx.coroutines.flow.Flow
@@ -185,9 +185,9 @@ class BookRepository @Inject constructor(
 
     // -- F1.4 collections (Wave C) -------------------------------------------
 
-    fun observeCollections(): Flow<List<Collection>> =
+    fun observeCollections(): Flow<List<BookCollection>> =
         collectionDao.observeAll().map { list ->
-            list.map { Collection(id = it.id, name = it.name, createdAt = it.createdAt, sortKey = it.sortKey) }
+            list.map { BookCollection(id = it.id, name = it.name, createdAt = it.createdAt, sortKey = it.sortKey) }
         }
 
     fun observeBookIdsOfCollection(collectionId: String): Flow<List<String>> =
@@ -201,7 +201,7 @@ class BookRepository @Inject constructor(
             books.filter { it.id in memberIds }.map { it.toDomain(byBook[it.id]) }
         }
 
-    suspend fun createCollection(name: String, now: Long = System.currentTimeMillis()): Collection? {
+    suspend fun createCollection(name: String, now: Long = System.currentTimeMillis()): BookCollection? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
         val existing = collectionDao.observeAll().first().map { it.name }
@@ -213,7 +213,7 @@ class BookRepository @Inject constructor(
             sortKey = existing.size,
         )
         collectionDao.insert(entity)
-        return Collection(entity.id, entity.name, entity.createdAt, entity.sortKey)
+        return BookCollection(entity.id, entity.name, entity.createdAt, entity.sortKey)
     }
 
     suspend fun deleteCollection(collectionId: String) = collectionDao.delete(collectionId)

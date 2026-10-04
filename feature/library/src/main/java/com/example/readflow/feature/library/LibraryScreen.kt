@@ -334,7 +334,7 @@ private fun LibraryTopBar(
     activeFormats: Set<BookFormat>,
     onToggleFormat: (BookFormat) -> Unit,
     onImport: () -> Unit,
-    collections: List<com.example.readflow.model.Collection>,
+    collections: List<com.example.readflow.model.BookCollection>,
     activeCollectionId: String?,
     onCollectionFilter: (String?) -> Unit,
 ) {

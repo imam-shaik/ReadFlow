@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.worker.BookCoverRegenerator
 import com.example.readflow.model.Book
-import com.example.readflow.model.Collection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
