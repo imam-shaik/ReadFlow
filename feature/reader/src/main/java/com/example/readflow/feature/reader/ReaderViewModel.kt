@@ -794,9 +794,6 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** Whether the current format renders through the engine host (EPUB) or bitmaps (PDF). */
-    val usesEngineHost: Boolean get() = session?.readerFragmentHost != null
-
     // ---- F9.8/F9.3: bookmarks & notes at the current position -------------
 
     /** Bookmarks for this book, keyed by id; the UI checks membership for the toggle state. */
@@ -941,9 +938,6 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** F9.2 shorthand: the default mark is a filled highlight. */
-    fun createHighlight(color: Int) = createAnnotation(AnnotationType.HIGHLIGHT, color)
-
     /**
      * RP-109 (F9.2): what Copy, Share and selection-search act on — the pressed
      * PDF words, else the engine's selected text — or null when the format
@@ -955,13 +949,12 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * RP-109: opens search seeded with the current selection so the reader can
+     * RP-109: seeds the search with the current selection so the reader can
      * jump from a selected phrase to every other occurrence (F9/F7 hand-off).
      */
     fun searchSelection() {
         viewModelScope.launch(context = safeHandler) {
             val text = selectionText()?.takeIf { it.isNotBlank() } ?: return@launch
-            openSearch()
             onSearchQuery(text)
         }
     }
@@ -995,14 +988,6 @@ class ReaderViewModel @Inject constructor(
         )
     }
 
-    /** Deletes a highlight: row (soft, undoable) + decoration removal. */
-    fun deleteHighlight(annotation: Annotation) {
-        viewModelScope.launch(context = safeHandler) {
-            annotationRepository.softDelete(annotation.id)
-            session?.removeHighlight(annotation.id)
-        }
-    }
-
     // ---- F7: table of contents & in-book search ---------------------------
 
     private val _toc = MutableStateFlow<List<TocItem>>(emptyList())
@@ -1013,9 +998,6 @@ class ReaderViewModel @Inject constructor(
     /** F7 search: incremental query → engine hits with snippets and page labels. */
     private val _searchResults = MutableStateFlow<List<SearchHit>>(emptyList())
     val searchResults: StateFlow<List<SearchHit>> = _searchResults.asStateFlow()
-
-    private val _searchActive = MutableStateFlow(false)
-    val searchActive: StateFlow<Boolean> = _searchActive.asStateFlow()
 
     private var searchJob: Job? = null
 
@@ -1039,21 +1021,8 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Issue #8: rects of the search hits on [page], for the live on-page
-     * highlight markers drawn while the search sheet is open.
-     */
-    fun searchRectsOnPage(page: Int, results: List<com.example.readflow.document.SearchHit>): List<NormRect> =
-        results.filter { (it.location as? ReadingLocation.Pdf)?.page == page }
-            .flatMap { it.rects }
-
     fun closeSearch() {
-        _searchActive.value = false
         _searchResults.value = emptyList()
-    }
-
-    fun openSearch() {
-        _searchActive.value = true
     }
 
     /** Jump to a search hit / TOC entry — both carry a ReadingLocation. */
@@ -1675,9 +1644,6 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #9: default ink width in dips (≈ the legacy 4 px at ~1× density). */
         const val DEFAULT_INK_WIDTH_DP = 3f
-
-        /** Issue #9: ink widths offered in the draw toolbar (dips). */
-        val INK_WIDTH_CHOICES_DP = listOf(2f, 3f, 5f, 8f)
 
         /** Issue #5: annotated-PDF export re-render scale (bounded by RenderBudget). */
         const val EXPORT_RENDER_SCALE = 2f

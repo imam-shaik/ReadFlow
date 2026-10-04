@@ -196,9 +196,6 @@ private const val ERASER_RADIUS_FACTOR = 3f
 /** Issue #1: icon count shown inline in the top bar before the overflow menu. */
 private const val TOP_BAR_INLINE_ACTIONS = 4
 
-/** Issue #7: fraction of the viewport left under a short page (vertical centring). */
-private const val SHORT_PAGE_VERTICAL_BIAS = 0.5f
-
 /** Issue #8: live search-marker alpha over the page. */
 private const val SEARCH_MARKER_ALPHA = 0.45f
 
@@ -231,9 +228,6 @@ private const val AREA_BORDER_ARGB = 0xFF64B5F6.toInt()
 
 /** Issue #9: area-selection border width in px. */
 private const val AREA_BORDER_WIDTH = 2f
-
-/** Issue #9: minimum normalized width/height of a savable area crop. */
-private const val AREA_MIN_SIZE = 0.02f
 
 /** RP-110 (F7): bottom-bar page label / chip dismiss target, at the N7 floor. */
 private const val SCRUB_LABEL_MIN_HEIGHT = 48
