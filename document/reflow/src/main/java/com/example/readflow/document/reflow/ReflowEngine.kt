@@ -37,6 +37,7 @@ import org.readium.r2.navigator.Decoration
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.publication.services.search.search
+import org.readium.r2.shared.util.ErrorException
 import org.readium.r2.shared.util.FileExtension
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.format.FormatHints
@@ -124,9 +125,24 @@ internal class EpubSession(
     /** Parse the publication + resolve positions; called once after construction. */
     suspend fun prepare() {
         val hints = FormatHints(listOf(MediaType.EPUB), listOf(FileExtension(EPUB_EXTENSION)))
-        val asset = assetRetriever.retrieve(file, hints)
-            .getOrNull()
-            ?: throw AppError.Corrupt(cause = Exception(CORRUPT_ASSET_MESSAGE))
+        val asset = assetRetriever.retrieve(file, hints).fold(
+            onSuccess = { it },
+            onFailure = { error ->
+                // RP-083: the human sentence belongs in `userMessage`, the
+                // Readium error in `cause` — they used to be the other way round,
+                // so the user saw the generic damage copy while the useful detail
+                // was only ever reachable through `cause.message`.
+                throw AppError.Corrupt(
+                    userMessage = CORRUPT_ASSET_MESSAGE,
+                    cause = ErrorException(error),
+                )
+            },
+        )
+        // RP-083 (N10): ReadFlow does not decrypt DRM — that is out of scope — so
+        // a book whose *content* is encrypted is refused up front with the typed
+        // DRM message instead of opening into a reader that cannot render it, or
+        // of reporting a protected book as a damaged one.
+        if (epubProtectsContent(file)) throw AppError.Drm()
         publication = publicationOpener.open(
             asset = asset,
             credentials = password,
@@ -135,10 +151,12 @@ internal class EpubSession(
             onSuccess = { it },
             onFailure = { error ->
                 throw when (error) {
+                    // RP-083: no toolkit text reaches `userMessage`; the user gets
+                    // the damage copy and the full Readium chain rides in `cause`.
                     is PublicationOpener.OpenError.Reading ->
-                        AppError.Corrupt(cause = Exception(error.message))
+                        AppError.Corrupt(cause = ErrorException(error))
                     is PublicationOpener.OpenError.FormatNotSupported ->
-                        AppError.Unsupported(error.message)
+                        AppError.Unsupported()
                 }
             },
         )
