@@ -2554,6 +2554,61 @@ both suites `ReadingPaceTest` + `ProgressMathTest` green); `:app:assembleDebug`
 behaviour defect, so both are left for a consolidation row rather than folded
 into this one — but they are the next things that will drift.
 
+### RP-057 — `diff == 0` due-now skipped — DONE 2026-10-04 (⚖ owner: fire it now)
+
+**Finding.** `ReminderEngine.minutesUntilNext` and
+`minutesUntilNextEveryNDays` gated on `occurrence.isAfter(now)`. An occurrence
+*equal* to `now` therefore failed the gate, the scan advanced a full day (or a
+full every-N period), and scheduling answered "next matching day" — a week
+late for a slot that is happening right now. Two production paths reach that
+state: the minute-truncated convenience overload (`now == slot` exactly) used
+by tests/docs, and `ReminderScheduler.schedule` being called inside the slot
+minute (boot repair, restore, `ReminderChainRepairer`, reschedule after a
+fire) where today's slot has not been consumed yet (`lastFiredAt` not today).
+
+**Decision (⚖ owner, 2026-10-04).** Fire it now.
+
+**Fix.** Both paths now accept `occurrence >= now` (`!occurrence.isBefore(now)`).
+The delay is still `maxOf(diffMinutes, 1L)`, so WorkManager re-checks within a
+minute and `ReminderEngine.shouldFire` (RP-049 guard 5: `lastFiredAt` on
+today) decides whether anything is posted — a slot that already fired cannot
+double-post, it only costs one no-op worker run before the next-week booking.
+KDoc on both functions states the contract. `nextOccurrenceAfter` (E.3 booking
+*from* a fire) keeps its strictly-after semantics and its
+`exactSlotMoment_returnsNextWeek` test is untouched.
+
+**Test evidence (red first).** `sameDayButExactlyNow_staysPositive` (pinned
+1440 = "tomorrow") rewritten to `sameDayButExactlyNow_isDueNow` expecting `1`;
+new `sameDayPassedByAMinute_stillRollsToTomorrow` (strictly past still rolls)
+and `minutesUntilNextEveryNDays_alignedTodayExactlyNow_isDueNow`. Red: 2
+failures — `expected:<1> but was:<1440>` (mask path) and the every-N-days
+fallback — plus one fixture arithmetic slip of mine (`23h59m = MINUTES_PER_DAY
+- 1`, not `23*60-1`) corrected before the green run.
+
+**Side effect handled.** The three RP-037 DST tests used *exact slot equality*
+as their "roll to tomorrow" setup; with RP-057 they answered `1`. They now
+exclude today instead, measuring exactly what they always measured: spring
+forward `2026-03-07 Sat 20:00 → 2026-03-08 Sun 20:00` with a Sunday-only mask
+(1380 min), fall back `2026-10-31 → 2026-11-01` (1500 min), and the
+every-N-days variant uses `N = 2` (epoch days 20519 odd / 20520 even) so
+today is unaligned.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **268 / 0** (+2);
+`:app:assembleDebug` `:app:lintDebug` → EXIT 0. Build recovery needed
+`--stop` + killing daemons: a reused Kotlin/Gradle daemon held
+`compile_library_classes_jar/.../classes.jar` open (Restart Manager named the
+java PID), blocking every `bundleLib*JarDebug` write for ~30 min; `--rerun-tasks`
+afterwards cleared stale test classes (`NoSuchMethodError` on
+`ProgressSnapshot` caused by another session's uncommitted `chapterFraction`
+edit). Commit `1238761`.
+
+**Known gaps.** `ReminderScheduler.schedule` called *more* than a minute after
+today's slot still rolls to the next matching day, so an unfired slot can be
+lost if no worker is queued for it (WorkManager normally covers this — the
+persisted request runs late). Fixing that needs `lastFiredAt` plumbed into
+`schedule()` (API change across 7 call sites); flagged here rather than
+silently widening RP-057.
+
 
 
 ---

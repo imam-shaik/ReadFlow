@@ -85,7 +85,7 @@
 | RP-054 | MED | KDoc spec-ID mislabels (7 files) | Correct citations | grep review | DONE `ac66150` + `31aace2` |
 | RP-055 | LOW | `dailyMinutes` truncation / fabricated 1 min | Ceil; honest unknown totals | boundary test | DONE `694dbb2` |
 | RP-056 | LOW | Magic `× 2L` finished-window | Name/document or derive | test | DONE `c6296c4` |
-| RP-057 | LOW ⚖ | `diff == 0` due-now skipped | Decide + test | reminder tests | TODO |
+| RP-057 | LOW ⚖ | `diff == 0` due-now skipped | Decide + test | reminder tests | DONE `1238761` |
 | RP-058 | LOW ⚖ | Last-page `1.0`; 41 % vs spec 42 % example | ADR/erratum | ProgressMath tests | TODO |
 | RP-059 | LOW | `LibraryFilter` placeholder `labelKey`s; `Selection` facets | Real keys; query/collection facets | filter tests | DONE `40a85f8` |
 | RP-060 | LOW | `deadlineMs` O(n²), unused | Prefix sums or delete | build | DONE `9d31cad` |
