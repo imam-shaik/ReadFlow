@@ -339,7 +339,7 @@ fun ReaderScreen(
             readerHost = viewModel.readerHost,
             animatedPageTurns = !current.settings.reduceMotion,
             onExternalLink = { url -> externalLinkToConfirm = url },
-            bookmarks = viewModel.bookmarks.collectAsStateWithLifecycle().value,
+            bookmarks = viewModel.bookmarks,
             isBookmarked = viewModel::bookmarkedAtCurrentLocation,
             onToggleBookmark = viewModel::toggleBookmark,
             onSaveNote = viewModel::saveNote,
@@ -359,13 +359,13 @@ fun ReaderScreen(
             strikeAvailable = viewModel.strikeAvailable,
             onPageScrolled = viewModel::onPageScrolled,
             // Issue #8: PDF word selection + persisted highlight overlays.
-            pdfWordSelection = viewModel.pdfWordSelection.collectAsStateWithLifecycle().value,
-            pdfHighlightOverlays = viewModel.pdfHighlightOverlays.collectAsStateWithLifecycle().value,
+            pdfWordSelection = viewModel.pdfWordSelection,
+            pdfHighlightOverlays = viewModel.pdfHighlightOverlays,
             onPdfWordTap = viewModel::onPdfWordTap,
             onClearPdfWordSelection = viewModel::clearPdfWordSelection,
             // Issue #9: draw + area-capture tools over the rendered PDF page.
-            captureMode = viewModel.captureMode.collectAsStateWithLifecycle().value,
-            captureInFlight = viewModel.captureInFlight.collectAsStateWithLifecycle().value,
+            captureMode = viewModel.captureMode,
+            captureInFlight = viewModel.captureInFlight,
             onSetCaptureMode = viewModel::setCaptureMode,
             onSaveDrawing = viewModel::saveDrawing,
             onEraseStroke = viewModel::eraseStroke,
@@ -374,15 +374,15 @@ fun ReaderScreen(
             onCaptureReflowArea = viewModel::saveReflowAreaCrop,
             onAttachImage = viewModel::attachImage,
             // Issue #9: ink tool + persisted strokes for the on-page overlay.
-            inkTool = viewModel.inkTool.collectAsStateWithLifecycle().value,
+            inkTool = viewModel.inkTool,
             onSetInkTool = viewModel::setInkTool,
-            inkStrokes = viewModel.inkStrokes.collectAsStateWithLifecycle().value,
+            inkStrokes = viewModel.inkStrokes,
             // Issue #3: last-used highlight colour, remembered across sessions.
-            lastHighlightColor = viewModel.lastHighlightColor.collectAsStateWithLifecycle().value,
+            lastHighlightColor = viewModel.lastHighlightColor,
             onPickHighlightColor = viewModel::onHighlightColorPicked,
             onDeleteHighlight = viewModel::deleteHighlightById,
             // RP-109 (F9.2): mini-menu over a tapped mark (colour/note/delete).
-            selectedMark = viewModel.selectedMark.collectAsStateWithLifecycle().value,
+            selectedMark = viewModel.selectedMark,
             onPageMarkTap = viewModel::onMarkTap,
             onDecorationTap = viewModel::onMarkTapped,
             onRecolorMark = viewModel::recolorMark,
@@ -390,18 +390,15 @@ fun ReaderScreen(
             onDismissMarkMenu = viewModel::dismissMarkMenu,
             // RP-110 (F7): scrubber with preview, the back chip and its actions.
             onGoToFraction = viewModel::goToFraction,
-            preJumpLocation = viewModel.preJumpLocation.collectAsStateWithLifecycle().value,
+            preJumpLocation = viewModel.preJumpLocation,
             onRestorePreJump = viewModel::restorePreJump,
             onDismissPreJump = viewModel::clearPreJump,
             renderThumbnail = viewModel::renderThumbnail,
             // Issue #5: export the annotated PDF (ink flattened into pages).
             onExportAnnotatedPdf = viewModel::exportAnnotatedPdf,
-            exportInFlight = viewModel.exportInFlight.collectAsStateWithLifecycle().value,
-            exportFailed = viewModel.exportFailed.collectAsStateWithLifecycle().value,
+            exportInFlight = viewModel.exportInFlight,
+            exportFailed = viewModel.exportFailed,
             onConsumeExportFailure = viewModel::consumeExportFailure,
-            // Issue #8: live search hits for the on-page markers.
-            pdfSearchResults = viewModel.searchResults.collectAsStateWithLifecycle().value,
-            bookmarksForSheet = viewModel.bookmarks.collectAsStateWithLifecycle().value,
         )
 
         // Show the resume toast only over the ready reader.
@@ -529,7 +526,7 @@ private fun ReadyReader(
     readerHost: com.example.readflow.document.ReaderFragmentHost?,
     animatedPageTurns: Boolean,
     onExternalLink: (String) -> Unit,
-    bookmarks: List<com.example.readflow.model.Annotation>,
+    bookmarks: StateFlow<List<com.example.readflow.model.Annotation>>,
     isBookmarked: (List<com.example.readflow.model.Annotation>) -> Boolean,
     onToggleBookmark: () -> Unit,
     onSaveNote: (String) -> Unit,
@@ -545,12 +542,12 @@ private fun ReadyReader(
     onSearchSelection: () -> Unit,
     strikeAvailable: Boolean,
     onPageScrolled: (Float) -> Unit,
-    pdfWordSelection: PdfWordSelection?,
-    pdfHighlightOverlays: List<PdfHighlightOverlay>,
+    pdfWordSelection: StateFlow<PdfWordSelection?>,
+    pdfHighlightOverlays: StateFlow<List<PdfHighlightOverlay>>,
     onPdfWordTap: (Int, Float, Float) -> Unit,
     onClearPdfWordSelection: () -> Unit,
-    captureMode: CaptureMode,
-    captureInFlight: Boolean,
+    captureMode: StateFlow<CaptureMode>,
+    captureInFlight: StateFlow<Boolean>,
     onSetCaptureMode: (CaptureMode) -> Unit,
     onSaveDrawing: (Int, List<InkStroke>) -> Unit,
     onEraseStroke: (Int, InkStroke) -> Unit,
@@ -558,15 +555,15 @@ private fun ReadyReader(
     onSaveAreaCrop: (Int, NormRect) -> Unit,
     onCaptureReflowArea: (NormRect, android.view.View) -> Unit,
     onAttachImage: (android.net.Uri) -> Unit,
-    inkTool: InkToolState,
+    inkTool: StateFlow<InkToolState>,
     onSetInkTool: (Int, Float) -> Unit,
-    inkStrokes: List<Pair<Int, List<InkStroke>>>,
-    lastHighlightColor: Int,
+    inkStrokes: StateFlow<List<Pair<Int, List<InkStroke>>>>,
+    lastHighlightColor: StateFlow<Int>,
     onPickHighlightColor: (Int) -> Unit,
     onDeleteHighlight: (String) -> Unit,
     // RP-109 (F9.2): tapped-mark mini-menu — its state, the two entry points
     // (PDF page hit-test, EPUB decoration tap) and the actions it offers.
-    selectedMark: com.example.readflow.model.Annotation?,
+    selectedMark: StateFlow<com.example.readflow.model.Annotation?>,
     onPageMarkTap: (Int, Float, Float) -> Boolean,
     onDecorationTap: (String) -> Unit,
     onRecolorMark: (com.example.readflow.model.Annotation, Int) -> Unit,
@@ -574,16 +571,14 @@ private fun ReadyReader(
     onDismissMarkMenu: () -> Unit,
     // RP-110 (F7): scrubber commit, back chip and the preview render.
     onGoToFraction: (Float) -> Unit,
-    preJumpLocation: com.example.readflow.model.ReadingLocation?,
+    preJumpLocation: StateFlow<com.example.readflow.model.ReadingLocation?>,
     onRestorePreJump: () -> Unit,
     onDismissPreJump: () -> Unit,
     renderThumbnail: suspend (Int) -> android.graphics.Bitmap?,
     onExportAnnotatedPdf: (android.net.Uri) -> Unit,
-    exportInFlight: Boolean,
-    exportFailed: Boolean,
+    exportInFlight: StateFlow<Boolean>,
+    exportFailed: StateFlow<Boolean>,
     onConsumeExportFailure: () -> Unit,
-    pdfSearchResults: List<com.example.readflow.document.SearchHit>,
-    bookmarksForSheet: List<com.example.readflow.model.Annotation>,
 ) {
     var noteOpen by remember { mutableStateOf(false) }
     // RP-109 (F9.2): the mini-menu's note editor works on the tapped mark, so
@@ -604,7 +599,23 @@ private fun ReadyReader(
     val exportLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument(PDF_MIME_TYPE),
     ) { uri -> uri?.let(onExportAnnotatedPdf) }
-    val bookmarkOn = isBookmarked(bookmarks)
+    // RP-128: these collectors live here (in the screen), not in the routing
+    // shell above, so an emission no longer recomposes ReaderScreen's whole
+    // when/effects block or the ReadyReader call. Each State is read - and
+    // therefore subscribed - only by the nested scope that uses the value.
+    val bookmarkList by bookmarks.collectAsStateWithLifecycle()
+    val wordSelection by pdfWordSelection.collectAsStateWithLifecycle()
+    val highlightOverlays by pdfHighlightOverlays.collectAsStateWithLifecycle()
+    val captureModeNow by captureMode.collectAsStateWithLifecycle()
+    val captureInFlightNow by captureInFlight.collectAsStateWithLifecycle()
+    val inkToolNow by inkTool.collectAsStateWithLifecycle()
+    val inkStrokeList by inkStrokes.collectAsStateWithLifecycle()
+    val highlightColorNow by lastHighlightColor.collectAsStateWithLifecycle()
+    val selectedMarkNow by selectedMark.collectAsStateWithLifecycle()
+    val preJumpNow by preJumpLocation.collectAsStateWithLifecycle()
+    val exportInFlightNow by exportInFlight.collectAsStateWithLifecycle()
+    val exportFailedNow by exportFailed.collectAsStateWithLifecycle()
+    val bookmarkOn = isBookmarked(bookmarkList)
     val progress = state.progress
     val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
@@ -662,8 +673,8 @@ private fun ReadyReader(
         }
         context.startActivity(android.content.Intent.createChooser(send, null))
     }
-    androidx.compose.runtime.LaunchedEffect(exportFailed) {
-        if (exportFailed) {
+    androidx.compose.runtime.LaunchedEffect(exportFailedNow) {
+        if (exportFailedNow) {
             android.widget.Toast.makeText(context, snackbarExportFailed, android.widget.Toast.LENGTH_SHORT).show()
             onConsumeExportFailure()
         }
@@ -727,7 +738,7 @@ private fun ReadyReader(
                         IconButton(
                             onClick = {
                                 onSetCaptureMode(
-                                    when (captureMode) {
+                                    when (captureModeNow) {
                                         CaptureMode.DRAW, CaptureMode.ERASER -> CaptureMode.TEXT
                                         else -> CaptureMode.DRAW
                                     },
@@ -735,12 +746,12 @@ private fun ReadyReader(
                             },
                         ) {
                             Icon(
-                                when (captureMode) {
+                                when (captureModeNow) {
                                     CaptureMode.DRAW, CaptureMode.ERASER -> Icons.Default.EditOff
                                     else -> Icons.Default.Draw
                                 },
                                 contentDescription = stringResource(
-                                    if (captureMode == CaptureMode.DRAW || captureMode == CaptureMode.ERASER) {
+                                    if (captureModeNow == CaptureMode.DRAW || captureModeNow == CaptureMode.ERASER) {
                                         ReaderR.string.reader_text_mode
                                     } else {
                                         ReaderR.string.reader_draw_mode
@@ -816,7 +827,7 @@ private fun ReadyReader(
                                     onClick = {
                                         overflowOpen = false
                                         onSetCaptureMode(
-                                            if (captureMode == CaptureMode.AREA) CaptureMode.NONE else CaptureMode.AREA,
+                                            if (captureModeNow == CaptureMode.AREA) CaptureMode.NONE else CaptureMode.AREA,
                                         )
                                     },
                                 )
@@ -847,7 +858,7 @@ private fun ReadyReader(
                                     // item while one is running (the guard inside
                                     // the VM is the backstop; this is the visible
                                     // disabled state + a11y announcement).
-                                    enabled = !exportInFlight,
+                                    enabled = !exportInFlightNow,
                                     onClick = {
                                         overflowOpen = false
                                         exportLauncher.launch(EXPORT_SUGGESTED_NAME)
@@ -870,7 +881,7 @@ private fun ReadyReader(
                     // RP-110 (F7): after a jump big enough to lose the reader's
                     // place, one tap takes them back; it retires on its own so
                     // the bar never carries a stale offer.
-                    if (preJumpLocation != null) {
+                    if (preJumpNow != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -895,7 +906,7 @@ private fun ReadyReader(
                                 )
                             }
                         }
-                        LaunchedEffect(preJumpLocation) {
+                        LaunchedEffect(preJumpNow) {
                             kotlinx.coroutines.delay(ReaderViewModel.BACK_CHIP_VISIBLE_MS)
                             onDismissPreJump()
                         }
@@ -991,9 +1002,9 @@ private fun ReadyReader(
                         modifier = Modifier.fillMaxSize(),
                         onContainerCreated = { containerRef.value = it },
                     )
-                    if (captureMode == CaptureMode.AREA) {
+                    if (captureModeNow == CaptureMode.AREA) {
                         AreaSelectOverlay(
-                            saving = captureInFlight,
+                            saving = captureInFlightNow,
                             onSave = { rect ->
                                 val container = containerRef.value
                                 if (container != null) {
@@ -1068,7 +1079,7 @@ private fun ReadyReader(
                     var liveStroke by remember(page) { mutableStateOf(listOf<Offset>()) }
                     // Issue #9: leaving draw mode with unsaved ink discards it —
                     // committed strokes live in the repository the moment they are saved.
-                    val drawingActive = captureMode == CaptureMode.DRAW || captureMode == CaptureMode.ERASER
+                    val drawingActive = captureModeNow == CaptureMode.DRAW || captureModeNow == CaptureMode.ERASER
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1104,13 +1115,13 @@ private fun ReadyReader(
                                 // Issue #8/#9: overlays in page space — persisted
                                 // highlights, the live word selection, search-hit
                                 // markers, and the committed ink strokes.
-                                val pageOverlays = pdfHighlightOverlays.filter { it.page == page }
-                                val selection = pdfWordSelection?.takeIf { it.page == page }
-                                val searchRects = if (searchOpen) pdfSearchResults else emptyList()
+                                val pageOverlays = highlightOverlays.filter { it.page == page }
+                                val selection = wordSelection?.takeIf { it.page == page }
+                                val searchRects = if (searchOpen) searchResults.collectAsStateWithLifecycle().value else emptyList()
                                 if (
                                     pageOverlays.isNotEmpty() || selection != null ||
                                     searchRects.isNotEmpty() ||
-                                    inkStrokes.any { it.first == page }
+                                    inkStrokeList.any { it.first == page }
                                 ) {
                                     Canvas(Modifier.matchParentSize()) {
                                         val displayWidth = size.width
@@ -1178,7 +1189,7 @@ private fun ReadyReader(
                                         }
                                         // Issue #9: committed ink re-renders on every visit —
                                         // smoothed exactly like the live preview.
-                                        inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                        inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
                                             pageInk.forEach { stroke ->
                                                 val smoothed = com.example.readflow.document.InkRenderer.smooth(stroke.points)
                                                 if (smoothed.size < DRAW_MIN_LIVE_POINTS) {
@@ -1231,7 +1242,7 @@ private fun ReadyReader(
                                 Canvas(
                                     Modifier
                                         .matchParentSize()
-                                        .pointerInput(page, captureMode) {
+                                        .pointerInput(page, captureModeNow) {
                                             awaitEachGesture {
                                                 val down = awaitFirstDown()
                                                 // Palm rejection (stylus guide): when a stylus
@@ -1239,12 +1250,12 @@ private fun ReadyReader(
                                                 // pointers are treated as palms and ignored.
                                                 val stylus = down.type == PointerType.Stylus
                                                 val points = mutableListOf(down.position)
-                                                if (captureMode == CaptureMode.ERASER) {
+                                                if (captureModeNow == CaptureMode.ERASER) {
                                                     // Erase by hit-test: any committed ink point
                                                     // under the eraser radius loses its stroke.
-                                                    val radius = size.width * inkTool.widthDp /
+                                                    val radius = size.width * inkToolNow.widthDp /
                                                         INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
-                                                    inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                                    inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
                                                         pageInk.forEach { stroke ->
                                                             stroke.points.forEach { p ->
                                                                 val dx = p.x * size.width - down.position.x
@@ -1259,12 +1270,12 @@ private fun ReadyReader(
                                                 drag(down.id) { change ->
                                                     change.consume()
                                                     if (stylus && change.type != PointerType.Stylus) return@drag
-                                                    if (captureMode == CaptureMode.DRAW) {
+                                                    if (captureModeNow == CaptureMode.DRAW) {
                                                         points.add(change.position)
                                                     } else {
-                                                        val radius = size.width * inkTool.widthDp /
+                                                        val radius = size.width * inkToolNow.widthDp /
                                                             INK_WIDTH_DIVISOR * ERASER_RADIUS_FACTOR
-                                                        inkStrokes.filter { it.first == page }.forEach { (_, pageInk) ->
+                                                        inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
                                                             pageInk.forEach { stroke ->
                                                                 stroke.points.forEach { p ->
                                                                     val dx = p.x * size.width - change.position.x
@@ -1277,7 +1288,7 @@ private fun ReadyReader(
                                                         }
                                                     }
                                                 }
-                                                if (captureMode == CaptureMode.DRAW && points.size >= DRAW_MIN_LIVE_POINTS) {
+                                                if (captureModeNow == CaptureMode.DRAW && points.size >= DRAW_MIN_LIVE_POINTS) {
                                                     strokes = strokes + listOf(points.toList())
                                                 }
                                             }
@@ -1298,14 +1309,14 @@ private fun ReadyReader(
                                     strokes.forEach { stroke ->
                                         drawStrokePath(
                                             smoothedDisplay(stroke),
-                                            inkTool.widthDp * size.width / INK_WIDTH_DIVISOR,
-                                            inkTool.colorArgb,
+                                            inkToolNow.widthDp * size.width / INK_WIDTH_DIVISOR,
+                                            inkToolNow.colorArgb,
                                         )
                                     }
                                     drawStrokePath(
                                         smoothedDisplay(liveStroke),
-                                        inkTool.widthDp * size.width / INK_WIDTH_DIVISOR,
-                                        inkTool.colorArgb,
+                                        inkToolNow.widthDp * size.width / INK_WIDTH_DIVISOR,
+                                        inkToolNow.colorArgb,
                                     )
                                 }
                                 // Ink toolbar: undo, page-clear, save, exit.
@@ -1330,7 +1341,7 @@ private fun ReadyReader(
                                             modifier = Modifier
                                                 .size(INK_CHIP_SIZE_DP.dp)
                                                 .background(Color(colour), androidx.compose.foundation.shape.CircleShape)
-                                                .clickable(onClick = { onSetInkTool(colour, inkTool.widthDp) })
+                                                .clickable(onClick = { onSetInkTool(colour, inkToolNow.widthDp) })
                                                 .semantics { contentDescription = name },
                                         )
                                     }
@@ -1338,7 +1349,7 @@ private fun ReadyReader(
                                         Box(
                                             modifier = Modifier
                                                 .size(INK_CHIP_SIZE_DP.dp)
-                                                .clickable(onClick = { onSetInkTool(inkTool.colorArgb, width) })
+                                                .clickable(onClick = { onSetInkTool(inkToolNow.colorArgb, width) })
                                                 .semantics {
                                                     contentDescription = width.toString()
                                                 },
@@ -1348,7 +1359,7 @@ private fun ReadyReader(
                                                 Modifier
                                                     .size((width * INK_CHIP_WIDTH_SCALE_DP).dp)
                                                     .background(
-                                                        Color(inkTool.colorArgb),
+                                                        Color(inkToolNow.colorArgb),
                                                         androidx.compose.foundation.shape.CircleShape,
                                                     ),
                                             )
@@ -1361,8 +1372,8 @@ private fun ReadyReader(
                                             val ink = strokes.map { stroke ->
                                                 InkStroke(
                                                     points = smoothedNorm(stroke, boxW, boxH),
-                                                    widthDp = inkTool.widthDp,
-                                                    colorArgb = inkTool.colorArgb,
+                                                    widthDp = inkToolNow.widthDp,
+                                                    colorArgb = inkToolNow.colorArgb,
                                                 )
                                             }.filter { it.points.isNotEmpty() }
                                             if (ink.isNotEmpty()) {
@@ -1371,12 +1382,12 @@ private fun ReadyReader(
                                                 liveStroke = emptyList()
                                             }
                                         },
-                                        enabled = displaySize != IntSize.Zero && strokes.any { it.isNotEmpty() } && !captureInFlight,
+                                        enabled = displaySize != IntSize.Zero && strokes.any { it.isNotEmpty() } && !captureInFlightNow,
                                     ) { Text(stringResource(ReaderR.string.reader_capture_save)) }
                                     TextButton(
                                         onClick = {
                                             onSetCaptureMode(
-                                                if (captureMode == CaptureMode.ERASER) CaptureMode.DRAW else CaptureMode.ERASER,
+                                                if (captureModeNow == CaptureMode.ERASER) CaptureMode.DRAW else CaptureMode.ERASER,
                                             )
                                         },
                                     ) {
@@ -1394,9 +1405,9 @@ private fun ReadyReader(
                             // Issue #9: area-select layer — drag a rect, save crops
                             // the page from a fresh ≥ 2× re-render (F9.5). y normalizes
                             // over the on-screen IMAGE height (cross-issue 4+9 fix).
-                            if (captureMode == CaptureMode.AREA) {
+                            if (captureModeNow == CaptureMode.AREA) {
                                 AreaSelectOverlay(
-                                    saving = captureInFlight,
+                                    saving = captureInFlightNow,
                                     contentHeightPx = displaySize.height,
                                     onSave = { rect -> onSaveAreaCrop(page, rect) },
                                     onCancel = { onSetCaptureMode(CaptureMode.NONE) },
@@ -1409,7 +1420,7 @@ private fun ReadyReader(
                             // (zone-local offset → page-space via the zone fractions).
                             // Issue #6: TEXT mode is the explicit default — while a draw
                             // tool is active the zones step aside so drags draw ink.
-                            if (captureMode == CaptureMode.NONE || captureMode == CaptureMode.TEXT) Row(modifier = Modifier.matchParentSize()) {
+                            if (captureModeNow == CaptureMode.NONE || captureModeNow == CaptureMode.TEXT) Row(modifier = Modifier.matchParentSize()) {
                                 Box(
                                     modifier = Modifier
                                         .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
@@ -1508,13 +1519,13 @@ private fun ReadyReader(
                     }
                     // Issue #8 + RP-109 (F9.2): floating selection toolbar over
                     // the pressed word — mark it, act on its text, or dismiss.
-                    pdfWordSelection?.takeIf { it.page == page }?.let { sel ->
+                    wordSelection?.takeIf { it.page == page }?.let { sel ->
                         val selectedText = sel.words.joinToString(" ")
                         SelectionToolbar(
                             background = background,
                             content = content,
                             previewText = selectedText,
-                            selectedColor = lastHighlightColor,
+                            selectedColor = highlightColorNow,
                             strikeAvailable = strikeAvailable,
                             showTextActions = true,
                             onColor = { colour ->
@@ -1531,13 +1542,13 @@ private fun ReadyReader(
                             onUnderline = {
                                 onCreateAnnotation(
                                     com.example.readflow.model.AnnotationType.UNDERLINE,
-                                    lastHighlightColor,
+                                    highlightColorNow,
                                 )
                             },
                             onStrike = {
                                 onCreateAnnotation(
                                     com.example.readflow.model.AnnotationType.STRIKE,
-                                    lastHighlightColor,
+                                    highlightColorNow,
                                 )
                             },
                             onNote = { noteOpen = true },
@@ -1577,11 +1588,11 @@ private fun ReadyReader(
     // RP-109 (F9.2): tapping a persisted mark — a PDF rect hit-test in the page
     // zones, or a decoration tap on EPUB — opens its mini-menu: recolour in one
     // tap, attach or edit its note, or delete it.
-    selectedMark?.takeIf { !markNoteOpen }?.let { mark ->
+    selectedMarkNow?.takeIf { !markNoteOpen }?.let { mark ->
         HighlightMiniMenu(
             background = background,
             content = content,
-            selectedColor = mark.color ?: lastHighlightColor,
+            selectedColor = mark.color ?: highlightColorNow,
             notePreview = mark.noteText,
             onColor = { colour -> onRecolorMark(mark, colour) },
             onNote = { markNoteOpen = true },
@@ -1590,7 +1601,7 @@ private fun ReadyReader(
         )
     }
     if (markNoteOpen) {
-        selectedMark?.let { mark ->
+        selectedMarkNow?.let { mark ->
             NoteDialog(
                 background = background,
                 content = content,
@@ -1622,7 +1633,7 @@ private fun ReadyReader(
             background = background,
             content = content,
             previewText = selectionBarText,
-            selectedColor = lastHighlightColor,
+            selectedColor = highlightColorNow,
             strikeAvailable = strikeAvailable,
             showTextActions = selectionBarText != null,
             onColor = { colour ->
@@ -1634,14 +1645,14 @@ private fun ReadyReader(
                 highlightBarOpen = false
                 onCreateAnnotation(
                     com.example.readflow.model.AnnotationType.UNDERLINE,
-                    lastHighlightColor,
+                    highlightColorNow,
                 )
             },
             onStrike = {
                 highlightBarOpen = false
                 onCreateAnnotation(
                     com.example.readflow.model.AnnotationType.STRIKE,
-                    lastHighlightColor,
+                    highlightColorNow,
                 )
             },
             onNote = { highlightBarOpen = false; noteOpen = true },
@@ -1655,7 +1666,7 @@ private fun ReadyReader(
     // Issue #2: visual bookmark list — page, label, added date; tap navigates.
     if (bookmarksOpen) {
         BookmarksSheet(
-            bookmarks = bookmarksForSheet,
+            bookmarks = bookmarkList,
             background = background,
             content = content,
             onJump = { page ->
