@@ -86,7 +86,7 @@
 | RP-055 | LOW | `dailyMinutes` truncation / fabricated 1 min | Ceil; honest unknown totals | boundary test | DONE `694dbb2` |
 | RP-056 | LOW | Magic `× 2L` finished-window | Name/document or derive | test | DONE `c6296c4` |
 | RP-057 | LOW ⚖ | `diff == 0` due-now skipped | Decide + test | reminder tests | DONE `1238761` |
-| RP-058 | LOW ⚖ | Last-page `1.0`; 41 % vs spec 42 % example | ADR/erratum | ProgressMath tests | TODO |
+| RP-058 | LOW ⚖ | Last-page `1.0`; 41 % vs spec 42 % example | ADR/erratum | ProgressMath tests | DONE `ADR-010` |
 | RP-059 | LOW | `LibraryFilter` placeholder `labelKey`s; `Selection` facets | Real keys; query/collection facets | filter tests | DONE `40a85f8` |
 | RP-060 | LOW | `deadlineMs` O(n²), unused | Prefix sums or delete | build | DONE `9d31cad` |
 | RP-061 | LOW | `Collection` name shadowing | Rename | build | DONE `e70579e` |
@@ -121,7 +121,7 @@
 | RP-085 | MED | Missing `styles.xml`/footnotes/sub-sup/section breaks | Implement per D5 | fixture corpus | DONE `1fd62ca` |
 | RP-086 | MED | Conversion has no progress (F5 AC) | Progress emission + timing evidence | manual record | TODO |
 | RP-087 | MED ⚖ | Unused `androidx.pdf` deps; **ADR-001 missing** | Remove or justify; write ADR-001 | dep check + ADR | DONE `3cc1e2e` |
-| RP-088 | MED | DOCX fixed temp name race + orphan | Unique name; sweeper hook (002) | concurrent-open test | TODO |
+| RP-088 | MED | DOCX fixed temp name race + orphan | Unique name; sweeper hook (002) | concurrent-open test | DONE `3cedb61` |
 | RP-089 | MED | Engine user-facing strings hardcoded (Dep 047) | Resources | sweep | TODO |
 | RP-090 | MED | ZIP cap tests exercise dead path | Re-target at production path | fail-before/pass-after | TODO |
 | RP-091 | LOW | Dead `getPfd`/`pfdOf` | Remove | build | TODO |

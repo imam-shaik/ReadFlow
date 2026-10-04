@@ -2609,6 +2609,45 @@ persisted request runs late). Fixing that needs `lastFiredAt` plumbed into
 `schedule()` (API change across 7 call sites); flagged here rather than
 silently widening RP-057.
 
+### RP-058 — last-page `1.0`; 41 % vs spec 42 % example — DONE 2026-10-04 (⚖ owner: keep the code)
+
+**Finding.** F6 prints `Page 107 of 254 → 42 %` and `107 / 254 pages → 42 %`
+(= `currentPage / totalPages`), while `ProgressMath.pdfFraction` measures
+*pages fully read + in-page scroll*: `(106 + 0) / 254 = 41.7 % → 41 %`.
+Separately, a pure scroll formula can never reach `1.0` on the last page, yet
+the shipped contract (issue #7) says **arrival** completes — which
+`pdfFraction` already implements as a short-circuit to `1f`. Both rules were
+already pinned by `ProgressMathTest`, so the row was a documentation
+conflict, not a behaviour defect.
+
+**Decision (⚖ owner, 2026-10-04).** Keep the code; write the ADR/erratum.
+
+**Fix (docs only).**
+`docs/decisions/ADR-010-progress-percent.md` records the two rejected options
+(literal `currentPage/total`; round-instead-of-truncate — the latter would
+split display and `isCompleted` onto two roundings) and the chosen contract:
+percent = pages fully read ÷ total (truncated), last-page arrival = 100 %,
+`isCompleted` = ≥ 98 % of that same fraction. The erratum is filed inline in
+`docs/MICRO_PHASES.md` MP-4.4 in the same italic style as the RP-045/D9
+erratum. No production code, resources or tests changed.
+
+**Test evidence.** Gate "ProgressMath tests": `ProgressMathTest` **31 / 0** —
+`pdf percent counts the current page from its top, not past it` (41, comment
+already says "not 107/254 → 42 %"), `reaching the last page reports
+completion even at its top` (`1f`), `one page book is complete as soon as it
+is opened` (`1f`). Red-first is not applicable: nothing behavioural moved, the
+pins existed before this row.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **268 / 0**
+(`ProgressMathTest` 31 / 0, run 16:41); `:app:assembleDebug` `:app:lintDebug`
+→ EXIT 0. Commit `517700f` (ADR-010 + spec erratum).
+
+**Known gaps.** `docs/BUILD_PLAN.md` still prints `42 %` — that is what an
+erratum *is*: the correction lives in MICRO_PHASES + ADR-010 rather than a
+silent rewrite of the spec example (RP-045 precedent). If the owner later
+wants the literal example, ADR-010 lists the one-commit change (round vs
+truncate, or `currentPage/total`) with matching test edits.
+
 
 
 ---
@@ -3556,6 +3595,26 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 **Commands + results.** `.\gradlew.bat checkModuleDependencies assembleDebug :document:pdf:testDebugUnitTest :document:pdf:lintDebug` → BUILD SUCCESSFUL in 6m 26s (**59/59 tests, 0 failures**; `checkModuleDependencies` passed). Kotlin warnings in that run are pre-existing and outside this wave — the only one under `document/` is `DocxConverter.kt:306 Condition is always 'true'`, code in `parseNumbering` that neither RP-085 nor RP-087 touches.
 
 **Known gap.** ADR-001 stays **Proposed — pending owner sign-off**; removing a dead dependency does not close Phase 0's HUMAN GATE or take its owed measurements — that is the owner's call. `docs/BUILD_PLAN.md:90` (D3) still names `androidx.pdf` as the *primary candidate*, correctly left as the historical decision record; ADR-001 is where the as-built outcome lives.
+
+### RP-088 — DOCX fixed temp name race + orphan — DONE 2026-10-03
+
+**Finding.** `DocxEngineFactory.convertTo` staged every conversion at one fixed path, `files/converted/{bookId}.epub.tmp`. Two opens of the same book — a double-tapped card, the indexer racing the reader, a cover fetch during import — both pass the `!exists() || version mismatch` guard, interleave `ZipOutputStream` writes into that same file, and the later `renameTo` publishes a half-written EPUB as the cache. A process killed in between leaves the fixed `.tmp`. The orphan half was already covered: `StorageSweeper.sweep` (RP-002, `core/data`) lists `fileStore.convertedDir` and deletes `*.tmp` older than `SWEEP_MIN_AGE_MS`.
+
+**Fix.** `DocxEngineFactory.stagingFileFor(target)` → `File.createTempFile(target.name, TMP_SUFFIX, target.parentFile)`: a name no other conversion holds, created atomically, inside the target's directory so the rename stays on one filesystem; it also `mkdirs()` the parent, which the fixed-name path never had to. `convertTo` now stages to it. `finally { tmp.delete() }`, the atomic rename, and the `.tmp` suffix are unchanged, so RP-002's sweep keeps matching. **No `core/data` change was needed** — the sweeper hook already existed (checked `StorageSweeper.kt:37` before touching anything, per rule 12).
+
+**Test evidence.** New `DocxEngineConcurrencyTest` (2 tests, `document/reflow`, Robolectric SDK 34):
+- `each conversion stages to its own file, never the shared fixed name` — two `stagingFileFor` calls on one target return different absolute paths, neither equals the pre-RP-088 fixed name, both sit in the target's directory, and both end in `TMP_SUFFIX`.
+- `two concurrent opens of one book leave a valid epub and no staging temps` — both opens start from a *deleted* cache so both enter `convertTo`, run concurrently on `Dispatchers.IO`, and afterwards `converted/{bookId}.epub` must be a readable zip carrying `OEBPS/chapter.xhtml`, `OEBPS/nav.xhtml` and the converter-version marker, with no `*.tmp` left behind. A zip two threads interleaved throws or misses entries here.
+
+`:document:reflow:testDebugUnitTest` **90/90** (was 88).
+
+**Mutation.** Two, both restored green afterwards:
+- `rp088m1` revert `stagingFileFor` to `File(parentFile, name + TMP_SUFFIX)` → **RED**, `each conversion stages to its own file, never the shared fixed name` (1 failure).
+- `rp088m3` suffix `.tmp` → `.bak` → **RED**, same test (the RP-002 sweeper-compat assertion is live).
+
+**Commands + results.** `.\gradlew.bat assembleDebug :document:reflow:testDebugUnitTest :document:reflow:lintDebug` → **BUILD SUCCESSFUL in 1m 33s**, 90/90, no warnings introduced by this change (the `w:` lines are pre-existing `ReflowEngine.kt` experimental-API notes). Two earlier attempts failed on a self-inflicted error worth recording: the new KDoc said `convertedDir/*.tmp`, and Kotlin block comments **nest**, so that `/*` opened a comment that swallowed the rest of the companion object (`Syntax error: Missing '}'` at the last constant, `Unclosed comment` at EOF, every companion member unresolved). Reworded to "`.tmp` files in `converted/`" — never write `/*` inside a KDoc.
+
+**Known gap.** The concurrent-open test cannot *guarantee* the two conversions overlap; the deterministic fail-before is the staging-name test, and the open test exercises the production path. Two conversions of the same book still duplicate the work (last `renameTo` wins); a per-book conversion lock is not claimed by any issue and is left out deliberately.
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
