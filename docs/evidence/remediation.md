@@ -4893,3 +4893,23 @@ unchanged.
 - `.\gradlew.bat assembleDebug` -> exit 1; all 14 `e:` lines are in `document/reflow/.../DocxEngineFactory.kt` (the other session's in-progress docx work, dirty +24/-2 at the time). `:feature:reader` compiles (previous command) - same blocker recorded for RP-127, not raised with the user.
 
 **Known gaps**: assembleDebug red on the other session's file (above); lambda-identity/chromeVisible instability documented above; module-wide `createComposeRule` deprecation migration pending (unchanged).
+---
+
+## RP-129 - Eraser write storm (per-point deletes)
+
+**Status**: DONE 2026-10-03 - write-count test added (6 cases), full gate green, 2 mutations captured.
+
+**Finding**: The eraser's gesture handler hit-tested every committed stroke point against the eraser radius and called `onEraseStroke(page, stroke)` once per POINT that fell inside (former lines 1258-1268 on pointer-down, 1278-1288 per drag motion event), re-running the loop on every motion event. `ReaderViewModel.eraseStroke` answers each call with a coroutine that reads `annotationRepository.observe(...).first()`, decodes every anchor to find the stroke, and issues `annotationRepository.softDelete` - so one eraser swipe over a dense stroke produced a coroutine/read/soft-delete storm: O(points-under-radius x motion-events) writes against the same annotation.
+
+**Fix**: Extracted the hit-test into pure `InkErasePolicy.strokesToErase(...)` (new `InkErasePolicy.kt`): `points.any` answers "does this event erase the stroke" (one candidate per stroke per event instead of one per point) and `erased.add(stroke)` gates it on a set created inside `awaitEachGesture` when the gesture starts - each stroke yields exactly one delete per gesture, and a new gesture begins with an empty set so a redrawn stroke can be erased again. Both the down-hit and drag-hit blocks now call the policy and fire `onEraseStroke` only for the returned list. No ViewModel/repository changes: the VM now receives exactly one call per stroke per gesture (smallest correct change, rule 12).
+
+**Commands + results**:
+- RED: `.\gradlew.bat :feature:reader:testDebugUnitTest --tests '*InkErasePolicyTest*'` -> exit 1, `InkErasePolicyTest.kt:27 Unresolved reference 'InkErasePolicy'`.
+- GREEN: same command after adding `InkErasePolicy.kt` + the two call sites -> exit 0, `InkErasePolicyTest` 6/6.
+- Full gate: `.\gradlew.bat :document:api:testDebugUnitTest :feature:reader:testDebugUnitTest :document:api:lint :feature:reader:lint` -> exit 0, BUILD SUCCESSFUL in 2m 19s; `document:api` 10 tests / 0 failures / 0 errors, `feature:reader` 63 tests / 0 failures / 0 errors (73 total); both lints green (same 2 known warnings).
+- Mutations (Edit-applied, run, restored, file content grep-verified: `stroke.points.any` before `} && erased.add(stroke)`):
+  - M1 dropped the `&& erased.add(stroke)` gate -> exit 1, 2 failures: `two strokes under one hit each delete once`, `ten motion events over one stroke delete it exactly once` (the write-count tests).
+  - M2 swapped the conditions to `erased.add(stroke) && stroke.points.any {...}` -> exit 1, 1 failure: `a stroke missed by the first hit still erases when the eraser reaches it` (a miss would permanently consume the stroke).
+- Post-restore full gate -> exit 0, 73 tests / 0 failures.
+
+**Known gaps**: the policy preserves the old inline geometry exactly (same radius formula, same normalized point math) but is unit-tested with synthetic strokes only - no Robolectric test drives the real `pointerInput` block end-to-end (that needs a full ReadyReader harness; the gesture wiring is two mechanical call sites). VM-side `eraseStroke` still does a full observe+scan per call, now bounded to one call per stroke per gesture.
