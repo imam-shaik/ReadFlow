@@ -18,6 +18,22 @@ data class Goal(
     val targetDays: Int?,
     val readingDaysMask: Int,
     val startPage: Int,
+    /**
+     * RP-062 (F12.1): the wizard's **optional** minutes/day target — the
+     * nullability contract in one place:
+     *
+     * - `null` — no target set; the qualify bar falls back to
+     *   [GoalEngine.DEFAULT_QUALIFYING_MINUTES] minutes (or
+     *   [GoalEngine.MIN_QUALIFYING_PAGES] pages).
+     * - `> 0` — the target tightens the bar, never past that default (the bar
+     *   is `min(target, DEFAULT_QUALIFYING_MINUTES)`, see [GoalEngine.qualifies]).
+     * - `0` — an explicit zero-minute target: bar zero, so any session
+     *   qualifies. Legal in the domain, and *not* the same as `null`.
+     *
+     * The edit path cannot express `null` on its own — repository `edit`
+     * reads a `null` as "unchanged" (RP-189) — so clearing goes through its
+     * own `clearMinutesPerDay` flag.
+     */
     val minutesPerDay: Int?,
     val status: GoalStatus,
     val createdAt: Long,

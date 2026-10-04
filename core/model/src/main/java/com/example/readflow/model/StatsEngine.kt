@@ -16,7 +16,9 @@ object StatsEngine {
         addPages: Int,
         addWords: Int,
         addSessions: Int,
-        /** RP-031: the active goal's `minutesPerDay` feeding the qualify bar (null = no goal). */
+        /** RP-031: the active goal's `minutesPerDay` feeding the qualify bar
+         *  (RP-062: `null` = no goal **or** a goal with no minutes target —
+         *  both fall back to [GoalEngine.DEFAULT_QUALIFYING_MINUTES]). */
         goalMinutes: Int? = null,
     ): DailyStat {
         val base = previous ?: DailyStat(

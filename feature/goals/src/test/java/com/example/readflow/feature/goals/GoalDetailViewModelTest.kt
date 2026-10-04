@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -214,5 +215,28 @@ class GoalDetailViewModelTest {
         assertEquals(finishBy, edited.targetDate)
         val state = viewModel.uiState.first { it.targetDays == 15 }
         assertEquals(finishBy, state.goal!!.targetDate)
+    }
+
+    /**
+     * RP-062: the dialog can clear the optional minutes target, so the
+     * ViewModel must be able to say "drop it". `null` alone means *unchanged*
+     * (RP-189) and used to leave the stored 30 minutes in place after the
+     * user emptied the field.
+     */
+    @Test
+    fun edit_clearMinutes_dropsTheStoredTarget() = runTest {
+        seedGoal()
+
+        viewModel.edit(
+            targetDays = null,
+            readingDaysMask = null,
+            minutesPerDay = null,
+            clearMinutesPerDay = true,
+        )
+
+        val cleared = goalRepository.observeAll()
+            .first { goals -> goals.any { it.id == goalId && it.minutesPerDay == null } }
+            .first { it.id == goalId }
+        assertNull(cleared.minutesPerDay)
     }
 }

@@ -169,9 +169,20 @@ class GoalDetailViewModel @Inject constructor(
      * `null` parameter, so an edit of days/mask/minutes can no longer wipe a
      * stored finish-by date (the original bug: `targetDays` was always passed
      * and the repository cleared `targetDate` whenever days were supplied).
+     *
+     * RP-062: [clearMinutesPerDay] is how "the user emptied the minutes
+     * field" survives the trip — `null` alone would mean *unchanged* and the
+     * stored target would silently stay (F12.1 makes the target optional, so
+     * clearing it has to work).
      */
-    fun edit(targetDays: Int?, readingDaysMask: Int?, minutesPerDay: Int?) =
-        viewModelScope.launch { goalRepository.edit(goalId, targetDays, null, readingDaysMask, minutesPerDay) }
+    fun edit(
+        targetDays: Int?,
+        readingDaysMask: Int?,
+        minutesPerDay: Int?,
+        clearMinutesPerDay: Boolean = false,
+    ) = viewModelScope.launch {
+        goalRepository.edit(goalId, targetDays, null, readingDaysMask, minutesPerDay, clearMinutesPerDay)
+    }
 
     companion object {
         const val ARG_GOAL_ID = "goalId"

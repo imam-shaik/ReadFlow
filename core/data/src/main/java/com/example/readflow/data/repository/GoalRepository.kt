@@ -208,6 +208,12 @@ class GoalRepository @Inject constructor(
      * The one exception is an explicit [targetDate]: a finish-by date is the
      * single source of truth, so the derived [targetDays] is dropped and
      * recomputed from the date by readers (`GoalEngine.targetDaysBetween`).
+     *
+     * RP-062: the second exception is [clearMinutesPerDay]. Because `null`
+     * already means "keep", plain null can never say "drop the minutes
+     * target" — which is what the edit dialog sends when the user empties the
+     * field. The flag is explicit, opt-in and wins over [minutesPerDay], so
+     * F12.1's optional target can be set, changed *and* cleared.
      */
     suspend fun edit(
         id: String,
@@ -215,6 +221,7 @@ class GoalRepository @Inject constructor(
         targetDate: String? = null,
         readingDaysMask: Int? = null,
         minutesPerDay: Int? = null,
+        clearMinutesPerDay: Boolean = false,
     ): Goal? {
         val goal = goalDao.getById(id) ?: return null
         val updated = goal.copy(
@@ -225,7 +232,9 @@ class GoalRepository @Inject constructor(
             // the existing value (a days-only edit no longer clears a stored date).
             targetDate = targetDate ?: goal.targetDate,
             readingDaysMask = readingDaysMask ?: goal.readingDaysMask,
-            minutesPerDay = minutesPerDay ?: goal.minutesPerDay,
+            // RP-062: an explicit clear drops the target; otherwise null keeps
+            // it (RP-189) and a supplied value replaces it.
+            minutesPerDay = if (clearMinutesPerDay) null else (minutesPerDay ?: goal.minutesPerDay),
         )
         val reminders = remindersFor(id)
         database.withTransaction {

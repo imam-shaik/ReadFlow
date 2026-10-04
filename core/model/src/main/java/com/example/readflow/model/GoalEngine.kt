@@ -59,7 +59,9 @@ object GoalEngine {
      * that reaches the goal's own daily minutes (never requiring more than the
      * default) counts. Counterexample: 7 minutes against a 10-minute goal
      * qualifies (the old fixed 10-minute bar said no). [goalMinutes] is the
-     * active goal's `minutesPerDay`; null when there is none.
+     * active goal's `minutesPerDay`: `null` means there is **no goal or a goal
+     * with no minutes target** (RP-062 — both read the same default bar), `0`
+     * is an explicit zero-minute target whose bar is zero.
      */
     fun qualifies(activeMs: Long, pages: Int, goalMinutes: Int? = null): Boolean {
         val thresholdMinutes = minOf(goalMinutes ?: DEFAULT_QUALIFYING_MINUTES, DEFAULT_QUALIFYING_MINUTES)

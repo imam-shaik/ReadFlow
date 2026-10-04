@@ -218,6 +218,33 @@ class GoalRepositoryTest {
         assertEquals(date, edited.targetDate)
     }
 
+    /**
+     * RP-062 (F12.1): `null` means "keep" for every optional edit parameter, * so a plain null can never drop a stored minutes target — which is exactly
+     * what the edit dialog produced when the user emptied the field. The
+     * explicit clear flag is the documented exception and really stores
+     * "no target".
+     */
+    @Test
+    fun edit_clearsMinutesTarget_whenExplicitlyAsked() = runTest {
+        val goal = createGoal()
+        assertEquals(30, repository.get(goal.id)!!.minutesPerDay)
+
+        val cleared = repository.edit(goal.id, clearMinutesPerDay = true)!!
+
+        assertNull(cleared.minutesPerDay)
+        assertNull(repository.get(goal.id)!!.minutesPerDay)
+    }
+
+    /** RP-062: the clear flag is opt-in — every other edit still keeps the target (RP-189). */
+    @Test
+    fun edit_keepsMinutesTarget_withoutTheClearFlag() = runTest {
+        val goal = createGoal()
+
+        val edited = repository.edit(goal.id, targetDays = 20)!!
+
+        assertEquals(30, edited.minutesPerDay)
+    }
+
     @Test
     fun edit_replacesDateTarget_withDaysTarget_whenDateExplicitlySupplied() = runTest {
         val goal = createGoal()

@@ -131,8 +131,8 @@ fun GoalDetailScreen(
                         currentDays = state.targetDays,
                         currentMask = goal.readingDaysMask,
                         currentMinutes = goal.minutesPerDay,
-                        onSave = { days, mask, minutes ->
-                            viewModel.edit(days, mask, minutes)
+                        onSave = { days, mask, minutes, clearMinutes ->
+                            viewModel.edit(days, mask, minutes, clearMinutes)
                             showEdit = false
                         },
                         onDismiss = { showEdit = false },
@@ -303,20 +303,27 @@ private fun DetailRow(label: String, value: String) {
  * RP-189: `onSave` receives `null` for every field the user did NOT change —
  * the repository treats `null` as "keep the stored value", which is what
  * preserves a finish-by date across a days/mask/minutes edit.
+ * RP-062: `null` cannot also mean "clear", so an emptied minutes field is
+ * reported with an explicit `clearMinutes` flag (F12.1's target is optional
+ * and clearing it has to work); an empty field is *not* the same as typing 0,
+ * which stores the zero-minute target the goal model allows.
  */
 @Composable
 private fun EditGoalDialog(
     currentDays: Int,
     currentMask: Int,
     currentMinutes: Int?,
-    onSave: (targetDays: Int?, mask: Int?, minutes: Int?) -> Unit,
+    onSave: (targetDays: Int?, mask: Int?, minutes: Int?, clearMinutes: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var daysText by remember { mutableStateOf(currentDays.toString()) }
     var minutesText by remember { mutableStateOf(currentMinutes?.toString().orEmpty()) }
     var mask by remember { mutableStateOf(currentMask) }
     val days = daysText.toIntOrNull()?.takeIf { it > 0 }
-    val minutes = minutesText.toIntOrNull()?.takeIf { it > 0 }
+    // RP-062: digits parse as-is — blank means "no target" (clear below) and
+    // "0" is the explicit zero-minute target, matching the create dialog.
+    val minutes = minutesText.toIntOrNull()
+    val clearMinutes = minutesText.isBlank() && currentMinutes != null
     val changed = days != null && days != currentDays || mask != currentMask || minutes != currentMinutes
 
     AlertDialog(
@@ -351,6 +358,8 @@ private fun EditGoalDialog(
                         days.takeIf { it != currentDays },
                         mask.takeIf { it != currentMask },
                         minutes.takeIf { it != currentMinutes },
+                        // RP-062: emptied field on a goal that had a target.
+                        clearMinutes,
                     )
                 },
             ) {
