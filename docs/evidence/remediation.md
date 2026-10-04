@@ -2518,6 +2518,42 @@ backfill — data-layer work recorded in ADR-009, not smuggled into this row.
 Dashboard day totals stay advance-based while per-book totals stay unique-based;
 each is now named where it is computed.
 
+### RP-065 — `ReadingPace` vs `ProgressMath` zero-WPM semantics differ — DONE 2026-10-03
+
+**Finding.** Two implementations of one F6 estimate. `ReadingPace.minutesLeft`
+did `wpm.coerceAtLeast(1)`, so a non-positive speed answered "`wordsLeft`
+minutes" (40 000 words at wpm 0 → 40 000 minutes ≈ 28 days) while
+`ProgressMath.timeLeftMinutes` answered **0** for the same input
+(`ProgressMathTest:61` already pinned the 0). `ReaderScreen:633` feeds
+`state.estimatedWpm` (rolling median — ≥ 60 in production), `LibraryScreen:871`
+passes the constant, so only one screen *could* show each answer today: a
+latent "two screens, two estimates" mismatch, which `ProgressMath`'s own KDoc
+("single source of truth so every screen shows identical numbers") forbids.
+
+**Fix.** `ReadingPace.minutesLeft` now delegates to
+`ProgressMath.timeLeftMinutes` — one implementation, keeping the semantics that
+were already documented and pinned (non-positive WPM → 0, never a division by
+zero and never a fabricated 1-wpm estimate). KDoc on both sides records the
+RP-065 contract and that production cannot pass a non-positive value
+(`rollingWpm` returns a credible speed ≥ `WPM_MIN_CREDIBLE` or `WPM_DEFAULT`).
+No call-site change: `ReaderScreen` keeps calling `ReadingPace.minutesLeft`.
+
+**Test evidence (red first).** New
+`ReadingPaceTest.minutesLeft_agreesWithProgressMath_onNonPositiveWpm` — parity
+for wpm 0, −40 and two positive inputs. Red: **1 failed / 266**,
+`AssertionError: expected:<0> but was:<100>` (the reader's coerce-to-1 answer).
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **266 / 0** (+1;
+both suites `ReadingPaceTest` + `ProgressMathTest` green); `:app:assembleDebug`
+`:app:lintDebug` → EXIT 0. One retry after the shared-build `classes.jar` lock
+(`--stop` + 25 s sleep, no code change). Commit `95dc57a`.
+
+**Known gaps.** The F6 default speed exists twice as the same literal
+(`ReadingPace.WPM_DEFAULT` = 230, `ProgressMath.DEFAULT_READING_WPM` = 230) and
+`wordsLeft` is duplicated in both objects (identical today). Neither is a
+behaviour defect, so both are left for a consolidation row rather than folded
+into this one — but they are the next things that will drift.
+
 
 
 ---

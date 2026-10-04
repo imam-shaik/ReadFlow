@@ -93,7 +93,7 @@
 | RP-062 | LOW | `Goal.dailyMinutes` nullability contract | Document/fix | build | DONE `64e5d30` |
 | RP-063 | LOW | 90-s idle timeout not configurable | Named + configurable | ledger tests | DONE `e2a312f` |
 | RP-064 | LOW | `StatsEngine.goalMet` page semantics ambiguous | Unique-vs-advanced contract | stats tests | DONE `071fa4c` |
-| RP-065 | LOW | `ReadingPace` vs `ProgressMath` zero-WPM semantics differ | Unify | both suites | TODO |
+| RP-065 | LOW | `ReadingPace` vs `ProgressMath` zero-WPM semantics differ | Unify | both suites | DONE `95dc57a` |
 
 ## WAVE C — `document/*` (RP-066…102)
 
