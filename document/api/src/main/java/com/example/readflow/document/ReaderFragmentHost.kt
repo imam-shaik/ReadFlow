@@ -76,9 +76,4 @@ interface ReaderFragmentHost {
      * surface (PDF draws its marks in Compose and hits them itself).
      */
     val decorationTapRequests: Flow<String> get() = emptyFlow()
-
-    companion object {
-        /** Required Bundle/args key for [androidx.fragment.app.FragmentFactory] restoration. */
-        const val ARG_BOOK_ID = "bookId"
-    }
 }
