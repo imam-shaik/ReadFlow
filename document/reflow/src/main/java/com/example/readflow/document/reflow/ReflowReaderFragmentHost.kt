@@ -93,22 +93,58 @@ internal class ReflowReaderFragmentHost(
     ) {
         attach(session.currentLocatorOrNull(), animatedPageTurns)
         val fragmentManager = activity.supportFragmentManager
-        fragmentManager.findFragmentByTag(ReflowReaderFragment.TAG)?.let { stale ->
-            fragmentManager.beginTransaction()
-                .remove(stale)
-                .commitNowAllowingStateLoss()
-        }
-        val wrapper = ReflowReaderFragment().apply {
-            arguments = Bundle().apply {
-                putInt(ReflowReaderFragment.ARG_CONTAINER_ID, containerId)
+        try {
+            fragmentManager.findFragmentByTag(ReflowReaderFragment.TAG)?.let { stale ->
+                fragmentManager.beginTransaction()
+                    .remove(stale)
+                    .commitNowAllowingStateLoss()
             }
+            val wrapper = ReflowReaderFragment().apply {
+                arguments = Bundle().apply {
+                    putInt(ReflowReaderFragment.ARG_CONTAINER_ID, containerId)
+                }
+            }
+            fragmentManager.beginTransaction()
+                .add(containerId, wrapper, ReflowReaderFragment.TAG)
+                .commitNowAllowingStateLoss()
+        } catch (failure: RuntimeException) {
+            discardInstall()
+            throw failure
         }
-        fragmentManager.beginTransaction()
-            .add(containerId, wrapper, ReflowReaderFragment.TAG)
-            .commitNowAllowingStateLoss()
+        // RP-081: "committed" is not "landed" — a destroyed manager drops the
+        // transaction without throwing. Reporting an install the wrapper does not
+        // back would leave the UI believing it is installed and the handoff
+        // waiting for an `onViewCreated` that will never run.
+        if (fragmentManager.findFragmentByTag(ReflowReaderFragment.TAG) == null) {
+            discardInstall()
+            return
+        }
         installed = true
         container = containerId
         installedIn = fragmentManager
+    }
+
+    /**
+     * RP-081: [ReflowReaderFragment.pendingSession] is a process-wide static and
+     * `onViewCreated` is its only consumer. If the install that published it does
+     * not reach that point, nothing ever clears it, so the static pins the session
+     * — and its `Publication` — for the life of the process and a later
+     * configuration-change restore reads it as a live session. Only ours is
+     * dropped: a handoff belonging to another session is none of this one's
+     * business.
+     */
+    private fun clearHandoff() {
+        if (ReflowReaderFragment.pendingSession?.session === session) {
+            ReflowReaderFragment.pendingSession = null
+        }
+    }
+
+    /** An install that did not land must not report itself as installed. */
+    private fun discardInstall() {
+        clearHandoff()
+        installed = false
+        container = null
+        installedIn = null
     }
 
     /**
@@ -134,6 +170,9 @@ internal class ReflowReaderFragmentHost(
      * `viewModelScope`/`onCleared()`, which the fragment host also requires.
      */
     override fun uninstall() {
+        // RP-081: the close path is the only reliable consumer of a handoff that
+        // was published but never consumed.
+        clearHandoff()
         val manager = installedIn
         installedIn = null
         installed = false
