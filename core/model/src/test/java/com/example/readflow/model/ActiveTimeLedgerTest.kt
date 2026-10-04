@@ -94,4 +94,44 @@ class ActiveTimeLedgerTest {
         assertEquals(0, d3)
         assertTrue(l2.frontierMs >= l1.frontierMs)
     }
+
+    /**
+     * RP-063 (F10): "auto-pause after 90 s without interaction (configurable)"
+     * — the spec default must be overridable by the caller, and every credit
+     * rule has to be evaluated against the configured window.
+     */
+    @Test
+    fun `a caller can configure the idle timeout`() {
+        val short = ActiveTimeLedger.startedAt(startMs = 0, idleTimeoutMs = 10_000)
+
+        val (after, delta) = short.creditUntil(nowMs = 60_000)
+
+        assertEquals(10_000, delta)
+        assertEquals(10_000, after.frontierMs)
+        assertEquals(10_000, after.idleTimeoutMs)
+    }
+
+    /** The window a ledger was built with must survive the copies `onActivity` makes. */
+    @Test
+    fun `the configured timeout survives activity copies`() {
+        var ledger = ActiveTimeLedger.startedAt(startMs = 0, idleTimeoutMs = 10_000)
+        ledger = ledger.onActivity(nowMs = 6_000) // inside the configured window
+
+        val (after, delta) = ledger.creditUntil(nowMs = 60_000)
+
+        // Union = [0, 6 s + 10 s) — the configured window, not the 90 s default.
+        assertEquals(16_000, delta)
+        assertEquals(10_000, after.idleTimeoutMs)
+    }
+
+    /** Named contract (rule 13): a zero timeout would silently erase every session. */
+    @Test
+    fun `a non-positive timeout is rejected at construction`() {
+        try {
+            ActiveTimeLedger.startedAt(startMs = 0, idleTimeoutMs = 0)
+            org.junit.Assert.fail("expected IllegalArgumentException")
+        } catch (expected: IllegalArgumentException) {
+            // fail-fast beats a ledger that credits nothing
+        }
+    }
 }
