@@ -5265,6 +5265,16 @@ outside this row's fix column). The new `SearchSheetUiTest` calls
 `createComposeRule`, which the compose-test v2 API deprecates - the identical
 warning already exists on `SelectionToolbarUiTest:32`; module-wide migration
 unchanged.
+
+**Blocker resolution (2026-10-04).** The `assembleDebug` follow-up recorded above
+is closed: `.\gradlew.bat assembleDebug` -> **EXIT=0, BUILD SUCCESSFUL**
+(423/423 tasks up-to-date) with the concurrent session's work still dirty in
+`feature/**` and `core/**`. `document/reflow/.../DocxEngineFactory.kt` is clean
+in the working tree and its last three commits are `4e7efbf`, `e9af651` and
+`9db6884`, so the mid-edit state described above (unresolved `CONVERTER_VERSION`,
+`Missing '}'`, `Unclosed comment`) no longer exists - it was resolved by the
+concurrent session. Recorded here because both RP-127 and RP-128 cited it as an
+open blocker.
 ---
 
 ## RP-128 - 14 inline collectors cause full-screen recomposition
@@ -5288,7 +5298,9 @@ unchanged.
 - Token residue grep: `pdfSearchResults` / `bookmarksForSheet` -> 0 matches file-wide; every other fixed token appears only as route pass-through (`x = viewModel.x`), `StateFlow` signature, collector declaration, or `BookmarksSheet`'s own value parameter (1808) / the VM's `bookmarkedAtCurrentLocation` list parameter.
 - `.\gradlew.bat assembleDebug` -> exit 1; all 14 `e:` lines are in `document/reflow/.../DocxEngineFactory.kt` (the other session's in-progress docx work, dirty +24/-2 at the time). `:feature:reader` compiles (previous command) - same blocker recorded for RP-127, not raised with the user.
 
-**Known gaps**: assembleDebug red on the other session's file (above); lambda-identity/chromeVisible instability documented above; module-wide `createComposeRule` deprecation migration pending (unchanged).
+**Known gaps**: lambda-identity/chromeVisible instability documented above; module-wide `createComposeRule` deprecation migration pending (unchanged).
+
+**Blocker resolution (2026-10-04).** The `assembleDebug` red recorded in *Commands + results* above is closed: `.\gradlew.bat assembleDebug` -> **EXIT=0, BUILD SUCCESSFUL** (423/423 tasks up-to-date) with the concurrent session's `feature/**` and `core/**` work still uncommitted. All 14 `e:` lines were in `document/reflow/.../DocxEngineFactory.kt`, which is now clean in the working tree (last commits `4e7efbf`, `e9af651`, `9db6884`) and compiles - the concurrent session finished that file. Full detail in RP-127's matching resolution note.
 ---
 
 ## RP-129 - Eraser write storm (per-point deletes)
