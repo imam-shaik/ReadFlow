@@ -360,7 +360,7 @@ Status legend: `☐` not started · `◐` in progress · `☑` done · `⛔` blo
 - **Exit:** Password + scanned-PDF manual tests pass.
 
 ### MP-4.4 — PDF progress publication (F6-PDF)
-- **Goal:** Page/percent/fraction flow to Library + reader chrome.
+- **Goal:** Page/percent/fraction flow to Library + reader chrome. *(erratum 2026-10-04, ADR-010: percent = **pages fully read ÷ total**, so the top of page 107/254 reads **41 %**, not the 42 % printed in the F6 examples; arrival at the last page reads **100 %** by the issue #7 contract instead of waiting for a scroll to the bottom.)*
 - **Tasks:**
   - [ ] `ProgressSnapshot` from engine
   - [ ] Debounced position writes (~1 s) + flush onPause/onStop (D14)
