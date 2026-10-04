@@ -4817,3 +4817,55 @@ Bookmarks written before this fix keep their `p12`-style label text
 migration rewrites user rows. Locations with an empty `locatorJson`
 (engine fallback) label as null and share one anchor, exactly as the
 old `r0_0` key did.
+
+---
+
+## RP-127 - Search: no debounce/next-prev; key collision crash | Debounce; `SearchHit.id` keys; distinct search colour | duplicate-excerpt test
+
+**Status:** DONE 2026-10-03
+
+**Finding:** Three defects in F7 search (BUILD_PLAN:299 asks for incremental
+search with next/prev and a temporary "search" overlay): (1) `onSearchQuery`
+launched an engine search per keystroke - no settle delay, so typing a word
+fired a scan for every prefix; (2) `SearchSheet` keyed its LazyColumn rows on
+`location.hashCode() + excerpt.hashCode()`, so two hits with the same excerpt
+at the same location (or a hash-sum collision) crashed the sheet at render
+time with `IllegalArgumentException: Key "..." was already used`; (3) the live
+on-page search markers reused `SELECTION_TINT_ARGB` (0xFF64B5F6), the
+word-selection tint, so search hits were indistinguishable from an active
+selection. F7's next/prev stepping did not exist at all.
+
+**Fix:** (1) `SearchHit` gained a list-local `id` (document/api, default "");
+the reader assigns it when publishing results
+(`hits.mapIndexed { i, hit -> hit.copy(id = i.toString()) }`), result rows key
+on `it.id`, and the new duplicate-excerpt tests prove distinct keys both at
+the ViewModel and at the sheet. (2) `onSearchQuery` cancels the pending job
+and waits `SEARCH_DEBOUNCE_MS` (250, ReaderViewModel companion) before
+searching, so one burst of typing costs exactly one engine query for the final
+text. (3) `nextSearchResult`/`previousSearchResult` step with wrap-around
+(from "no current hit": next lands on the first, prev on the last), reset on
+every new query and on `closeSearch` (which now also cancels the in-flight
+search), and are plumbed `ReadyReader -> SearchSheet` to two 48dp IconButtons
+labelled `reader_search_prev` / `reader_search_next` (N7), disabled while
+there are no results. (4) Search markers draw in `SEARCH_MARKER_COLOR_ARGB`
+(0xFFFB8C00 amber), distinct from the selection tint. The sheet body moved
+from the `ModalBottomSheet` wrapper into `SearchSheetContent` so tests can
+render it without the sheet's separate dialog window.
+
+**Commands + results:**
+- RED: `.\gradlew.bat :feature:reader:testDebugUnitTest --tests "*ReaderSearchTest" --tests "*SearchSheetUiTest"` -> EXIT=1 with unresolved `SEARCH_DEBOUNCE_MS`, `SearchHit.id`, `searchIndex`, `nextSearchResult`, `previousSearchResult`, `SearchSheetContent`, `reader_search_prev`, `reader_search_next` (the tests fail to compile until the feature exists).
+- GREEN: same command -> EXIT=0, BUILD SUCCESSFUL in 1m 27s; 8/8 tests (ReaderSearchTest 4, SearchSheetUiTest 4).
+- Full gate: `.\gradlew.bat :document:api:testDebugUnitTest :feature:reader:testDebugUnitTest :document:api:lint :feature:reader:lint` -> EXIT=0, 67 tests / 0 failures / 0 errors (api 10 + reader 57); reader lint 0 errors, 2 warnings - the pre-existing PluralsCandidate (strings.xml:6) and UseKtx (ReaderScreen.kt:439); api lint 0 issues.
+- Mutations (each applied, run, then restored): M1 `delay(SEARCH_DEBOUNCE_MS)` -> `delay(0)`: `typing_debouncesToTheFinalQuery` FAILED (AssertionError, ReaderSearchTest.kt:107). M2 dropped the `mapIndexed` id assignment: `duplicateExcerpts_publishDistinctIds_forStableComposeKeys` FAILED (AssertionError "every published hit carries an identity for its result row", :129). M3 key lambda reverted to `location.hashCode() + excerpt.hashCode()`: `duplicateExcerpts_renderBothRows_withoutACollision` FAILED (IllegalArgumentException `Key "-1503887622" was already used` - the exact production crash). Restores verified by grep (delay :1034, mapIndexed :1038, key :1979); post-restore gate 67 tests / 0 failures.
+
+**Known gaps:** `:app:assembleDebug` is red only on the other session's
+mid-edit `document/reflow/.../DocxEngineFactory.kt` (unresolved
+`CONVERTER_VERSION` and friends plus `Missing '}'` / `Unclosed comment`
+syntax errors); every module this fix touches compiled green in the same run -
+the failure is isolated to `:document:reflow:compileDebugKotlin`; re-run
+assembleDebug once their file compiles. Reflow (EPUB) search hits carry no
+page rects, so the on-page search overlay stays PDF-only (pre-existing,
+outside this row's fix column). The new `SearchSheetUiTest` calls
+`createComposeRule`, which the compose-test v2 API deprecates - the identical
+warning already exists on `SelectionToolbarUiTest:32`; module-wide migration
+unchanged.
