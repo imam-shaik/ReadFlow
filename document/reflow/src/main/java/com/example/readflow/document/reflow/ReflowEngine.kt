@@ -36,6 +36,7 @@ import org.readium.r2.shared.publication.services.content.content
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.shared.publication.services.coverFitting
 import org.readium.r2.shared.publication.services.positions
+import org.readium.r2.shared.publication.services.search.SearchError
 import org.readium.r2.shared.publication.services.search.search
 import org.readium.r2.shared.util.ErrorException
 import org.readium.r2.shared.util.FileExtension
@@ -121,6 +122,18 @@ internal class EpubSession(
     private var currentLocator: Locator? = null
 
     private var navigator: EpubNavigatorFragment? = null
+
+    /**
+     * RP-099: whether this session still holds the reader — the navigator
+     * fragment, and through it its WebView.
+     *
+     * [close] must clear every route to it: a session that outlives the reader
+     * must neither keep that WebView alive nor push decorations into a
+     * navigator it no longer owns. The routes are private, so this probe
+     * exists only to make the contract observable to [close]'s test.
+     */
+    internal val holdsNavigator: Boolean
+        get() = navigator != null || listenerNavigator != null || highlights.isPushing
 
     /** Parse the publication + resolve positions; called once after construction. */
     suspend fun prepare() {
@@ -232,7 +245,13 @@ internal class EpubSession(
         try {
             val hits = mutableListOf<SearchHit>()
             while (hits.size < SEARCH_MAX_HITS) {
-                val collection: LocatorCollection = iterator.next().getOrNull() ?: break
+                // RP-097: a page of hits, or — per Readium's own contract —
+                // success(null) once the reading order is exhausted. A
+                // failure used to look identical to that and silently became
+                // "this book has no matches".
+                val page = iterator.next()
+                page.failureOrNull()?.let { throw searchFailure(it) }
+                val collection: LocatorCollection = page.getOrNull() ?: break
                 for (locator in collection.locators) {
                     hits += SearchHit(
                         location = locator.toReadingLocation(),
@@ -248,6 +267,20 @@ internal class EpubSession(
             iterator.close()
         }
     }
+
+    /**
+     * RP-097: a [SearchError] is a failure, not an empty result.
+     *
+     * [DocumentSession.search] has no error channel (N6), so the only honest
+     * way to report one is to throw the typed [AppError] the reader's failure
+     * matrix already understands. [SearchError.Reading] means a chapter could
+     * not be read while the search walked the spine; [SearchError.Engine]
+     * wraps whatever the search implementation threw. Both used to be
+     * swallowed into an empty hit list, which told the reader "no matches in
+     * this book" when the truth was "the search never finished".
+     */
+    private fun searchFailure(error: SearchError): AppError =
+        AppError.Io(cause = ErrorException(error))
 
     override suspend fun textWindow(from: ReadingLocation, maxChars: Int): TextWindow =
         withContext(Dispatchers.Default) {
@@ -612,6 +645,15 @@ internal class HighlightBuffer {
     fun detach() {
         push = null
     }
+
+    /**
+     * RP-099: true while there is somewhere to push.
+     *
+     * The sink closes over the navigator, so a buffer that never detached
+     * keeps that fragment — and the WebView it owns — reachable after the
+     * session that created it is gone.
+     */
+    internal val isPushing: Boolean get() = push != null
 
     suspend fun put(id: String, decoration: Decoration) {
         decorations[id] = decoration

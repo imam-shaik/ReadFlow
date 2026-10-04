@@ -138,6 +138,23 @@ class ReflowFragmentLifecycleTest {
     }
 
     @Test
+    @Test
+    fun `closing the session drops the navigator it attached`() {
+        host.install(activity, CONTAINER_ID)
+        assertTrue(
+            "the wrapper's view must attach the navigator for close() to drop",
+            session.holdsNavigator,
+        )
+
+        session.close()
+
+        assertFalse(
+            "close() must release the navigator — and with it the WebView " +
+                "the wrapper's view owns",
+            session.holdsNavigator,
+        )
+    }
+
     fun `closing the session drops a handoff that never landed`() {
         host.install(activity, CONTAINER_ID)
         // `install` consumed the handoff; publish it again the way an install that
