@@ -13,6 +13,7 @@ import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.chapterLabelFor
 import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Annotation
@@ -232,10 +233,10 @@ class SpeedViewModel @Inject constructor(
             combine(bookmarks, _state) { live, snapshot -> live to snapshot.index }
                 .distinctUntilChanged()
                 .collect { (live, index) ->
-                    val key = bookmarkKey()
+                    val anchor = bookmarkAnchor()
                     val word = tokens.getOrNull(index)?.text.orEmpty()
-                    val covered = key != null && word.isNotEmpty() &&
-                        live.any { it.label == key && it.quote == word }
+                    val covered = anchor != null && word.isNotEmpty() &&
+                        live.any { it.anchorJson == anchor && it.quote == word }
                     if (_state.value.bookmarked != covered) {
                         _state.update { it.copy(bookmarked = covered) }
                     }
@@ -668,52 +669,49 @@ class SpeedViewModel @Inject constructor(
     /**
      * RP-114 (F11 "bookmark current word"): the token under the reader becomes
      * an F9 bookmark, so it appears in the Annotation Center with the same
-     * global display number as every other mark (D9). Identity is the *word*:
-     * pressing again on a word already bookmarked removes it, while another
-     * word in the same window adds a second one. Playback is not disturbed -
-     * the write is a suspend call that does not touch the index.
+     * global display number as every other mark (D9). Identity is the stored
+     * anchor plus the *word* (RP-126): pressing again on a word already
+     * bookmarked removes it, while another word in the same window adds a
+     * second one. The label is the chapter the word sits in (F9.8), never an
+     * anchor key. Playback is not disturbed - the write is a suspend call that
+     * does not touch the index.
      */
     fun bookmarkCurrentWord() {
         val s = session ?: return
         val location = windowStartLocation ?: return
         val word = tokens.getOrNull(_state.value.index)?.text.orEmpty()
         if (word.isEmpty()) return
-        val key = anchorKeyOf(location)
+        val anchor = anchorJsonFor(location)
         // Data safety: a bookmark press must survive the reader leaving right
         // after it, so the write runs on the application scope (RP-105 did the
         // same for the exit position).
         appScope.launch(context = safeHandler) {
-            val existing = bookmarks.first().firstOrNull { it.label == key && it.quote == word }
+            val existing = bookmarks.first().firstOrNull { it.anchorJson == anchor && it.quote == word }
             if (existing != null) {
                 annotationRepository.softDelete(existing.id)
             } else {
                 annotationRepository.create(
                     bookId = bookId,
                     type = AnnotationType.BOOKMARK,
-                    anchorJson = anchorJsonFor(location),
+                    anchorJson = anchor,
                     sortKey = sortKeyFor(location, s.progress.value),
                     quote = word,
-                    label = key,
+                    label = chapterLabelFor(s.toc, location),
                 )
             }
         }
     }
 
     /** Identity of the position the speed window opened at; null before load. */
-    private fun bookmarkKey(): String? = windowStartLocation?.let { anchorKeyOf(it) }
+    private fun bookmarkAnchor(): String? = windowStartLocation?.let { anchorJsonFor(it) }
 
     /**
-     * D9 anchor/key/sortKey mapping — deliberately the same three formulas
+     * D9 anchor/sortKey mapping - deliberately the same formulas
      * `ReaderViewModel` keeps, so a word bookmarked here is indistinguishable
-     * from one made in the reader (jump target, toggle key, reading order).
-     * Within one window the sortKey is constant, so two words tied on it fall
-     * back to creation order in the global sequence.
+     * from one made in the reader (jump target, reading order). Within one
+     * window the sortKey is constant, so two words tied on it fall back to
+     * creation order in the global sequence.
      */
-    private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
-        is ReadingLocation.Pdf -> "p${location.page + 1}"
-        is ReadingLocation.Reflow -> "r${location.totalProgression}".replace('.', '_')
-    }
-
     private fun anchorJsonFor(location: ReadingLocation): String = when (location) {
         is ReadingLocation.Pdf -> Mappers.pdfAnchorToJson(
             PdfAnchor(page = location.page, rects = emptyList(), quote = null),

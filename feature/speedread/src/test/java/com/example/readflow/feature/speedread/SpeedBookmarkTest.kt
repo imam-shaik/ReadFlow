@@ -115,8 +115,9 @@ class SpeedBookmarkTest {
         assertEquals(word, bookmark.quote)
         assertEquals(1, bookmark.displayNumber)
         assertEquals(AnnotationType.BOOKMARK, bookmark.type)
-        // PDF page 0 of the speed window - the same key the reader toggles on.
-        assertEquals("p1", bookmark.label)
+        // F9.8 (RP-126): labelled with the chapter the word sits in - the fake
+        // outline starts the book at page 0 with "Intro" - never a page key.
+        assertEquals("Intro", bookmark.label)
         assertEquals(0, Mappers.pdfAnchorFromJson(bookmark.anchorJson).page)
 
         // Single-fetch round-trip: same row, same global number (RP-008).
@@ -192,7 +193,11 @@ class SpeedBookmarkTest {
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                fake = BookmarkFakeSession(bookId, ReadingLocation.Pdf(page = 0))
+                fake = BookmarkFakeSession(
+                    bookId,
+                    ReadingLocation.Pdf(page = 0),
+                    toc = listOf(TocItem("Intro", ReadingLocation.Pdf(page = 0))),
+                )
                 return SpeedViewModel(
                     savedStateHandle = androidx.lifecycle.SavedStateHandle(mapOf("bookId" to bookId)),
                     bookRepository = bookRepository,
@@ -261,6 +266,7 @@ class SpeedBookmarkTest {
     private class BookmarkFakeSession(
         override val bookId: String,
         start: ReadingLocation,
+        override val toc: List<TocItem> = emptyList(),
     ) : DocumentSession {
         private var location: ReadingLocation = start
         private val _progress = MutableStateFlow(
@@ -268,7 +274,6 @@ class SpeedBookmarkTest {
         )
 
         override val progress: StateFlow<ProgressSnapshot> = _progress
-        override val toc: List<TocItem> = emptyList()
 
         override fun currentLocation(): ReadingLocation = location
 

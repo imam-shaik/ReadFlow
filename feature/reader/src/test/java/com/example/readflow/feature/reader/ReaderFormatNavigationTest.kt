@@ -36,6 +36,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -240,7 +241,80 @@ class ReaderFormatNavigationTest {
             "an EPUB bookmark must carry a reflow anchor, was ${bookmark.anchorJson}",
             bookmark.anchorJson.contains("reflow") || bookmark.anchorJson.contains("locator"),
         )
-        assertTrue("labels stay format-neutral", bookmark.label!!.startsWith("r"))
+        assertNull(
+            "the fake TOC is empty, so the label must stay null instead of an anchor key",
+            bookmark.label,
+        )
+    }
+
+    @Test
+    fun pdf_bookmarkLabel_isTheChapterNotThePageKey() {
+        val vm = createViewModel(
+            reflow = false,
+            toc = listOf(
+                TocItem("Intro", ReadingLocation.Pdf(page = 0)),
+                TocItem("Deep Dive", ReadingLocation.Pdf(page = 40)),
+            ),
+        )
+        awaitReady(vm)
+        vm.goToPage(42)
+        awaitCondition("the renderer must be asked for page 41") {
+            engine().visited.any { it is ReadingLocation.Pdf && it.page == 41 }
+        }
+
+        bookmarksJob = CoroutineScope(UnconfinedTestDispatcher()).launch { vm.bookmarks.collect { } }
+
+        vm.toggleBookmark()
+        awaitCondition("the bookmark must be stored") { vm.bookmarks.value.isNotEmpty() }
+        val bookmark = vm.bookmarks.value.first()
+        assertEquals(
+            "F9.8: auto-labelled with the chapter it sits in, never a p-key",
+            "Deep Dive",
+            bookmark.label,
+        )
+        assertTrue(
+            "the top bar must see the current location as bookmarked",
+            vm.bookmarkedAtCurrentLocation(vm.bookmarks.value),
+        )
+
+        vm.toggleBookmark()
+        awaitCondition("toggling again must remove it") { vm.bookmarks.value.isEmpty() }
+        assertFalse(
+            "identity survives the label change: the anchor still matches",
+            vm.bookmarkedAtCurrentLocation(vm.bookmarks.value),
+        )
+    }
+
+    @Test
+    fun epub_bookmarkLabel_isTheChapterTitleNotTheProgressionKey() {
+        val vm = createViewModel(
+            reflow = true,
+            toc = listOf(
+                TocItem(
+                    "Chapter One",
+                    ReadingLocation.Reflow(
+                        locatorJson = """{"href":"chapter.xhtml","type":"application/xhtml+xml"}""",
+                        position = 0,
+                        totalProgression = 0f,
+                    ),
+                ),
+            ),
+        )
+        awaitReady(vm)
+        vm.goToPage(4)
+        awaitCondition("position 3 shown") {
+            engine().visited.any { it is ReadingLocation.Reflow && it.position == 3 }
+        }
+
+        bookmarksJob = CoroutineScope(UnconfinedTestDispatcher()).launch { vm.bookmarks.collect { } }
+
+        vm.toggleBookmark()
+        awaitCondition("the bookmark must be stored") { vm.bookmarks.value.isNotEmpty() }
+        assertEquals(
+            "the fake position href chapter.xhtml#p3 maps to the Chapter One entry",
+            "Chapter One",
+            vm.bookmarks.value.first().label,
+        )
     }
 
     // ---- helpers ------------------------------------------------------------
@@ -248,7 +322,11 @@ class ReaderFormatNavigationTest {
     private fun engine(): NavigationFakeSession =
         session ?: error("the engine session was never opened")
 
-    private fun createViewModel(reflow: Boolean, totalPositions: Int = TOTAL_POSITIONS): ReaderViewModel {
+    private fun createViewModel(
+        reflow: Boolean,
+        totalPositions: Int = TOTAL_POSITIONS,
+        toc: List<TocItem> = emptyList(),
+    ): ReaderViewModel {
         this.reflow = reflow
         runBlocking { db.bookDao().insert(seedBook()) }
         val factory = object : ViewModelProvider.Factory {
@@ -264,6 +342,7 @@ class ReaderFormatNavigationTest {
                             bookId = bookId,
                             reflow = reflow,
                             totalPositions = totalPositions,
+                            toc = toc,
                         ).also { session = it },
                     )
                 },
@@ -322,6 +401,7 @@ class ReaderFormatNavigationTest {
         override val bookId: String,
         private val reflow: Boolean,
         totalPositions: Int,
+        override val toc: List<TocItem> = emptyList(),
     ) : DocumentSession {
         var closed: Boolean = false
         val visited = mutableListOf<ReadingLocation>()
@@ -342,7 +422,6 @@ class ReaderFormatNavigationTest {
         private val _progress = MutableStateFlow(snapshotFor(location))
 
         override val progress: StateFlow<ProgressSnapshot> = _progress
-        override val toc: List<TocItem> = emptyList()
 
         override fun currentLocation(): ReadingLocation = location
 

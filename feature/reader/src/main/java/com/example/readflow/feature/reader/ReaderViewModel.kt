@@ -21,6 +21,7 @@ import com.example.readflow.document.HighlightStyle
 import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TocItem
+import com.example.readflow.document.chapterLabelFor
 import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
@@ -810,29 +811,34 @@ class ReaderViewModel @Inject constructor(
     /** True when a bookmark exists at the current location (top-bar toggle state). */
     fun bookmarkedAtCurrentLocation(bookmarks: List<Annotation>): Boolean {
         val s = session ?: return false
-        val location = s.currentLocation()
-        val key = anchorKeyOf(location)
-        return bookmarks.any { it.label == key }
+        val anchor = anchorJsonFor(s.currentLocation())
+        return bookmarks.any { it.anchorJson == anchor }
     }
 
-    /** F9.8: toggle a bookmark at the current position (auto-labelled, D9 numbering). */
+    /**
+     * F9.8: toggle a bookmark at the current position. RP-126: the label is
+     * the chapter it sits in (spec "auto-label with chapter"); identity is
+     * the stored anchor, so toggling matches whatever the label says - a
+     * chapter-less document behaves exactly the same. D9 display numbering
+     * comes from the repository, not from the label.
+     */
     fun toggleBookmark() {
         val s = session ?: return
         val location = s.currentLocation()
-        val key = anchorKeyOf(location)
+        val anchor = anchorJsonFor(location)
         val snapshot = s.progress.value
         viewModelScope.launch(context = safeHandler) {
-            val existing = bookmarks.value.firstOrNull { it.label == key }
+            val existing = bookmarks.value.firstOrNull { it.anchorJson == anchor }
             if (existing != null) {
                 annotationRepository.softDelete(existing.id)
             } else {
                 annotationRepository.create(
                     bookId = bookId,
                     type = AnnotationType.BOOKMARK,
-                    anchorJson = anchorJsonFor(location),
+                    anchorJson = anchor,
                     sortKey = sortKeyFor(location, snapshot),
                     quote = null,
-                    label = key,
+                    label = chapterLabelFor(_toc.value, location),
                 )
             }
         }
@@ -1099,11 +1105,6 @@ class ReaderViewModel @Inject constructor(
         lastScrollPublishAt = 0L
         scrollTrailingJob?.cancel()
         scrollTrailingJob = null
-    }
-
-    private fun anchorKeyOf(location: ReadingLocation): String = when (location) {
-        is ReadingLocation.Pdf -> "p${location.page + 1}"
-        is ReadingLocation.Reflow -> "r${location.totalProgression}".replace('.', '_')
     }
 
     private fun anchorJsonFor(location: ReadingLocation): String = when (location)
