@@ -89,7 +89,7 @@
 | RP-058 | LOW ⚖ | Last-page `1.0`; 41 % vs spec 42 % example | ADR/erratum | ProgressMath tests | TODO |
 | RP-059 | LOW | `LibraryFilter` placeholder `labelKey`s; `Selection` facets | Real keys; query/collection facets | filter tests | DONE `40a85f8` |
 | RP-060 | LOW | `deadlineMs` O(n²), unused | Prefix sums or delete | build | DONE `9d31cad` |
-| RP-061 | LOW | `Collection` name shadowing | Rename | build | TODO |
+| RP-061 | LOW | `Collection` name shadowing | Rename | build | DONE `e70579e` |
 | RP-062 | LOW | `Goal.dailyMinutes` nullability contract | Document/fix | build | TODO |
 | RP-063 | LOW | 90-s idle timeout not configurable | Named + configurable | ledger tests | TODO |
 | RP-064 | LOW | `StatsEngine.goalMet` page semantics ambiguous | Unique-vs-advanced contract | stats tests | TODO |

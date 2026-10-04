@@ -2342,6 +2342,40 @@ the loop implements the same rule itself. A future window-deadline caller gets
 it for free; if the plan later wants zero test-only API, the row's delete
 alternative stands, but the drift AC test goes with it.
 
+### RP-061 — the domain `Collection` shadowed the stdlib type — DONE 2026-10-03
+
+**Finding.** `core:model` declared `data class Collection` — spelled exactly
+like `kotlin.collections.Collection`. Package members outrank the default
+import, so any file in `com.example.readflow.model` that wanted the stdlib type
+got `No type arguments expected for data class Collection`; three files
+imported the domain type and `LibraryScreen` had already escaped the clash by
+writing `List<com.example.readflow.model.Collection>` inline. `BookDetailViewModel`
+imported it and never used it (the type only flows through inferred `collections`).
+
+**Fix.** Renamed to `BookCollection` (file renamed with `git mv`, KDoc explains
+why), Room keeps `CollectionEntity` / `CollectionBookCrossRef`, and the unused
+import was removed. Call sites: `BookRepository` (import, `Flow<List<…>>`,
+two constructor calls, `createCollection(): BookCollection?`),
+`LibraryViewModel` (import + three type references), `LibraryScreen` (the FQN
+parameter).
+
+**Test evidence (red first).** `BookCollectionTest` was written first and ran
+**red with two errors** — `No type arguments expected for data class Collection`
+at line 19 and `Unresolved reference 'BookCollection'` at line 20 — proving the
+shadowing is real and not hypothetical. It now holds both spellings in scope
+(`val stdlib: Collection<String>` next to a `BookCollection` constructor), so a
+rename revert cannot compile.
+
+**Commands + results.** `:core:model:testDebugUnitTest` → **260 / 0** (+1);
+`:core:data:testDebugUnitTest` → **138 / 0**; `:feature:library:testDebugUnitTest`
+→ EXIT 0 (no test sources); `:app:assembleDebug` `:app:lintDebug` → EXIT 0.
+Commit `e70579e`.
+
+**Known gaps.** Nothing outside `core:model` / `core:data` / `feature:library`
+named the old type, but any *new* code that wants the domain type must import
+`BookCollection`; the stdlib `Collection<…>` uses in `BackupManager` and
+`IndexScheduler` were never affected (they do not import the model).
+
 
 
 ---
