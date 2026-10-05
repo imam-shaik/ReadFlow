@@ -3898,6 +3898,50 @@ The full gate including `:document:api:testDebugUnitTest` is red **on files this
 
 
 
+## Wave E — `feature:library`, `feature:annotations`, `core:ui`, covers (RP-145…188)
+
+### RP-145 — `BookDetailViewModel` eternal spinner — BLOCKER — DONE 2026-10-04
+
+**Finding.** `membershipsFlow` built `combine(List<Flow>)` from the user's
+collections (`BookDetailViewModel.kt:57`). `kotlinx`'s `combine` over an
+**empty** list never emits, so for a user with no collections the 4-flow
+`uiState` combine stalled permanently: the route never learned the book
+existed and spun forever. A user *with* collections was unaffected — which
+is why it hid.
+
+**Fix.** The per-collection flow list is computed first; when it is empty
+the stage short-circuits to `flowOf(emptyList())`, and only otherwise calls
+`combine(perCollection) { it.toList() }` (KDoc on `membershipsFlow` records
+the empty-list rule).
+
+**Test evidence (red first).** New `feature/library/src/test/.../BookDetailViewModelTest.kt`
+— the module's first test suite: Robolectric + in-memory Room + real
+`BookRepository`, `SavedStateHandle(bookId)`, fake `BookCoverRegenerator`.
+- red: `zeroCollectionsStillResolvesTheBook` **FAILED**
+  `AssertionError: uiState must emit for a book whose library has zero
+  collections` (`BookDetailViewModelTest.kt:73`); the populated-path test
+  `oneCollectionCarriesTheMembershipFlag` passed (2 tests, 1 failed).
+- green: both pass; the red assertion was reached because the timeout is
+  wall-clock (`withTimeoutOrNull` under `runBlocking`), not virtual.
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1, 2 tests / 1 failed.
+- green `:feature:library:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**; `feature:library` **2/0**.
+- Commit `30115ac`.
+
+**Test-stack note.** `feature/library/build.gradle.kts` gained the
+test-only stack `feature:reader` already uses (`robolectric`,
+`test.ext.junit`, `room.runtime`, `room.ktx`, `core.testing`) plus
+`unitTests.isIncludeAndroidResources` — the module had no unit-test
+runtime at all before this row.
+
+**Known gaps.** First row of Wave E only: the other 43 Wave E rows
+(RP-146…188) are untouched, and `feature:library` still had no tests
+before this. `combine(emptyList())` may exist elsewhere — worth a sweep
+row if another eternal spinner surfaces.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
