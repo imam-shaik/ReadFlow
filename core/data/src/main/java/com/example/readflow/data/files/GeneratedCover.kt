@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
-import kotlin.math.absoluteValue
 
 /**
  * Generated typographic cover (spec F2): deterministic colour derived from the
@@ -27,11 +26,21 @@ object GeneratedCover {
     )
 
     /**
+     * RP-162: title hash → palette slot. `floorMod`, never
+     * `absoluteValue % size` — `Int.MIN_VALUE.absoluteValue` is still
+     * negative, which used to hand [render] a negative index (crash).
+     */
+    internal fun paletteIndex(hash: Int): Int = Math.floorMod(hash, PALETTES.size)
+
+    /** The pairs themselves, for the §7.5 ≥ 4.5:1 contrast tests. */
+    internal fun palettes(): List<Pair<Int, Int>> = PALETTES.toList()
+
+    /**
      * Renders a [width]×[height] cover: deterministic background for [title],
      * title wrapped over up to [MAX_TITLE_LINES] lines, optional author line.
      */
     fun render(title: String, author: String?, width: Int, height: Int): Bitmap {
-        val palette = PALETTES[title.hashCode().absoluteValue % PALETTES.size]
+        val palette = PALETTES[paletteIndex(title.hashCode())]
         val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val background = Paint().apply { color = palette.first }
