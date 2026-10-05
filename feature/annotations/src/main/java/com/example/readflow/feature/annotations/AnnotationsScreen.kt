@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.components.showUndoSnackbar
 import com.example.readflow.feature.annotations.R as AnnotationsR
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,15 +100,13 @@ fun AnnotationsScreen(
 
     LaunchedEffect(state.pendingUndoId) {
         if (state.pendingUndoId != null) {
-            val result = snackbarHostState.showSnackbar(
+            runUndoSnackbar(
+                host = snackbarHostState,
                 message = deletedMessage,
                 actionLabel = undoLabel,
+                onUndo = viewModel::undoDelete,
+                onExpire = viewModel::clearUndo,
             )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                viewModel.undoDelete()
-            } else {
-                viewModel.clearUndo()
-            }
         }
     }
 
@@ -344,4 +344,23 @@ private fun AnnotationRow(
             },
         )
     }
+}
+
+/**
+ * RP-147 (spec §7.1 UndoSnackbar, F9.6): the delete-undo window is the spec's
+ * 10 seconds — `Motion.UNDO_SNACKBAR_MS` — so the snackbar must be requested
+ * with `SnackbarDuration.Long` through `showUndoSnackbar`. The screen used to
+ * call `showSnackbar` with no duration, which takes Material 3's `Indefinite`
+ * (no window at all) instead of the spec's. Reports back through [onUndo]
+ * when the action is tapped and [onExpire] when it times out.
+ */
+internal suspend fun runUndoSnackbar(
+    host: SnackbarHostState,
+    message: String,
+    actionLabel: String,
+    onUndo: () -> Unit,
+    onExpire: () -> Unit,
+) {
+    val result = host.showUndoSnackbar(message = message, actionLabel = actionLabel)
+    if (result == SnackbarResult.ActionPerformed) onUndo() else onExpire()
 }
