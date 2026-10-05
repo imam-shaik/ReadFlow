@@ -4059,6 +4059,42 @@ asks only for the tab, and F9.7 says "export all annotations"); if the
 owner wants "export exactly what's on screen", that's a new row. The SAF
 copy itself remains untested (no registered provider in unit tests).
 
+### RP-162 — `GeneratedCover` `absoluteValue` overflow — HIGH — DONE 2026-10-04
+
+**Finding.** Palette selection was
+`PALETTES[title.hashCode().absoluteValue % PALETTES.size]`. For a title
+whose hash is `Int.MIN_VALUE`, `absoluteValue` is still `Int.MIN_VALUE`
+(the overflow case it is famous for), so the index went negative and
+`render()` threw `IndexOutOfBoundsException` — a book with the wrong
+title simply couldn't get a cover.
+
+**Fix.** `GeneratedCover.paletteIndex(hash) = Math.floorMod(hash, PALETTES.size)`
+is now the single index path `render()` uses; `palettes()` exposes the
+pairs for the contrast test. The unused `kotlin.math.absoluteValue`
+import went with it.
+
+**Test evidence (red first).** New
+`core/data/src/test/.../files/GeneratedCoverTest.kt` (pure JVM):
+- red: `compileDebugUnitTestKotlin` failed — `Unresolved reference
+  'paletteIndex'` / `'palettes'` (GRADLE_EXIT=1).
+- green: `paletteIndexStaysInsideThePalette_forIntMinValueAndNeighbours`
+  (`Int.MIN_VALUE`, `MIN+1`, `-1`, `0`, `1`, `MAX_VALUE` all inside
+  `0 until PALETTES.size`) and `everyPalettePairMeetsTheFourPointFiveToOneBodyTextRule`
+  (WCAG relative-luminance contrast of every pair ≥ 4.5:1, the §7.5 rule
+  the palette KDoc claims).
+
+**Commands + results (hash).**
+- red `:core:data:testDebugUnitTest` → EXIT 1 (compile error).
+- green `:core:data:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  → **BUILD SUCCESSFUL, EXIT 0**; `core:data` **146/0**.
+- Commit `30f24c4`.
+
+**Known gaps.** No *render*-level test drives a real `Int.MIN_VALUE` title
+through `render()` (finding a printable preimage of that hash wasn't worth
+it — the index path is now a pure function of the hash and is pinned
+directly). The cover pipeline's Bitmap/Canvas drawing remains untested on
+the JVM (Robolectric shadows would only prove "doesn't throw").
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 

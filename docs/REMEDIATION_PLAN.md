@@ -205,7 +205,7 @@
 | RP-159 | HIGH | Cover regenerate deletes old cover first | Render-then-swap | failure keeps old test | TODO |
 | RP-160 | HIGH | Rapid deletes clobber single-slot undo | Multi-slot/keyed undo | two-delete test | TODO |
 | RP-161 | HIGH | Missing book id = endless spinner | Sealed not-found state | bad-id test | TODO |
-| RP-162 | HIGH | `GeneratedCover` `hashCode().absoluteValue` overflow | `floorMod` + contrast tests | `Int.MIN_VALUE` test | TODO |
+| RP-162 | HIGH | `GeneratedCover` `hashCode().absoluteValue` overflow | `floorMod` + contrast tests | `Int.MIN_VALUE` test | DONE `30f24c4` |
 | RP-163 | MED | Cover PNG 480×720 q90 ≠ WebP ~360×540 q80 | Spec format | file test | TODO |
 | RP-164 | MED | No shimmer/skeleton (F1.5/F2) | Implement | preview + UI test | TODO |
 | RP-165 | MED | No progress bar on cards (F1.5) | Wire `ProgressBarWithLabel` | card test | TODO |
