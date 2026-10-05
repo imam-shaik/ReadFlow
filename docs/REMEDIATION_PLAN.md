@@ -191,7 +191,7 @@
 | RP-145 | BLOCKER | `BookDetailViewModel` `combine(emptyList())` never emits → eternal spinner | `ids.ifEmpty { flowOf(emptyList()) }` | VM test with 0 collections | DONE `30115ac` |
 | RP-146 | BLOCKER | Search/filters vanish on zero results (trap) | Hoist search+`FilterRow` above `when`; clear action on `NO_RESULTS` | zero-results test | TODO |
 | RP-147 | HIGH | Annotation undo snackbar 4 s, spec 10 s | Use `showUndoSnackbar` (10 s) | duration test | DONE `a2d8074` |
-| RP-148 | HIGH | Annotation search drops type filter | Apply filter in search | filter+query test | TODO |
+| RP-148 | HIGH | Annotation search drops type filter | Apply filter in search | filter+query test | DONE `08779ad` |
 | RP-149 | HIGH | Annotation export ignores tab filter | Use active filter | export test | TODO |
 | RP-150 | HIGH | F9.1 jump-and-pulse not wired | Row `onClick` → anchor; reader centre + pulse | integration test | TODO |
 | RP-151 | HIGH | F9.1 tabs/rows incomplete (no Images/Crops, no colour/date/page/date) | Tabs + metadata + filters + date sort | VM facet tests | TODO |

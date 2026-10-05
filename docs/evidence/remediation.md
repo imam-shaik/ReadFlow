@@ -3986,6 +3986,45 @@ isn't asserted (that needs a Robolectric compose test); the test pins the
 into the 10 s delay. The row's "4 s" measurement didn't reproduce — the
 default here is `Indefinite`; recorded honestly above.
 
+### RP-148 — annotation search drops the type filter — HIGH — DONE 2026-10-04
+
+**Finding.** `AnnotationsViewModel.itemsFlow` had two branches: blank
+query → `repository.observe(bookId, filter)` (chip honoured), non-blank
+query → `repository.search(bookId, query)` (**filter never passed**).
+Typing anything silently widened the list to every type.
+
+**Fix.**
+- `AnnotationRepository.search(bookId, query, type = null)` — filters by
+  type *after* `withNumbers()`, so display numbers stay the one global
+  sequence `observe()` guarantees (RP-008 contract untouched).
+- The ViewModel's search branch passes `filter`: `search(bookId, query, filter)`.
+
+**Test evidence (red first).**
+- `core:data` `AnnotationRepositoryTest.search_combinedWithTheTypeFilter_narrowsToThatType`
+  — red: `Too many arguments for 'fun search(bookId: String, query: String)'`;
+  asserts unfiltered = both types, each type narrowed, and a query whose
+  only hit is of the other type yields **empty** (not "everything matched").
+- `feature:annotations` `AnnotationsSearchFilterTest` (the module's first
+  ViewModel suite; the module gained the Robolectric Room test stack):
+  - `queryAndTypeFilterBothApply` — red `AssertionError: search must keep
+    the selected type filter expected:<[a2]> but was:<[a1, a2, a3]>`.
+  - `clearingTheFilterRestoresEveryTypeInTheResults` — red
+    `TimeoutCancellationException: Timed out waiting for 5000 ms` (it
+    waited for the narrowed size while 3 items were showing).
+
+**Commands + results (hash).**
+- red `:core:data:testDebugUnitTest :feature:annotations:testDebugUnitTest`
+  → EXIT 1 (both modules).
+- green `:core:data:testDebugUnitTest :feature:annotations:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**;
+  `core:data` **144/0**, `feature:annotations` **5/0**.
+- Commit `08779ad`.
+
+**Known gaps.** One red attempt was a *test* bug (expected 2 results while
+the seed's `a1` also matches "fox" — corrected to 3); the filter-drop red
+itself was real and recorded above. The empty-query path was never broken
+and is covered by the pre-existing `observe` tests.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
