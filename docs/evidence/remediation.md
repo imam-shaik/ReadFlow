@@ -5321,3 +5321,24 @@ open blocker.
 - Post-restore full gate -> exit 0, 73 tests / 0 failures.
 
 **Known gaps**: the policy preserves the old inline geometry exactly (same radius formula, same normalized point math) but is unit-tested with synthetic strokes only - no Robolectric test drives the real `pointerInput` block end-to-end (that needs a full ReadyReader harness; the gesture wiring is two mechanical call sites). VM-side `eraseStroke` still does a full observe+scan per call, now bounded to one call per stroke per gesture.
+
+---
+## RP-130 - chapter progress + manual mark finished/unread (F6 remainder)
+
+**Status:** Done (2026-10-04).
+
+**Finding:** F6 ships `Chapter 4 of 12 . chapter 63 %`, but `ProgressSnapshot`'s chapter fields were never written by any emission (readers saw nothing), and `BookStatus` had no manual writer: `savePosition` only auto-upgrades to COMPLETED at >= 98%, so a user could neither finish nor reset a book from the library.
+
+**Fix:**
+- Pure math (document/api; helpers committed in `1656193`): `ChapterProgress` + `chapterProgressOf(toc, location, totalUnits, firstPositionByHref)` for PDF outline pages and reflow resources, plus `firstPositionsByHref`, which scans session positions once and records the first index per reflow resource (first index wins). An unknown total (0) keeps index/count but yields `fraction = null`.
+- Model: `ProgressSnapshot.chapterFraction` is now `Float?` (null = hide the segment).
+- Reader VM: one `publishProgress` lambda owns every Ready emission - resolve the current location, compute reflow bounds off the main thread (`withContext(Dispatchers.Default)`, cached per position count), fill `chapterTitle/chapterIndex/chapterCount/chapterFraction`, and persist reflow positions through the existing debounce. The TOC is assigned before the progress collector starts, so the first Ready never publishes chapter-less state (race found by `ReaderChapterTest`), and a direct publish after the collector covers a TOC that lands later.
+- Reader UI: the bottom status line leads with `Chapter N of M` and `chapter P %` (via `ProgressMath.percent`) when the outline knows them; an empty TOC keeps the previous segments unchanged.
+- Manual status: `BookRepository.setStatus`, `LibraryViewModel.setBookStatus`, and a library card-menu item (Mark as finished / Mark as unread, `Icons.Default.CheckCircle` / `Icons.Default.Refresh`). A manual COMPLETED sticks because `savePosition` only auto-upgrades; a manual reset to NOT_STARTED yields to the next genuinely completed position.
+
+**Commands + results:**
+- `.\gradlew.bat :document:api:testDebugUnitTest :feature:reader:testDebugUnitTest :document:api:lint :feature:reader:lint :feature:library:lint` -> BUILD SUCCESSFUL; tests=94 failures=0 errors=0 (api 27 = ChapterLabelTest 10 + ChapterProgressTest 17; reader 67 = 63 baseline + ReaderChapterTest 4). Lint: api 0 errors / 0 warnings; reader 0 errors / 2 warnings (baseline `PluralsCandidate` strings.xml:6 + `UseKtx` ReaderScreen.kt:437); library 0 errors / 7 warnings (all pre-existing `PluralsCandidate`, none in the new strings).
+- `.\gradlew.bat :core:data:testDebugUnitTest --tests '*BookStatusTest*'` -> exit=0, 3/3 @ 2026-10-04T15:24:23Z. One earlier attempt died with `OutOfMemoryError` inside Gradle's previous-test-result deserializer; clearing `core/data/build/test-results/testDebugUnitTest/binary` fixed it.
+- Mutations (all caught by the new tests, then restored): (1) drop the `?: totalUnits.takeIf { it > startPage }` guard -> `pdf without a page total keeps index and count but has no fraction` FAIL; (2) record the last scan index instead of the first in `firstPositionsByHref` -> `firstPositionsByHref records the first scan index per resource and skips non reflow` FAIL; (3) drop the bounds argument in the VM's `chapterProgressOf` call -> `reflowChapter_boundsComeFromThePositionScan` FAIL (NPE on `chapterFraction!!`).
+
+**Known gaps:** chapter segments stay hidden for a TOC with no titled entries (by design); the reflow fraction needs the position scan (O(positions), once per session, off the main thread); manual finish/reset lives on the library card menu only (book detail screen untouched); `:app:assembleDebug` remains red only on the other session's `document/reflow/DocxEngineFactory.kt` (recorded in RP-127/128).
