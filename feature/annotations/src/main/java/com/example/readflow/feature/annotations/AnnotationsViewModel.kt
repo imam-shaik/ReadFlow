@@ -33,6 +33,9 @@ import kotlinx.coroutines.withContext
 data class AnnotationsUiState(
     val query: String = "",
     val filter: AnnotationType? = null,
+    val colourFilter: Int? = null,
+    val dateFilter: AnnotationDateFilter = AnnotationDateFilter.ANY,
+    val sort: AnnotationSort = AnnotationSort.READING_ORDER,
     val items: ResultState<List<Annotation>> = ResultState.Loading,
     val counts: Map<AnnotationType, Int> = emptyMap(),
     val pendingUndoId: String? = null,
@@ -40,6 +43,48 @@ data class AnnotationsUiState(
     val exportReady: File? = null,
     val exportFailed: Boolean = false,
 )
+
+/** F9.1 sort: reading order (the spec default) or by creation date. */
+enum class AnnotationSort { READING_ORDER, DATE }
+
+/**
+ * F9.1 date facet — rolling windows rather than calendar days, so the filter
+ * is timezone-independent and free of magic numbers ([MILLIS_PER_DAY] and the
+ * window lengths are named constants on the enum).
+ */
+enum class AnnotationDateFilter(val windowDays: Int?) {
+    ANY(null),
+    LAST_7_DAYS(7),
+    LAST_30_DAYS(30);
+
+    fun cutoff(now: Long): Long? = windowDays?.let { now - it * MILLIS_PER_DAY }
+}
+
+private const val MILLIS_PER_DAY = 24L * 60 * 60 * 1000
+
+/**
+ * F9.1 colour/date filtering and sort, applied to the *already numbered*
+ * list the repository emits, so display numbers stay the global sequence
+ * (D9/ADR-004) no matter how the view is narrowed or reordered.
+ */
+internal fun List<Annotation>.withFacets(
+    colour: Int?,
+    dateFilter: AnnotationDateFilter,
+    sort: AnnotationSort,
+    now: Long,
+): List<Annotation> {
+    val cutoff = dateFilter.cutoff(now)
+    val filtered = filter { annotation ->
+        (colour == null || annotation.color == colour) &&
+            (cutoff == null || annotation.createdAt >= cutoff)
+    }
+    return when (sort) {
+        AnnotationSort.READING_ORDER -> filtered
+        AnnotationSort.DATE -> filtered.sortedWith(
+            compareByDescending<Annotation> { it.createdAt }.thenBy { it.displayNumber },
+        )
+    }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -56,6 +101,9 @@ class AnnotationsViewModel @Inject constructor(
 
     private val queryFlow = MutableStateFlow("")
     private val filterFlow = MutableStateFlow<AnnotationType?>(null)
+    private val colourFlow = MutableStateFlow<Int?>(null)
+    private val dateFilterFlow = MutableStateFlow(AnnotationDateFilter.ANY)
+    private val sortFlow = MutableStateFlow(AnnotationSort.READING_ORDER)
     private val undoFlow = MutableStateFlow<String?>(null)
     private val exportInFlight = MutableStateFlow(false)
     private val exportReady = MutableStateFlow<File?>(null)
@@ -79,6 +127,9 @@ class AnnotationsViewModel @Inject constructor(
             exportInFlight,
             exportReady,
             exportFailed,
+            colourFlow,
+            dateFilterFlow,
+            sortFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val items = values[0] as List<Annotation>
@@ -87,14 +138,30 @@ class AnnotationsViewModel @Inject constructor(
             val query = values[1] as String
             val filter = values[2] as AnnotationType?
             val undoId = values[4] as String?
+            val colour = values[8] as Int?
+            val dateFilter = values[9] as AnnotationDateFilter
+            val sort = values[10] as AnnotationSort
+            val visible = items.withFacets(
+                colour = colour,
+                dateFilter = dateFilter,
+                sort = sort,
+                now = System.currentTimeMillis(),
+            )
+            // NO_ANNOTATIONS means the book itself has none; everything a
+            // facet could narrow away is "no results" (F9.1 filters).
+            val facetsIdle = query.isBlank() && filter == null &&
+                colour == null && dateFilter == AnnotationDateFilter.ANY
             AnnotationsUiState(
                 query = query,
                 filter = filter,
+                colourFilter = colour,
+                dateFilter = dateFilter,
+                sort = sort,
                 items = when {
-                    items.isEmpty() && query.isBlank() && filter == null ->
+                    visible.isEmpty() && items.isEmpty() && facetsIdle ->
                         ResultState.Empty(EmptyReason.NO_ANNOTATIONS)
-                    items.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
-                    else -> ResultState.Success(items)
+                    visible.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
+                    else -> ResultState.Success(visible)
                 },
                 counts = counts,
                 pendingUndoId = undoId,
@@ -110,6 +177,21 @@ class AnnotationsViewModel @Inject constructor(
 
     fun setFilter(type: AnnotationType?) {
         filterFlow.value = type
+    }
+
+    /** F9.1 colour facet — `null` clears it (any colour). */
+    fun setColourFilter(color: Int?) {
+        colourFlow.value = color
+    }
+
+    /** F9.1 date facet — rolling window; `ANY` clears it. */
+    fun setDateFilter(filter: AnnotationDateFilter) {
+        dateFilterFlow.value = filter
+    }
+
+    /** F9.1 sort — reading order is the spec default, date is opt-in. */
+    fun setSort(sort: AnnotationSort) {
+        sortFlow.value = sort
     }
 
     fun delete(annotation: Annotation) {
@@ -160,8 +242,15 @@ class AnnotationsViewModel @Inject constructor(
             try {
                 val book = bookRepository.get(bookId)
                 // RP-149: the export follows the type tab the user is looking
-                // at instead of silently reverting to every annotation.
-                val items = repository.observe(bookId, filterFlow.value).first()
+                // at instead of silently reverting to every annotation; RP-151
+                // extends that "what you see is what you export" rule to the
+                // colour/date facets (identity when every facet is idle).
+                val items = repository.observe(bookId, filterFlow.value).first().withFacets(
+                    colour = colourFlow.value,
+                    dateFilter = dateFilterFlow.value,
+                    sort = sortFlow.value,
+                    now = System.currentTimeMillis(),
+                )
                 val staged = withContext(Dispatchers.IO) {
                     when (format) {
                         ExportFormat.PDF -> {

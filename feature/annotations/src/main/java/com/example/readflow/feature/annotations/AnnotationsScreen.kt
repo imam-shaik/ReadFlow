@@ -2,6 +2,7 @@ package com.example.readflow.feature.annotations
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,12 +12,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -44,7 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +62,10 @@ import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.components.showUndoSnackbar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import com.example.readflow.feature.annotations.R as AnnotationsR
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -156,6 +167,8 @@ fun AnnotationsScreen(
                 AnnotationType.HIGHLIGHT to stringResource(AnnotationsR.string.annotations_filter_highlight),
                 AnnotationType.UNDERLINE to stringResource(AnnotationsR.string.annotations_filter_underline),
                 AnnotationType.NOTE to stringResource(AnnotationsR.string.annotations_filter_note),
+                AnnotationType.IMAGE to stringResource(AnnotationsR.string.annotations_filter_image),
+                AnnotationType.CROP to stringResource(AnnotationsR.string.annotations_filter_crop),
                 AnnotationType.BOOKMARK to stringResource(AnnotationsR.string.annotations_filter_bookmark),
             )
             LazyRow(
@@ -172,6 +185,90 @@ fun AnnotationsScreen(
                         },
                     )
                 }
+            }
+
+            // F9.1: filter by colour …
+            val colourOptions = listOf<Pair<Int?, String>>(
+                null to stringResource(AnnotationsR.string.annotations_colour_any),
+                COLOUR_YELLOW to stringResource(AnnotationsR.string.annotations_colour_yellow),
+                COLOUR_BLUE to stringResource(AnnotationsR.string.annotations_colour_blue),
+                COLOUR_GREEN to stringResource(AnnotationsR.string.annotations_colour_green),
+                COLOUR_PURPLE to stringResource(AnnotationsR.string.annotations_colour_purple),
+                COLOUR_RED to stringResource(AnnotationsR.string.annotations_colour_red),
+            )
+            LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(colourOptions, key = { it.first?.toString() ?: "ANY_COLOUR" }) { (colour, label) ->
+                    FilterChip(
+                        selected = state.colourFilter == colour,
+                        onClick = { viewModel.setColourFilter(colour) },
+                        label = { Text(label) },
+                        leadingIcon = if (colour == null) null else {{
+                            Box(
+                                modifier = Modifier
+                                    .size(COLOUR_DOT_DP.dp)
+                                    .background(Color(colour), CircleShape),
+                            )
+                        }},
+                    )
+                }
+            }
+
+            // … date … and sort (reading order is the spec default).
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FacetDropdownChip(
+                    currentLabel = stringResource(
+                        when (state.dateFilter) {
+                            AnnotationDateFilter.ANY -> AnnotationsR.string.annotations_date_any
+                            AnnotationDateFilter.LAST_7_DAYS -> AnnotationsR.string.annotations_date_last_7
+                            AnnotationDateFilter.LAST_30_DAYS -> AnnotationsR.string.annotations_date_last_30
+                        },
+                    ),
+                    isSelected = state.dateFilter != AnnotationDateFilter.ANY,
+                    options = buildList {
+                        add(
+                            stringResource(AnnotationsR.string.annotations_date_any) to {
+                                viewModel.setDateFilter(AnnotationDateFilter.ANY)
+                            },
+                        )
+                        add(
+                            stringResource(AnnotationsR.string.annotations_date_last_7) to {
+                                viewModel.setDateFilter(AnnotationDateFilter.LAST_7_DAYS)
+                            },
+                        )
+                        add(
+                            stringResource(AnnotationsR.string.annotations_date_last_30) to {
+                                viewModel.setDateFilter(AnnotationDateFilter.LAST_30_DAYS)
+                            },
+                        )
+                    },
+                )
+                FacetDropdownChip(
+                    currentLabel = stringResource(
+                        when (state.sort) {
+                            AnnotationSort.READING_ORDER -> AnnotationsR.string.annotations_sort_reading_order
+                            AnnotationSort.DATE -> AnnotationsR.string.annotations_sort_date
+                        },
+                    ),
+                    isSelected = state.sort == AnnotationSort.DATE,
+                    options = buildList {
+                        add(
+                            stringResource(AnnotationsR.string.annotations_sort_reading_order) to {
+                                viewModel.setSort(AnnotationSort.READING_ORDER)
+                            },
+                        )
+                        add(
+                            stringResource(AnnotationsR.string.annotations_sort_date) to {
+                                viewModel.setSort(AnnotationSort.DATE)
+                            },
+                        )
+                    },
+                )
             }
 
             when (val items = state.items) {
@@ -274,6 +371,73 @@ private fun ExportMenu(
 /** Issue #9: max preview height for drawing/screenshot cards. */
 private const val CAPTURE_PREVIEW_MAX_DP = 240
 
+/** F9.1: diameter of the colour dot in filter chips and row badges. */
+private const val COLOUR_DOT_DP = 12
+
+/**
+ * F9.2 highlight colours (spec: yellow, blue, green, purple, red) — the same
+ * five the reader's selection toolbar writes into `Annotation.color`, so the
+ * colour facet matches what the reader can actually produce.
+ */
+private val COLOUR_YELLOW = 0xFFFFEB3B.toInt()
+private val COLOUR_BLUE = 0xFF64B5F6.toInt()
+private val COLOUR_GREEN = 0xFF81C784.toInt()
+private val COLOUR_PURPLE = 0xFFBA68C8.toInt()
+private val COLOUR_RED = 0xFFE57373.toInt()
+
+/** TalkBack name for a stored colour, or null for colours outside the palette. */
+private fun colourNameResource(colour: Int): Int? = when (colour) {
+    COLOUR_YELLOW -> AnnotationsR.string.annotations_colour_yellow
+    COLOUR_BLUE -> AnnotationsR.string.annotations_colour_blue
+    COLOUR_GREEN -> AnnotationsR.string.annotations_colour_green
+    COLOUR_PURPLE -> AnnotationsR.string.annotations_colour_purple
+    COLOUR_RED -> AnnotationsR.string.annotations_colour_red
+    else -> null
+}
+
+/** F9.1 row date — locale-aware, no hardcoded pattern (edgecase §124). */
+private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+
+private fun formatAnnotationDate(epochMillis: Long): String =
+    DATE_FORMATTER.format(
+        Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate(),
+    )
+
+/**
+ * F9.1: a chip showing the active facet value that opens its options.
+ * [isSelected] drives Material's checkmark so the chip reads as "menu" when
+ * the facet is idle and "active" once it narrows the list.
+ */
+@Composable
+private fun FacetDropdownChip(
+    currentLabel: String,
+    isSelected: Boolean,
+    options: List<Pair<String, () -> Unit>>,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = isSelected,
+            onClick = { expanded = true },
+            label = { Text(currentLabel) },
+            trailingIcon = {
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (label, pick) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        pick()
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** Named SAF constants (rule 13) — MIME types and suggested export filenames. */
 private const val PDF_MIME = "application/pdf"
 private const val MARKDOWN_MIME = "text/markdown"
@@ -294,11 +458,27 @@ private fun AnnotationRow(
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            // F9.1: colour dot (TalkBack-named) + number badge.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val colour = annotation.color
+                if (colour != null) {
+                    val colourName = colourNameResource(colour)?.let { stringResource(it) }
+                    Box(
+                        modifier = Modifier
+                            .size(COLOUR_DOT_DP.dp)
+                            .background(Color(colour), CircleShape)
+                            .semantics { contentDescription = colourName.orEmpty() },
+                    )
+                }
+                Text(
+                    text = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             annotation.quote?.let { quote ->
                 Text(
                     text = quote,
@@ -325,6 +505,24 @@ private fun AnnotationRow(
                             .heightIn(max = CAPTURE_PREVIEW_MAX_DP.dp),
                     )
                 }
+            }
+            // F9.1 metadata: page/chapter label + date.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                annotation.label?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = formatAnnotationDate(annotation.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text(
                 text = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() },
