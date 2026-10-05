@@ -19,6 +19,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            // RP-175: the HeatMap empty-input test runs the composable under
+            // Robolectric inside testDebugUnitTest, so include the module
+            // resources and the ui-test manifest.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -40,6 +49,12 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
 
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
+    // RP-175: HeatMap is exercised as a composable under Robolectric, which
+    // needs the same ui-test stack the reader module uses.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
+    testImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.test.ext.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

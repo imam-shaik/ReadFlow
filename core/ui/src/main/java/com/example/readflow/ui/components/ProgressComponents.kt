@@ -200,8 +200,9 @@ fun HeatMap(
                 )
             }
         }
-        // rows/columns hint for linters; width is caller-driven via modifier.
-        check(rows >= 1) { "HeatMap requires at least one day" }
+        // RP-175: no `check(rows >= 1)` here — an empty range (new account,
+        // cleared history) is legitimate and the grid simply draws nothing;
+        // gridHeight above already coerces to 0.dp for it.
     }
 }
 
