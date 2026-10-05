@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
@@ -87,6 +88,7 @@ import coil.compose.AsyncImage
 import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
+import com.example.readflow.model.BookStatus
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.LibraryFilter
@@ -280,6 +282,7 @@ fun LibraryScreen(
                             onToggleFavorite = viewModel::toggleFavorite,
                             onDeleteRequest = { book -> deleteDialogFor = book },
                             onOpenDetail = onOpenBookDetail,
+                            onSetStatus = viewModel::setBookStatus,
                         )
                     }
                 }
@@ -542,6 +545,7 @@ private fun BookList(
     onToggleFavorite: (Book) -> Unit,
     onDeleteRequest: (Book) -> Unit,
     onOpenDetail: (String) -> Unit,
+    onSetStatus: (String, BookStatus) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -560,6 +564,7 @@ private fun BookList(
                 onToggleFavorite = { onToggleFavorite(book) },
                 onDeleteRequest = { onDeleteRequest(book) },
                 onOpenDetail = { onOpenDetail(book.id) },
+                onSetStatus = { status -> onSetStatus(book.id, status) },
             )
         }
     }
@@ -605,6 +610,7 @@ private fun BookRow(
     onToggleFavorite: () -> Unit,
     onDeleteRequest: () -> Unit,
     onOpenDetail: () -> Unit,
+    onSetStatus: (BookStatus) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val progressText = progressLabelFor(book)
@@ -723,6 +729,40 @@ private fun BookRow(
                         onClick = {
                             menuOpen = false
                             onToggleFavorite()
+                        },
+                    )
+                    // F6 (RP-130): manual finish / reset — the reader's savePosition
+                    // only ever upgrades, so a manual COMPLETED sticks while a
+                    // manual reset yields to a genuinely completed position.
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (book.status == BookStatus.COMPLETED) {
+                                    stringResource(LibraryR.string.book_action_mark_unread)
+                                } else {
+                                    stringResource(LibraryR.string.book_action_mark_finished)
+                                },
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                if (book.status == BookStatus.COMPLETED) {
+                                    Icons.Default.Refresh
+                                } else {
+                                    Icons.Default.CheckCircle
+                                },
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onSetStatus(
+                                if (book.status == BookStatus.COMPLETED) {
+                                    BookStatus.NOT_STARTED
+                                } else {
+                                    BookStatus.COMPLETED
+                                },
+                            )
                         },
                     )
                     DropdownMenuItem(

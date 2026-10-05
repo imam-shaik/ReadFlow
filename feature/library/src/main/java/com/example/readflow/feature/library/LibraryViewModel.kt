@@ -10,6 +10,7 @@ import com.example.readflow.data.worker.IndexScheduler
 import com.example.readflow.model.AppError
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookFormat
+import com.example.readflow.model.BookStatus
 import com.example.readflow.model.BookCollection
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
@@ -305,6 +306,11 @@ class LibraryViewModel @Inject constructor(
 
     fun toggleFavorite(book: Book) {
         viewModelScope.launch { bookRepository.setFavorite(book.id, !book.favorite) }
+    }
+
+    /** F6 (RP-130): the card menu's manual "mark as finished / unread". */
+    fun setBookStatus(bookId: String, status: BookStatus) {
+        viewModelScope.launch { bookRepository.setStatus(bookId, status) }
     }
 
     /** F2 (Wave C): ask the indexing pass to re-render the cover. */

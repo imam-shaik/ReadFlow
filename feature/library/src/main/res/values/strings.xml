@@ -11,6 +11,8 @@
     <string name="book_action_open">Open</string>
     <string name="book_action_favorite">Favorite</string>
     <string name="book_action_unfavorite">Remove favorite</string>
+    <string name="book_action_mark_finished">Mark as finished</string>
+    <string name="book_action_mark_unread">Mark as unread</string>
     <string name="book_action_delete">Delete from library</string>
     <string name="book_progress_percent">%1$d%%</string>
     <string name="book_not_started">Not started</string>

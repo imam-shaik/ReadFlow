@@ -95,6 +95,15 @@ class BookRepository @Inject constructor(
 
     suspend fun setFavorite(id: String, favorite: Boolean) = bookDao.setFavorite(id, favorite)
 
+    /**
+     * F6 (RP-130): the card menu's manual "mark as finished / unread" — the
+     * one status writer outside the savePosition choke point. savePosition
+     * only ever upgrades to COMPLETED, so a manual COMPLETED sticks; a manual
+     * reset to NOT_STARTED yields to real progress the next time a completed
+     * position is persisted.
+     */
+    suspend fun setStatus(id: String, status: BookStatus) = bookDao.updateStatus(id, status.name)
+
     suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String) =
         bookDao.updateIndex(id, totalPages, totalWords, state)
 

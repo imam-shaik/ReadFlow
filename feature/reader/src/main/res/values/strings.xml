@@ -81,4 +81,6 @@
     <string name="reader_colour_green">Green</string>
     <string name="reader_colour_purple">Purple</string>
     <string name="reader_colour_red">Red</string>
+    <string name="reader_chapter_of">Chapter %1$d of %2$d</string>
+    <string name="reader_chapter_percent">chapter %1$d %%</string>
 </resources>

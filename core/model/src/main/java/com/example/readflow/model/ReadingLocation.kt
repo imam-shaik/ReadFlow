@@ -29,7 +29,8 @@ data class ProgressSnapshot(
     val chapterTitle: String? = null,
     val chapterIndex: Int = 0,
     val chapterCount: Int = 0,
-    val chapterFraction: Float = 0f,
+    /** RP-130 (F6): 0..1 through the current chapter; null = unknown (hide the label). */
+    val chapterFraction: Float? = null,
 ) {
     val pagesLeft: Int get() = (totalPages - currentPage).coerceAtLeast(0)
     val percent: Int get() = (fraction.coerceIn(0f, 1f) * 100).toInt()

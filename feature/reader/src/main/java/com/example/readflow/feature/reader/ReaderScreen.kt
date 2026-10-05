@@ -128,6 +128,7 @@ import androidx.compose.ui.layout.ContentScale
 import com.example.readflow.document.HighlightStyle
 import com.example.readflow.model.InkStroke
 import com.example.readflow.model.NormRect
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ReadingPace
 import com.example.readflow.feature.reader.CaptureMode
 import com.example.readflow.ui.components.EmptyState
@@ -659,6 +660,21 @@ private fun ReadyReader(
         state.estimatedWpm,
     )
     val timeLeftLabel = stringResource(ReaderR.string.reader_time_left, minutesLeft)
+    // RP-130 (F6): "Chapter 4 of 12 · chapter 63 %" leads the status line when
+    // the outline knows the chapter; an unknown fraction omits its segment.
+    val chapterOfLabel = if (progress.chapterCount > 0) {
+        stringResource(
+            ReaderR.string.reader_chapter_of,
+            progress.chapterIndex + 1,
+            progress.chapterCount,
+        )
+    } else {
+        null
+    }
+    val chapterFraction = progress.chapterFraction
+    val chapterPercentLabel = chapterFraction?.let { fraction ->
+        stringResource(ReaderR.string.reader_chapter_percent, ProgressMath.percent(fraction))
+    }
     var goToOpen by remember { mutableStateOf(false) }
 
     val snackbarExportFailed = stringResource(ReaderR.string.reader_export_failed)
@@ -931,11 +947,13 @@ private fun ReadyReader(
                             )
                         }
                         Text(
-                            text = if (progress.pageKnown) {
-                                "$percentLabel · $pagesLeftLabel · $timeLeftLabel"
-                            } else {
-                                "$percentLabel · $timeLeftLabel"
-                            },
+                            text = buildList {
+                                chapterOfLabel?.let { add(it) }
+                                chapterPercentLabel?.let { add(it) }
+                                add(percentLabel)
+                                if (progress.pageKnown) add(pagesLeftLabel)
+                                add(timeLeftLabel)
+                            }.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
                             color = content,
                         )

@@ -22,6 +22,8 @@ import com.example.readflow.document.ReaderFragmentHost
 import com.example.readflow.document.SearchHit
 import com.example.readflow.document.TocItem
 import com.example.readflow.document.chapterLabelFor
+import com.example.readflow.document.chapterProgressOf
+import com.example.readflow.document.firstPositionsByHref
 import com.example.readflow.model.ActiveTimeLedger
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationType
@@ -42,6 +44,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -205,6 +208,15 @@ class ReaderViewModel @Inject constructor(
     private var progressJob: Job? = null
     private var flushJob: Job? = null
     private var lastActivityReportAt: Long = 0L
+
+    /**
+     * RP-130 (F6): first scan position per reflow resource — the chapter starts.
+     * The position list is static once the session is prepared, so the scan
+     * runs once per session (off the main thread), keyed by the position count
+     * it was built from, and every later emission reuses it.
+     */
+    private var reflowBounds: Map<String, Int> = emptyMap()
+    private var reflowBoundsForPositions: Int? = null
 
     /**
      * RP-125 (WS-14.3): the last typography payload handed to the session, so
@@ -1203,6 +1215,9 @@ class ReaderViewModel @Inject constructor(
                     }
                     session?.close()
                     session = s
+                    // RP-130: chapter starts belong to one session's position list.
+                    reflowBounds = emptyMap()
+                    reflowBoundsForPositions = null
                     // D.2: the user's typography rides with the session (reflow engines
                     // apply it at navigation start; other engines ignore it).
                     val openTypography = settings.toTypographyValues()
@@ -1235,26 +1250,39 @@ class ReaderViewModel @Inject constructor(
                                 }
                         }
                     }
-                    progressJob?.cancel()
-                    progressJob = viewModelScope.launch(context = safeHandler) {
-                        s.progress.collect { snapshot ->
-                            val ready = _state.value as? ReaderUiState.Ready
-                            _state.value = ReaderUiState.Ready(
-                                book = ready?.book ?: book,
-                                progress = snapshot,
-                                settings = ready?.settings ?: settings.toSnapshot(),
-                                estimatedWpm = estimatedWpm,
-                            )
-                            // D14: reflow position moves with the scroll, so persist it
-                            // through the same debounce (PDF persists on navigation).
-                            val location = s.currentLocation()
-                            if (location is ReadingLocation.Reflow && location.locatorJson.isNotEmpty()) {
-                                schedulePersist(s, location)
-                            }
-                        }
-                    }
                     // F7: TOC is available as soon as the session is prepared.
                     _toc.value = runCatching { s.toc }.getOrDefault(emptyList())
+                    val publishProgress: suspend (ProgressSnapshot) -> Unit = { snapshot ->
+                        val location = runCatching { s.currentLocation() }.getOrNull()
+                        val bounds = if (location is ReadingLocation.Reflow) {
+                            reflowChapterStarts(s, snapshot.totalPages)
+                        } else {
+                            emptyMap()
+                        }
+                        val chapter = location?.let {
+                            chapterProgressOf(_toc.value, it, snapshot.totalPages, bounds)
+                        }
+                        val ready = _state.value as? ReaderUiState.Ready
+                        _state.value = ReaderUiState.Ready(
+                            book = ready?.book ?: book,
+                            progress = snapshot.copy(
+                                chapterTitle = chapter?.title,
+                                chapterIndex = chapter?.index ?: 0,
+                                chapterCount = chapter?.count ?: 0,
+                                chapterFraction = chapter?.fraction,
+                            ),
+                            settings = ready?.settings ?: settings.toSnapshot(),
+                            estimatedWpm = estimatedWpm,
+                        )
+                        if (location is ReadingLocation.Reflow && location.locatorJson.isNotEmpty()) {
+                            schedulePersist(s, location)
+                        }
+                    }
+                    progressJob?.cancel()
+                    progressJob = viewModelScope.launch(context = safeHandler) {
+                        s.progress.collect { snapshot -> publishProgress(snapshot) }
+                    }
+                    publishProgress(s.progress.value)
                     // F9.2: persisted highlights re-render in the navigator.
                     restoreHighlights(s)
                 },
@@ -1268,6 +1296,27 @@ class ReaderViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    /**
+     * RP-130 (F6): the first position of each reflow resource — the chapter
+     * starts [chapterProgressOf] reads. O(positions) JSON hops, so it runs once
+     * per session off the main thread and is reused by every emission.
+     */
+    private suspend fun reflowChapterStarts(
+        s: DocumentSession,
+        totalPositions: Int,
+    ): Map<String, Int> {
+        if (totalPositions <= 0) return emptyMap()
+        if (reflowBoundsForPositions == totalPositions) return reflowBounds
+        val bounds = withContext(Dispatchers.Default) {
+            firstPositionsByHref(totalPositions) { index ->
+                runCatching { s.locationForPage(index) }.getOrNull()
+            }
+        }
+        reflowBounds = bounds
+        reflowBoundsForPositions = totalPositions
+        return bounds
     }
 
     /**
