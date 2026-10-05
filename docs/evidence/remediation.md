@@ -3941,6 +3941,51 @@ runtime at all before this row.
 before this. `combine(emptyList())` may exist elsewhere — worth a sweep
 row if another eternal spinner surfaces.
 
+### RP-147 — annotation undo snackbar window — HIGH — DONE 2026-10-04
+
+**Finding.** `AnnotationsScreen`'s undo `LaunchedEffect` called
+`snackbarHostState.showSnackbar(message, actionLabel)` with **no**
+`duration`. Material 3's default is `SnackbarDuration.Indefinite`, so the
+undo affordance had no window at all (the plan row recorded "4 s"; this
+BOM's default never self-dismisses — either way it is not the spec's
+10 s). Spec §7.1 UndoSnackbar / F9.6 wants the 10-second window that
+`Motion.UNDO_SNACKBAR_MS` (10 000) encodes, which `core:ui`'s
+`showUndoSnackbar` delivers via `SnackbarDuration.Long`.
+
+**Fix.** The `LaunchedEffect` body moved into
+`runUndoSnackbar(host, message, actionLabel, onUndo, onExpire)` in
+`AnnotationsScreen.kt`, which requests the duration through
+`showUndoSnackbar` and routes `ActionPerformed → undoDelete()`,
+otherwise `clearUndo()` — same behaviour, right duration, and the logic
+is now callable from a unit test.
+
+**Test evidence (red first).** New
+`feature/annotations/src/test/.../AnnotationsUndoSnackbarTest.kt` — the
+module's first suite.
+- red: `compileDebugUnitTestKotlin` failed `Unresolved reference
+  'runUndoSnackbar'` (GRADLE_EXIT=1).
+- green: **3 tests / 0 failures** —
+  `theUndoSnackbarRequestsTheTenSecondLongDuration` asserts
+  `visuals.duration == SnackbarDuration.Long` and the undo-vs-expiry
+  routing; `dismissingWithoutTappingUndoExpiresThePendingUndo` asserts
+  the expiry path; `theUntunedMaterialDefaultIsNotTheSpecWindow` pins
+  Material 3's `Indefinite` default so the defect stays documented.
+  (First green attempt failed one test because it asserted `Short` —
+  corrected to the observed `Indefinite`, which is the accurate defect.)
+
+**Commands + results (hash).**
+- red `:feature:annotations:testDebugUnitTest` → EXIT 1 (compile error).
+- green `:feature:annotations:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**; `feature:annotations`
+  **3/0**.
+- Commit `a2d8074`.
+
+**Known gaps.** The snackbar's *rendered* lifetime inside the composition
+isn't asserted (that needs a Robolectric compose test); the test pins the
+`duration` the composition receives, which is what `SnackbarHost` converts
+into the 10 s delay. The row's "4 s" measurement didn't reproduce — the
+default here is `Indefinite`; recorded honestly above.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
