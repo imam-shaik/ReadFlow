@@ -159,7 +159,9 @@ class AnnotationsViewModel @Inject constructor(
             exportFailed.value = false
             try {
                 val book = bookRepository.get(bookId)
-                val items = repository.observe(bookId, null).first()
+                // RP-149: the export follows the type tab the user is looking
+                // at instead of silently reverting to every annotation.
+                val items = repository.observe(bookId, filterFlow.value).first()
                 val staged = withContext(Dispatchers.IO) {
                     when (format) {
                         ExportFormat.PDF -> {
