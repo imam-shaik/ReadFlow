@@ -218,7 +218,7 @@
 | RP-172 | MED | No collection create/rename/delete UI (VM APIs dead) | Build UI | lifecycle test | TODO |
 | RP-173 | MED | Shared `core:ui` components unused; duplicates shipped | Adopt shared; delete dupes | build + previews | TODO |
 | RP-174 | MED | Missing loading states (import/regenerate/export) | States for every async op | UI state tests | TODO |
-| RP-175 | MED | `HeatMap` crashes on empty input | Guard | empty-days test | TODO |
+| RP-175 | MED | `HeatMap` crashes on empty input | Guard | empty-days test | DONE `e5de109` |
 | RP-176 | MED | Enum-derived labels (type/theme/colour) hardcoded | Resources | sweep | TODO |
 | RP-177 | MED | Zero previews in feature modules | `@Preview` for every component | preview compile | TODO |
 | RP-178 | MED Dep 004 | N3 AC hash test absent | Instrumented hash+existence test | `androidTest` | TODO |

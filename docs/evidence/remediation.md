@@ -4095,6 +4095,44 @@ it — the index path is now a pure function of the hash and is pinned
 directly). The cover pipeline's Bitmap/Canvas drawing remains untested on
 the JVM (Robolectric shadows would only prove "doesn't throw").
 
+### RP-175 — `HeatMap` crashes on empty input — MED — DONE 2026-10-04
+
+**Finding.** The heat-map's `DrawScope` ended with
+`check(rows >= 1) { "HeatMap requires at least one day" }` — with an empty
+day list `rows = 0`, so any *drawn* empty map threw
+`IllegalStateException` mid-draw, contradicting its own KDoc ("empty days
+are drawn hollow"). `StatsEngine` guards its own call site, not the
+component, so the crash stayed reachable for any caller that sizes the
+row (an unsized empty grid collapses to 0 px and never draws at all —
+that's why it hid).
+
+**Fix.** The vestigial `check` (its comment even called it a linter hint;
+`rows` was already used for `gridHeight`) is gone; an empty range now
+draws nothing, with `gridHeight` already coercing to `0.dp`.
+
+**Test evidence (red first).** New `core/ui/src/test/.../HeatMapEmptyTest.kt`
+— `core:ui`'s first unit-test suite (the module gained the Robolectric +
+compose ui-test stack: `robolectric`, `test.ext.junit`,
+`compose.ui.test.junit4`, `coroutines.test` + `isIncludeAndroidResources`).
+- red (after two import fixes and sizing the map): `java.lang.IllegalStateException:
+  HeatMap requires at least one day`.
+- The caller-given `Modifier.height(96.dp)` is deliberate — without it the
+  empty grid is 0 px and never draws, which would have been a false green.
+  An earlier attempt red'd on `captureToImage`'s "width and height must
+  be > 0" for the same reason.
+- green: renders, the semantics node exists, `captureToImage` rasterises.
+
+**Commands + results (hash).**
+- red `:core:ui:testDebugUnitTest` → EXIT 1 (`IllegalStateException`).
+- green `:core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  → **BUILD SUCCESSFUL, EXIT 0**; `core:ui` **1/0**.
+- Commit `e5de109`.
+
+**Known gaps.** Only the empty case is covered; populated grids (colour
+scaling, 7-column wrapping) still have no test — the module's previews
+were the previous floor. `StatsEngine`'s own empty-`heatCells` guard from
+the earlier sweep is redundant with this one now but harmless.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
