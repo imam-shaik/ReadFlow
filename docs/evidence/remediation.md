@@ -4025,6 +4025,40 @@ the seed's `a1` also matches "fox" — corrected to 3); the filter-drop red
 itself was real and recorded above. The empty-query path was never broken
 and is covered by the pre-existing `observe` tests.
 
+### RP-149 — annotation export ignores the tab filter — HIGH — DONE 2026-10-04
+
+**Finding.** `AnnotationsViewModel.export()` staged the file from
+`repository.observe(bookId, null)` — the filter chip was consulted for
+browsing (and, after RP-148, for search) but not for export, so a
+Notes-tab export wrote the highlights too.
+
+**Fix.** One line: `repository.observe(bookId, filterFlow.value).first()`.
+With no tab selected the list is unfiltered, which is what spec F9.7's
+"export all annotations" means; with a tab selected the export matches
+what the user is looking at.
+
+**Test evidence (red first).**
+New `feature/annotations/src/test/.../AnnotationsExportFilterTest.kt`
+(2 tests). The SAF copy has no provider under Robolectric, so the test
+asserts on the staged app-private file the export writes before the copy
+— the exact artifact the filter must have shaped:
+- `exportHonoursTheActiveTypeTab` — red
+  `AssertionError: notes are not on the Highlights tab and must not be
+  exported` (the staged JSON held all three annotations), passes now.
+- `exportWithoutATabExportsEverything` — pins the no-tab behaviour.
+
+**Commands + results (hash).**
+- red `:feature:annotations:testDebugUnitTest` → EXIT 1, 2 tests / 1 failed.
+- green `:feature:annotations:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**; `feature:annotations`
+  **7/0**.
+- Commit `5eb3037`.
+
+**Known gaps.** A search *query* still doesn't narrow the export (the row
+asks only for the tab, and F9.7 says "export all annotations"); if the
+owner wants "export exactly what's on screen", that's a new row. The SAF
+copy itself remains untested (no registered provider in unit tests).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
