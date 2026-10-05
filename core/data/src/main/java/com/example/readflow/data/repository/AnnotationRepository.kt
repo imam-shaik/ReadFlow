@@ -32,9 +32,15 @@ class AnnotationRepository @Inject constructor(
     fun observeAllTypes(bookId: String): Flow<List<Annotation>> =
         annotationDao.observeForBook(bookId, null).map { list -> list.withNumbers() }
 
-    fun search(bookId: String, query: String): Flow<List<Annotation>> =
+    /**
+     * RP-148: a search is also scoped by the selected type — the ViewModel's
+     * chip used to vanish the moment a query was typed. Numbers stay the
+     * global sequence (computed before the filters, like [observe]).
+     */
+    fun search(bookId: String, query: String, type: AnnotationType? = null): Flow<List<Annotation>> =
         annotationDao.observeForBook(bookId, null).map { list ->
-            list.withNumbers().filter { it.matches(query) }
+            val hits = list.withNumbers().filter { it.matches(query) }
+            if (type == null) hits else hits.filter { it.type == type }
         }
 
     fun observeCounts(bookId: String): Flow<Map<AnnotationType, Int>> =

@@ -63,8 +63,10 @@ class AnnotationsViewModel @Inject constructor(
 
     private val itemsFlow = combine(queryFlow, filterFlow) { query, filter -> query to filter }
         .flatMapLatest { (query, filter) ->
+            // RP-148: the selected type must survive typing a query, so the
+            // search branch receives the filter too.
             if (query.isBlank()) repository.observe(bookId, filter)
-            else repository.search(bookId, query)
+            else repository.search(bookId, query, filter)
         }
 
     val uiState: StateFlow<AnnotationsUiState> =

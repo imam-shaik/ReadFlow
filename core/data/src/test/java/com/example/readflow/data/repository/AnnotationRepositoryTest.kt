@@ -109,6 +109,27 @@ class AnnotationRepositoryTest {
     }
 
     @Test
+    fun search_combinedWithTheTypeFilter_narrowsToThatType() = runTest {
+        seedThreeMixed()
+
+        // No filter: both types that mention "fox" (the pre-RP-148 behaviour
+        // the ViewModel kept even when a chip was selected).
+        val unfiltered = repository.search("b1", "fox").first()
+        assertEquals(listOf("a2", "a3"), unfiltered.map { it.id })
+
+        val highlights = repository.search("b1", "fox", AnnotationType.HIGHLIGHT).first()
+        assertEquals(listOf("a2"), highlights.map { it.id })
+
+        val notes = repository.search("b1", "fox", AnnotationType.NOTE).first()
+        assertEquals(listOf("a3"), notes.map { it.id })
+
+        // A query whose only hit is of the other type yields nothing, not
+        // "everything the query matched".
+        val noHits = repository.search("b1", "quick", AnnotationType.NOTE).first()
+        assertEquals(emptyList<String>(), noHits.map { it.id })
+    }
+
+    @Test
     fun get_returnsGlobalNumber_neverZero() = runTest {
         seedThreeMixed()
 

@@ -17,6 +17,15 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests {
+            // RP-148: the search/filter ViewModel test runs the real
+            // repository stack on Robolectric Room, so include the module
+            // resources in unit tests.
+            isIncludeAndroidResources = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -41,4 +50,11 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // RP-148: query+type-filter tests run the real AnnotationRepository and
+    // BookRepository on Robolectric Room (same stack as reader/library).
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.room.ktx)
+    testImplementation(libs.core.testing)
 }
