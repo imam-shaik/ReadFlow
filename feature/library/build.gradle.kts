@@ -17,6 +17,14 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests {
+            // RP-145: the BookDetail VM test runs the real repository stack on
+            // Robolectric Room, so the module's resources must be included.
+            isIncludeAndroidResources = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -41,4 +49,12 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // RP-145: BookDetailViewModel must emit with zero collections; the test
+    // needs the real BookRepository on Robolectric Room (same stack the
+    // reader and speed-read suites use) plus the Room/Android test runtime.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.test.ext.junit)
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.room.ktx)
+    testImplementation(libs.core.testing)
 }

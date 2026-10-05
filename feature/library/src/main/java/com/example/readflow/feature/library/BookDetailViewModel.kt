@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -49,13 +50,26 @@ class BookDetailViewModel @Inject constructor(
     private val removed = MutableStateFlow(false)
     private val undoable = MutableStateFlow(false)
 
-    /** Per-collection membership flows, flat-mapped into one list flow. */
+    /**
+     * Per-collection membership flows, flat-mapped into one list flow.
+     *
+     * RP-145: `combine(List<Flow>)` over an **empty** list never emits, which
+     * stalled the whole `uiState` combine and left the detail route spinning
+     * forever for a user with no collections. Zero collections short-circuit
+     * to an empty membership list instead.
+     */
     private val membershipsFlow: kotlinx.coroutines.flow.Flow<List<Pair<String, Boolean>>> =
         bookRepository.observeCollections()
             .map { collections -> collections.map { it.id } }
             .map { ids ->
-                combine(ids.map { id -> bookRepository.observeBookIdsOfCollection(id).map { members -> id to (bookId in members) } }) {
-                    it.toList()
+                val perCollection = ids.map { id ->
+                    bookRepository.observeBookIdsOfCollection(id)
+                        .map { members -> id to (bookId in members) }
+                }
+                if (perCollection.isEmpty()) {
+                    flowOf(emptyList())
+                } else {
+                    combine(perCollection) { it.toList() }
                 }
             }
             .flatMapLatest { it }
