@@ -1,5 +1,7 @@
 package com.example.readflow.model
 
+import java.text.Collator
+
 /**
  * Library sort / filter selection (spec F1.4) — pure Kotlin, test-first.
  * The ViewModel applies [appliedTo] to the Room-observed list so UI never
@@ -40,12 +42,18 @@ object LibraryFilter {
                 query.isNotBlank() || collectionId != null
     }
 
-    /** Compare key for [Sort] — all keys are total, stable and locale-safe. */
-    private fun sortKey(sort: Sort): (Book) -> Comparable<*> = when (sort) {
+    /**
+     * Compare key for [Sort] — all keys are total and stable. Text keys
+     * (RP-169) are [Collator] collation keys: accented letters collate with
+     * their base letter in the current locale instead of sorting after `z`
+     * the way raw `lowercase()` codepoints did. [Collator] is not
+     * thread-safe — every caller creates its own instance and passes it in.
+     */
+    private fun sortKey(sort: Sort, collator: Collator): (Book) -> Comparable<*> = when (sort) {
         Sort.RECENT -> { b -> b.lastOpenedAt ?: Long.MIN_VALUE }
         Sort.ADDED -> { b -> b.importedAt }
-        Sort.TITLE -> { b -> b.title.lowercase() }
-        Sort.AUTHOR -> { b -> (b.author ?: "").lowercase() }
+        Sort.TITLE -> { b -> collator.getCollationKey(b.title) }
+        Sort.AUTHOR -> { b -> collator.getCollationKey(b.author ?: "") }
         Sort.PROGRESS -> { b -> b.progress.fraction }
     }
 
@@ -83,13 +91,16 @@ object LibraryFilter {
                 book.id in collectionMemberIds
             statusOk && formatOk && collectionOk
         }
-        val key = sortKey(selection.sort)
+        // RP-169: one locale-aware collator per application — primary keys
+        // and the title tie-break must agree on the same collation.
+        val collator = Collator.getInstance()
+        val key = sortKey(selection.sort, collator)
         val base = if (selection.sort in descendingSorts) {
             compareByDescending(key)
         } else {
             compareBy(key)
         }
-        return filtered.sortedWith(base.thenBy { it.title.lowercase() })
+        return filtered.sortedWith(base.thenBy(collator) { it.title })
     }
 
     /**
@@ -101,14 +112,17 @@ object LibraryFilter {
      */
     const val CONTINUE_READING_LIMIT = 5
 
-    fun continueReading(books: List<Book>): List<Book> =
-        books
+    fun continueReading(books: List<Book>): List<Book> {
+        // RP-169: ties use the same locale-aware collation as appliedTo.
+        val collator = Collator.getInstance()
+        return books
             .filter { it.status == BookStatus.READING }
             .sortedWith(
                 compareByDescending<Book> { it.lastOpenedAt ?: Long.MIN_VALUE }
-                    .thenBy { it.title.lowercase() },
+                    .thenBy(collator) { it.title },
             )
             .take(CONTINUE_READING_LIMIT)
+    }
 
     /** Toggles a book in the multi-select set (F1.4); select-none clears all. */
     fun toggled(selected: Set<String>, bookId: String?): Set<String> {

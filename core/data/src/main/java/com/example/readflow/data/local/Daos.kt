@@ -26,10 +26,15 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE deletedAt IS NULL ORDER BY lastOpenedAt DESC, importedAt DESC")
     fun observeAll(): Flow<List<BookEntity>>
 
-    /** Search covers live books only. */
+    /**
+     * Search covers live books only. RP-169: `LOCALIZED` is Android's
+     * locale-aware collation (accents sort with their base letter), matching
+     * the Kotlin-side `Collator` in `LibraryFilter` — ASCII `NOCASE` put
+     * "Á…" after "Z…".
+     */
     @Query(
         "SELECT * FROM books WHERE deletedAt IS NULL AND (title LIKE '%' || :query || '%' " +
-            "OR IFNULL(author, '') LIKE '%' || :query || '%') ORDER BY title COLLATE NOCASE",
+            "OR IFNULL(author, '') LIKE '%' || :query || '%') ORDER BY title COLLATE LOCALIZED",
     )
     fun search(query: String): Flow<List<BookEntity>>
 
@@ -334,7 +339,8 @@ interface DailyStatDao {
  */
 @Dao
 abstract class CollectionDao {
-    @Query("SELECT * FROM collections ORDER BY sortKey, name")
+    // RP-169: the name tie-break uses the locale-aware collation too.
+    @Query("SELECT * FROM collections ORDER BY sortKey, name COLLATE LOCALIZED")
     abstract fun observeAll(): Flow<List<CollectionEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)

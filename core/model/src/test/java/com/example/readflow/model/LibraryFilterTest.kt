@@ -226,4 +226,45 @@ class LibraryFilterTest {
             LibraryFilter.continueReading(books).size,
         )
     }
+
+    // ---- RP-169: locale-aware ordering -------------------------------------
+
+    @Test
+    fun `title sort is accent aware - accented letters collate with their base letter`() {
+        val books = listOf(book("z", "Zulu"), book("a", "Áztex"), book("p", "Apple"))
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.TITLE))
+        // "Áztex" must sit inside the A block (Apple < Áztex at primary
+        // level: p < z), not after "Zulu" where raw codepoints put it.
+        assertEquals(listOf("Apple", "Áztex", "Zulu"), sorted.map { it.title })
+    }
+
+    @Test
+    fun `author sort is accent aware`() {
+        val books = listOf(
+            book("z", "One", author = "Zimmer"),
+            book("o", "Two", author = "Olsen"),
+            book("o2", "Three", author = "Öberg"),
+        )
+        val sorted = LibraryFilter.appliedTo(books, LibraryFilter.Selection(sort = LibraryFilter.Sort.AUTHOR))
+        assertEquals(listOf("Öberg", "Olsen", "Zimmer"), sorted.map { it.author })
+    }
+
+    @Test
+    fun `title tie breaks and continue reading ties are accent aware`() {
+        val tied = listOf(
+            book("z", "Zulu", lastOpenedAt = 5L),
+            book("a", "Áztex", lastOpenedAt = 5L),
+        )
+        val sorted = LibraryFilter.appliedTo(tied, LibraryFilter.Selection(sort = LibraryFilter.Sort.RECENT))
+        assertEquals(listOf("Áztex", "Zulu"), sorted.map { it.title })
+
+        val reading = listOf(
+            book("z", "Zulu", status = BookStatus.READING, lastOpenedAt = 5L),
+            book("a", "Áztex", status = BookStatus.READING, lastOpenedAt = 5L),
+        )
+        assertEquals(
+            listOf("Áztex", "Zulu"),
+            LibraryFilter.continueReading(reading).map { it.title },
+        )
+    }
 }

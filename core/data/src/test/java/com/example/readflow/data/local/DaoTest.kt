@@ -457,4 +457,22 @@ class DaoTest {
         assertEquals(7, rows[0].currentPage)
         assertEquals(0.25f, rows[0].fraction, 0f)
     }
+
+    // ---- RP-169: locale-aware SQL ordering ---------------------------------
+
+    @Test
+    fun search_orders_titles_with_the_localized_collation() = runTest {
+        db.bookDao().insert(book("b1", "Zulu"))
+        db.bookDao().insert(book("b2", "Áztex"))
+        val hits = db.bookDao().search("z").first()
+        assertEquals(listOf("Áztex", "Zulu"), hits.map { it.title })
+    }
+
+    @Test
+    fun collection_names_tie_break_with_the_localized_collation() = runTest {
+        db.collectionDao().insert(CollectionEntity(id = "c1", name = "Zulu club", createdAt = 1L, sortKey = 0))
+        db.collectionDao().insert(CollectionEntity(id = "c2", name = "Áztex club", createdAt = 2L, sortKey = 0))
+        val names = db.collectionDao().observeAll().first().map { it.name }
+        assertEquals(listOf("Áztex club", "Zulu club"), names)
+    }
 }
