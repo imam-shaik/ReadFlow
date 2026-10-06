@@ -203,7 +203,7 @@
 | RP-157 | HIGH | F9.3 draft loss (remember, close-before-write, no retry, no `update()`) | `rememberSaveable` + autosave + save-then-close + Retry + `update()` | rotation + failure tests | TODO |
 | RP-158 | HIGH | Library DB errors swallowed as "No books yet" | `.catch { emit(Error) }` + retry | DB-failure test | TODO |
 | RP-159 | HIGH | Cover regenerate deletes old cover first | Render-then-swap | failure keeps old test | TODO |
-| RP-160 | HIGH | Rapid deletes clobber single-slot undo | Multi-slot/keyed undo | two-delete test | TODO |
+| RP-160 | HIGH | Rapid deletes clobber single-slot undo | Multi-slot/keyed undo | two-delete test | DONE `3ada2ef` |
 | RP-161 | HIGH | Missing book id = endless spinner | Sealed not-found state | bad-id test | DONE `4c2925f` |
 | RP-162 | HIGH | `GeneratedCover` `hashCode().absoluteValue` overflow | `floorMod` + contrast tests | `Int.MIN_VALUE` test | DONE `30f24c4` |
 | RP-163 | MED | Cover PNG 480×720 q90 ≠ WebP ~360×540 q80 | Spec format | file test | TODO |

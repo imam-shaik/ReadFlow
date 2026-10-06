@@ -4418,6 +4418,62 @@ if kept). The section reads the facet-applied list, so a status filter of
 FINISHED empties it — deliberate (facet consistency) but untested against
 product intent.
 
+### RP-160 — rapid deletes clobber single-slot undo — DONE 2026-10-06
+
+**Finding.** `pendingUndo` was a single `UndoableRemoval?` slot and the
+snackbar `LaunchedEffect` keyed on the boolean `undoPending`, which never
+toggles while a window is open. Two deletes inside one window therefore
+failed three ways: (1) the second `deleteBook` **overwrote** the first
+removal — the snackbar's Undo restored only the second book and the
+first deletion became unrecoverable (it had already been soft-deleted);
+(2) the running snackbar kept showing the first window's remaining time,
+so the second removal had no real window of its own; (3) when that first
+snackbar expired, `consumeUndo()` cleared whatever was in the slot —
+including a removal that had joined late, finalising it early.
+
+**Fix (interpretation of "multi-slot/keyed").** The UI has exactly one
+undo snackbar (F1.6, RP-147), so the slots are keyed *inside* one window
+rather than surfaced as multiple snackbars: `UndoableRemoval` gains a
+`revision`, `deleteBook`/`deleteSelection` **join** the open window via
+atomic `StateFlow.update` (union of bookIds, distinct, `revision + 1` —
+safe under concurrent deletes, unlike read-modify-write assignment), the
+uiState exposes `undoRevision` **derived from the same `values[7]` flow**
+(no 11th combine flow — the index-rebase footgun `1c65065` shipped with
+is explicitly avoided), the screen keys `LaunchedEffect` on
+`undoRevision` (a new removal restarts the snackbar; a cancelled
+`showSnackbar` never runs its result handlers) and
+`consumeUndo(expectedRevision)` only finalises the revision it actually
+displayed, so an expiring window can never swallow a racing newer one.
+`deleteNotes` on the merged slot is informational — each book's purge
+fate is persisted on its row at soft-delete time (`purgeNotes`, read by
+`BookPurgeWorker`).
+
+**Test evidence (red first).** New `LibraryUndoTest` (VM-level, own
+harness): seeds a/b/c → delete a → await gone + revision bump → delete b
+→ await gone + revision bump → `undoRemoval()` → await **both** a and b
+back in the Success list.
+- red: `Unresolved reference 'undoRevision'` ×3 (`rp160-red.txt`, EXIT
+  1);
+- green: library **7/0** (`rp160-green2.txt`).
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1 (`rp160-red.txt`).
+- green `:feature:library:testDebugUnitTest` → BUILD SUCCESSFUL, 7/0
+  (`rp160-green2.txt`); first attempt failed on two orphan braces left
+  by my own snackbar-block edit (syntax errors at LibraryScreen.kt:188,
+  caught immediately, removed).
+- gates `:app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL, EXIT 0
+  (`rp160-gates.txt`).
+- Commit `3ada2ef`.
+
+**Known gaps.** Snackbar presentation across process death is unchanged
+(pre-existing; the window lives in memory only — a `rememberSaveable` /
+SavedStateHandle pass belongs to RP-131's chrome-state work). A removal
+racing an *expiry* at the exact instant of the update is handled by the
+keyed consume, but the union-restore itself is not mutex-guarded against
+a concurrent `undoRemoval()` — both paths clear via the same slot, so
+the loser simply no-ops (verified by construction, not tested).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
