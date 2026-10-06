@@ -4999,6 +4999,71 @@ grows the filter row from 32 dp to 48 dp tall — intended (that *is* the
 target), and pill-to-pill gaps can widen by a few dp where a pill is
 narrower than its container.
 
+### RP-168 — ProgressMath/date in composition; no search debounce — DONE 2026-10-06
+
+**Finding.** The labels computed their numbers in composition:
+`progressLabelFor` ran `ProgressMath.pagesLeft/percent/wordsLeft/
+timeLeftMinutes` on every recomposition of every row/grid/continue card,
+and `dateAddedLabel` called `DATE_FORMATTER` per card per frame. The
+search field passed `viewModel::setQuery` straight to `onValueChange`, so
+each keystroke hit the repository's SQL LIKE with no debounce.
+
+**Fix.**
+- `BookCardMeta` (LibraryViewModel.kt): `dateLabel`, `percent`,
+  `pagesLeft`, `minutesLeft` via `of(book)` (ProgressMath + the shared
+  package `DATE_FORMATTER`). `cardMetaFor(books)` is identity-cached —
+  recomputed only when the book-list instance changes — and feeds the new
+  `LibraryUiState.cardMeta: Map<String, BookCardMeta>` (appended with a
+  default, indices untouched). Rows get the map through
+  `ContinueReadingSection`/`BookList`/`BookGrid`, look up
+  `cardMeta[book.id] ?: BookCardMeta.of(book)` (cold-path fallback), and
+  `progressLabelFor(book, meta)` keeps only resource assembly/branching;
+  `meta.dateLabel` replaced both `dateAddedLabel` call sites (fun deleted,
+  `DATE_FORMATTER` stays for BookDetail).
+- Search field: `rememberSaveable(state.query)` local input keeps the field
+  per-keystroke; `LaunchedEffect` runs `delay(SEARCH_DEBOUNCE_MS = 300L)`
+  before `setQuery`. External resets re-key the state; the clear icon now
+  clears input **and** query together so a pending debounce cannot
+  re-apply the old text.
+- Debounce deliberately in the UI layer: the VM's `viewModelScope` runs on
+  the Robolectric test `UnconfinedTestDispatcher` (frozen virtual clock), so
+  a VM-side `delay` would never fire inside the suite's
+  `runBlocking { withTimeout }` waits and would break the direct-`setQuery`
+  contracts pinned by `LibraryZeroResultsTrapTest` and `LibraryDbFailureTest`
+  (third test in the new file pins "direct setQuery is immediate").
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryPerfDebounceTest.kt` (Robolectric 34,
+v2 `createComposeRule`, real Room + real `LibraryViewModel`):
+- red: `.\gradlew.bat :feature:library:testDebugUnitTest --tests
+  '*LibraryPerfDebounceTest*'` → EXIT 1, compile red (rp168-red.txt):
+  unresolved `cardMeta`, `percent`, `pagesLeft`, `minutesLeft`,
+  `dateLabel`, `SEARCH_DEBOUNCE_MS`.
+- green: 3/3 (rp168-green2.txt — after `associateWith` →
+  `associate { it.id to BookCardMeta.of(it) }` type fix): meta values for
+  the 107/254 seed (percent 42, pagesLeft 147, minutesLeft 0, date ==
+  `DATE_FORMATTER.format(importedAt)`); `assertSame` map instance across an
+  unrelated `setSort` emission (cache proof); clock-controlled typing
+  (field shows "Beta" at +16 ms, both books still listed, +300 ms and one
+  more frame → filtered); direct `setQuery` applies immediately both ways.
+- gates: `.\gradlew.bat :feature:library:testDebugUnitTest
+  :core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  EXIT 0, BUILD SUCCESSFUL in 2m08s (rp168-gates.txt) — library suite
+  **24 tests / 11 files, 0 failures** (all prior suites incl.
+  `LibraryZeroResultsTrapTest`, `LibraryDbFailureTest`,
+  `LibraryCardProgressTest`, `LibraryTouchTargetTest` still green), core:ui
+  suite, assemble, lint.
+- Code commit `d5907f5`.
+
+**Known gaps.** The debounce lives in the composable by design (reasoning
+above) — any *future* second entry point calling `setQuery` would need its
+own debounce (none exists today; the empty-state clear button goes through
+`clearSearchAndFilters` → `setQuery("")`, which re-keys the field). A
+rotation within the 300 ms pending window re-runs the debounce after
+restore — the input is reapplied, not lost. The trailing clear icon keeps
+its pre-existing `contentDescription = null`; that belongs to the a11y
+sweep rows, not this perf row.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
