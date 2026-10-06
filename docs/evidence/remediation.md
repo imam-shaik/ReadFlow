@@ -6659,3 +6659,25 @@ open blocker.
 - One rerun aborted on the shared `core:model` classes.jar lock (sibling session building); `--stop` + retry - environment, not code.
 
 **Known gaps:** the engine-side cost when a navigator is already attached (reflow's `HighlightBuffer.put` re-declares the whole group per mark - O(n^2) serialisation at n=1 000) lives in `document/reflow`, which is off-limits for this wave; a batch decoration API there is a candidate for a future ADR if 1 000-mark EPUB books show measurable reopen lag (PDF's `applyHighlight` is a no-op, so the reader-layer batching is the dominant lever for PDF). The 30 s budget is a gross-regression guard, not a CI micro-benchmark.
+
+---
+## RP-135 - immersive mode + cutout insets missing (F7)
+
+**Status:** Done (2026-10-06) with on-device manual checklist pending (row allows "manual + insets").
+
+**Finding:** The reader never touched the system-bar controller: no immersive reading at all (F7: "system bars hidden, transient on swipe"), the chrome top bar took only the default `TopAppBarDefaults.windowInsets` (never asserted against the landscape cutout), and the bottom scrubber column had no `windowInsetsPadding`, so on gesture-nav phones it sat under the gesture handle and in landscape ran into the side cutout - a direct AC miss ("bars respect display cutouts and gesture insets on phones, foldables, tablets").
+
+**Fix:**
+- New `ReaderSystemBars` (feature/reader): a `SystemBarsController` seam over `WindowCompat.getInsetsController`. Two `DisposableEffect`s - one keyed on the controller (restore bars on leaving the reader, never on a chrome toggle, which would flash show+hide), one keyed on `chromeVisible` (exactly one `hideForReading()`/`show()` per toggle). `hideForReading` sets `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` then `hide(systemBars())`, so an edge swipe reveals transient bars over the page (verified against the AndroidX controller reference + immersive docs).
+- `ReaderScreen` drives it: immersive only while `state is Ready && chrome` is away; loading/error keep normal bars; dispose restores them. The initial state (chrome open) shows bars, so entry looks unchanged.
+- Top bar passes `WindowInsets.statusBars.union(WindowInsets.displayCutout)` explicitly (`union`/`displayCutout` verified against the foundation-layout reference).
+- Bottom scrubber column: `.background(bg).windowInsetsPadding(safeDrawing.only(Horizontal + Bottom)).padding(16/8)` - content clears gesture bar and side cutouts while the background keeps bleeding edge-to-edge; padding collapses naturally while immersive (bars hidden <=> chrome away <=> bar absent).
+
+**Commands + results:**
+- `.\gradlew.bat :feature:reader:testDebugUnitTest --tests '*ReaderSystemBarsTest*'` -> BUILD SUCCESSFUL 2/2 (entry show, toggle hide, toggle show; dispose restores). The first run failed with an extra `show` per toggle - fixed by splitting the restore effect (not re-keying it), then green.
+- Mutation: emptied the restore effect's `onDispose` -> `leavingTheReader_restoresTheSystemBars` FAIL (fresh 10:28:37Z); restore -> green.
+- Consolidated gate `:feature:reader:testDebugUnitTest :feature:reader:lintDebug` -> BUILD SUCCESSFUL, 14 suites / 70 tests / 0 failures / 0 errors; lint 0 errors + the 2 known baseline warnings (`PluralsCandidate`, `UseKtx`).
+
+**Manual checklist (for the evidence of the "manual" verify):** on a gesture-nav phone - open a book, tap centre away -> status+nav bars hide, page fills the screen, edge swipe shows transient bars that auto-hide; tap centre -> bars return with the overlay; landscape with a corner cutout -> title/icons clear the cutout, scrubber labels clear both side cutouts and the gesture pill; back out of the reader -> bars fully visible on the next screen.
+
+**Known gaps:** `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` behavior itself cannot be exercised under Robolectric (the seam test proves the call sequence only); two-pane/cover-cutoff foldables were not exercised. Sibling session's speedread immersive (if any) untouched.
