@@ -61,4 +61,9 @@ dependencies {
     testImplementation(libs.room.runtime)
     testImplementation(libs.room.ktx)
     testImplementation(libs.core.testing)
+    // RP-156: the F9.6 confirm flows (delete-all, attachments prompt) are
+    // dialog tests, so this module needs the compose test rule like the
+    // other feature modules.
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

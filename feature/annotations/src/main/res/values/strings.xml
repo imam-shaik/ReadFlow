@@ -21,6 +21,15 @@
     <string name="annotations_sort_reading_order">Reading order</string>
     <string name="annotations_sort_date">Newest first</string>
     <string name="annotations_delete">Delete annotation</string>
+<string name="annotations_delete_all">Delete all in tab</string>
+<string name="annotations_delete_all_title">Delete all in this tab?</string>
+<string name="annotations_delete_all_body">%1$d annotations will be removed. You can undo for 10 seconds.</string>
+<string name="annotations_delete_all_confirm">Delete all</string>
+<string name="annotations_delete_attachments_title">Delete attachments?</string>
+<string name="annotations_delete_attachments_body">This annotation has a note or image. Delete them along with it? You can undo for 10 seconds.</string>
+<string name="annotations_delete_keep_note">Keep note</string>
+<string name="annotations_delete_cancel">Cancel</string>
+<string name="annotations_deleted_batch">%1$d annotations deleted</string>
     <string name="annotations_undo">Undo</string>
     <string name="annotations_empty_title">No annotations yet</string>
     <string name="annotations_empty_body">Select text while reading to highlight, underline or add a note — each one gets a number.</string>

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -38,10 +39,25 @@ data class AnnotationsUiState(
     val sort: AnnotationSort = AnnotationSort.READING_ORDER,
     val items: ResultState<List<Annotation>> = ResultState.Loading,
     val counts: Map<AnnotationType, Int> = emptyMap(),
-    val pendingUndoId: String? = null,
+    /** F9.6 (RP-156): ids covered by the open undo window (1..n). */
+    val pendingUndoIds: List<String> = emptyList(),
+    /** Keyed undo window: bumped whenever it is (re)opened, so the screen's
+     *  snackbar effect re-fires for a rapid second delete (RP-160 lesson). */
+    val undoRevision: Int = 0,
     val exportInFlight: Boolean = false,
     val exportReady: File? = null,
     val exportFailed: Boolean = false,
+)
+
+/**
+ * F9.6 (RP-156): one undo window covers a batch — a single-row delete, a
+ * "delete all in tab" sweep, and any notes detached by "keep note" (which
+ * the undo must remove again).
+ */
+internal data class UndoBatch(
+    val ids: List<String>,
+    val createdNoteIds: List<String> = emptyList(),
+    val revision: Int = 0,
 )
 
 /** F9.1 sort: reading order (the spec default) or by creation date. */
@@ -104,7 +120,7 @@ class AnnotationsViewModel @Inject constructor(
     private val colourFlow = MutableStateFlow<Int?>(null)
     private val dateFilterFlow = MutableStateFlow(AnnotationDateFilter.ANY)
     private val sortFlow = MutableStateFlow(AnnotationSort.READING_ORDER)
-    private val undoFlow = MutableStateFlow<String?>(null)
+    private val undoFlow = MutableStateFlow<UndoBatch?>(null)
     private val exportInFlight = MutableStateFlow(false)
     private val exportReady = MutableStateFlow<File?>(null)
     private val exportFailed = MutableStateFlow(false)
@@ -137,7 +153,7 @@ class AnnotationsViewModel @Inject constructor(
             val counts = values[3] as Map<AnnotationType, Int>
             val query = values[1] as String
             val filter = values[2] as AnnotationType?
-            val undoId = values[4] as String?
+            val undo = values[4] as UndoBatch?
             val colour = values[8] as Int?
             val dateFilter = values[9] as AnnotationDateFilter
             val sort = values[10] as AnnotationSort
@@ -164,7 +180,8 @@ class AnnotationsViewModel @Inject constructor(
                     else -> ResultState.Success(visible)
                 },
                 counts = counts,
-                pendingUndoId = undoId,
+                pendingUndoIds = undo?.ids.orEmpty(),
+                undoRevision = undo?.revision ?: 0,
                 exportInFlight = values[5] as Boolean,
                 exportReady = values[6] as File?,
                 exportFailed = values[7] as Boolean,
@@ -197,20 +214,92 @@ class AnnotationsViewModel @Inject constructor(
     fun delete(annotation: Annotation) {
         viewModelScope.launch {
             repository.softDelete(annotation.id)
-            undoFlow.value = annotation.id
+            openUndoWindow(listOf(annotation.id))
+        }
+    }
+
+    /**
+     * F9.6 (RP-156) "Keep note": the attachment-bearing row is soft-deleted
+     * but its writing survives as a standalone NOTE pinned at the same place
+     * (F9.3), so deleting a highlight can never silently destroy a note. The
+     * undo window records the detached note too — Undo reverts both sides.
+     */
+    fun deleteKeepingNote(annotation: Annotation) {
+        val note = annotation.noteText
+        val colour = annotation.color
+        viewModelScope.launch {
+            repository.softDelete(annotation.id)
+            val created = if (!note.isNullOrBlank()) {
+                repository.create(
+                    bookId = annotation.bookId,
+                    type = AnnotationType.NOTE,
+                    anchorJson = annotation.anchorJson,
+                    sortKey = annotation.sortKey,
+                    quote = null,
+                    noteText = note,
+                    color = colour,
+                ).id
+            } else {
+                null
+            }
+            openUndoWindow(
+                ids = listOf(annotation.id),
+                createdNoteIds = listOfNotNull(created),
+            )
+        }
+    }
+
+    /**
+     * F9.6 (RP-156) "Delete all in tab": soft-deletes exactly what the user
+     * is looking at (query + type tab + colour/date facets — the same
+     * WYSIWYG rule the export follows) under one batched undo window. The
+     * screen confirms before calling this.
+     */
+    fun deleteAllInCurrentView() {
+        viewModelScope.launch {
+            val query = queryFlow.value
+            val base = if (query.isBlank()) {
+                repository.observe(bookId, filterFlow.value).first()
+            } else {
+                repository.search(bookId, query, filterFlow.value).first()
+            }
+            val visible = base.withFacets(
+                colour = colourFlow.value,
+                dateFilter = dateFilterFlow.value,
+                sort = sortFlow.value,
+                now = System.currentTimeMillis(),
+            )
+            if (visible.isEmpty()) return@launch
+            visible.forEach { repository.softDelete(it.id) }
+            openUndoWindow(visible.map { it.id })
         }
     }
 
     fun undoDelete() {
-        val id = undoFlow.value ?: return
+        val batch = undoFlow.value ?: return
         viewModelScope.launch {
-            repository.undoDelete(id)
+            batch.ids.forEach { repository.undoDelete(it) }
+            // "Keep note" detached a note — Undo removes it again so the
+            // screen is exactly as it was before the delete.
+            batch.createdNoteIds.forEach { repository.softDelete(it) }
             undoFlow.value = null
         }
     }
 
     fun clearUndo() {
         undoFlow.value = null
+    }
+
+    /** Merges into an already-open window (rapid deletes never clobber an
+     *  earlier undo — the RP-160 lesson, keyed by a bumped revision). */
+    private fun openUndoWindow(ids: List<String>, createdNoteIds: List<String> = emptyList()) {
+        undoFlow.update { current ->
+            UndoBatch(
+                ids = (current?.ids.orEmpty() + ids).distinct(),
+                createdNoteIds = (current?.createdNoteIds.orEmpty() + createdNoteIds).distinct(),
+                revision = (current?.revision ?: 0) + 1,
+            )
+        }
     }
 
     /**

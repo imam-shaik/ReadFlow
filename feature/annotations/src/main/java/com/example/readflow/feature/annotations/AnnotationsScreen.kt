@@ -22,8 +22,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -39,16 +41,19 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +83,10 @@ fun AnnotationsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val undoLabel = stringResource(AnnotationsR.string.annotations_undo)
     val deletedMessage = stringResource(AnnotationsR.string.annotations_deleted)
+    val batchDeletedMessage = stringResource(
+        AnnotationsR.string.annotations_deleted_batch,
+        state.pendingUndoIds.size,
+    )
     val savedMessage = stringResource(AnnotationsR.string.annotations_export_done)
     val failedMessage = stringResource(AnnotationsR.string.annotations_export_failed)
 
@@ -109,16 +118,91 @@ fun AnnotationsScreen(
         }
     }
 
-    LaunchedEffect(state.pendingUndoId) {
-        if (state.pendingUndoId != null) {
+    // F9.6 (RP-156): keyed on undoRevision — a rapid second delete re-fires
+    // the effect for the new batch instead of being swallowed (RP-160).
+    LaunchedEffect(state.undoRevision) {
+        if (state.pendingUndoIds.isNotEmpty()) {
             runUndoSnackbar(
                 host = snackbarHostState,
-                message = deletedMessage,
+                message = if (state.pendingUndoIds.size == 1) deletedMessage else batchDeletedMessage,
                 actionLabel = undoLabel,
                 onUndo = viewModel::undoDelete,
                 onExpire = viewModel::clearUndo,
             )
         }
+    }
+
+    val displayedItems = (state.items as? ResultState.Success)?.data.orEmpty()
+
+    // F9.6 (RP-156): both confirmations are dialogs; the triggering id is
+    // rememberSaveable, so a rotation re-shows the open dialog instead of
+    // silently losing it (and with it, the chance to cancel).
+    var confirmDeleteAll by rememberSaveable { mutableStateOf(false) }
+    var promptDeleteId by rememberSaveable { mutableStateOf("") }
+    val promptAnnotation = displayedItems.firstOrNull { it.id == promptDeleteId }
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text(stringResource(AnnotationsR.string.annotations_delete_all_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        AnnotationsR.string.annotations_delete_all_body,
+                        displayedItems.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteAll = false
+                        viewModel.deleteAllInCurrentView()
+                    },
+                ) {
+                    Text(stringResource(AnnotationsR.string.annotations_delete_all_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) {
+                    Text(stringResource(AnnotationsR.string.annotations_delete_cancel))
+                }
+            },
+        )
+    }
+    promptAnnotation?.let { annotation ->
+        AlertDialog(
+            onDismissRequest = { promptDeleteId = "" },
+            title = { Text(stringResource(AnnotationsR.string.annotations_delete_attachments_title)) },
+            text = { Text(stringResource(AnnotationsR.string.annotations_delete_attachments_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        promptDeleteId = ""
+                        viewModel.delete(annotation)
+                    },
+                ) {
+                    Text(stringResource(AnnotationsR.string.annotations_delete_all_confirm))
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (annotation.noteText != null) {
+                        TextButton(
+                            onClick = {
+                                promptDeleteId = ""
+                                viewModel.deleteKeepingNote(annotation)
+                            },
+                        ) {
+                            Text(stringResource(AnnotationsR.string.annotations_delete_keep_note))
+                        }
+                    }
+                    TextButton(onClick = { promptDeleteId = "" }) {
+                        Text(stringResource(AnnotationsR.string.annotations_delete_cancel))
+                    }
+                }
+            },
+        )
     }
 
     Scaffold(
@@ -142,6 +226,18 @@ fun AnnotationsScreen(
                         onJson = { jsonLauncher.launch(JSON_SUGGESTED_NAME) },
                         onHtml = { htmlLauncher.launch(HTML_SUGGESTED_NAME) },
                     )
+                    // F9.6 (RP-156): "Delete all in tab" — always behind an
+                    // explicit confirmation, disabled when nothing is shown.
+                    IconButton(
+                        onClick = { confirmDeleteAll = true },
+                        enabled = displayedItems.isNotEmpty(),
+                        modifier = Modifier.testTag(ANNOTATION_DELETE_ALL_TAG),
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteSweep,
+                            contentDescription = stringResource(AnnotationsR.string.annotations_delete_all),
+                        )
+                    }
                 },
             )
         },
@@ -286,7 +382,16 @@ fun AnnotationsScreen(
                     items(items.data, key = { it.id }) { annotation ->
                         AnnotationRow(
                             annotation = annotation,
-                            onDelete = { viewModel.delete(annotation) },
+                            onDelete = {
+                                // F9.6 (RP-156): a row carrying a note/image
+                                // confirms first; plain rows delete directly
+                                // into the undo snackbar like before.
+                                if (annotation.noteText != null || annotation.mediaPath != null) {
+                                    promptDeleteId = annotation.id
+                                } else {
+                                    viewModel.delete(annotation)
+                                }
+                            },
                         )
                     }
                 }
@@ -532,6 +637,7 @@ private fun AnnotationRow(
         }
         AssistChip(
             onClick = onDelete,
+            modifier = Modifier.testTag("${ANNOTATION_DELETE_TAG_PREFIX}${annotation.id}"),
             label = { Text(stringResource(AnnotationsR.string.annotations_delete)) },
             leadingIcon = {
                 Icon(
@@ -562,3 +668,7 @@ internal suspend fun runUndoSnackbar(
     val result = host.showUndoSnackbar(message = message, actionLabel = actionLabel)
     if (result == SnackbarResult.ActionPerformed) onUndo() else onExpire()
 }
+
+/** RP-156 (spec F9.6) test hooks: per-row delete chip + the sweep action. */
+internal const val ANNOTATION_DELETE_TAG_PREFIX = "annotation_delete_"
+internal const val ANNOTATION_DELETE_ALL_TAG = "annotation_delete_all"
