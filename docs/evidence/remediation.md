@@ -4946,6 +4946,59 @@ Pre-existing compiler warnings in LibraryScreen (deprecated
 `Icons.Filled.ViewList/Sort/PlaylistAdd`, `File(book.coverPath)` smart-cast
 interop) go back to rp146 logs and were not introduced here.
 
+### RP-167 — Touch targets 20 dp / 32 dp chip — DONE 2026-10-06
+
+**Finding.** N7 / Design §108: "≥48 dp touch targets (24 dp visual icon in
+a 48 dp container)". The favourite toggle was a bare `Icon .size(20.dp)
+.clickable` (20 dp target) and the Material 3 `FilterChip`s in `FilterRow`
+are 32 dp tall — both under the floor.
+
+**Fix.** Same container pattern as the existing `core:ui` `ColourPicker`
+(48 dp `Box` + `clickable` + `semantics { contentDescription … }`, visual
+inside):
+- **Favourite:** 20 dp heart (visual unchanged) inside a
+  `TOUCH_TARGET_MIN_DP = 48` Box that carries the click and the
+  `book_action_unfavorite` contentDescription; the Icon itself is now
+  decorative (`contentDescription = null`) so the control announces once.
+- **Chips:** new `FilterChip48` wrapper — the container has
+  `defaultMinSize(48 × 48)` (named `TOUCH_TARGET_MIN_DP`), the click and
+  `contentDescription = label` + `selected` state; the inner M3 chip keeps
+  its 32 dp pill and its own `onClick` (taps inside the pill hit the chip,
+  taps in the container margins hit the container — same action), and
+  `clearAndSetSemantics {}` hides the duplicate so TalkBack sees one
+  labelled button. Status chips and active-format chips both go through it;
+  `FORMAT_FILTER_CHIP_TAG_PREFIX` moved to the container (still one node
+  with tag + click).
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryTouchTargetTest.kt` (Robolectric 34,
+v2 `createComposeRule`, real Room + `LibraryViewModel` harness; the format
+chip case activates the facet first via `toggleFormatFilter(PDF)` because
+format chips only render for active facets — RP-153):
+- red: `.\gradlew.bat :feature:library:testDebugUnitTest --tests
+  '*LibraryTouchTargetTest*'` → EXIT 1, `3 tests completed, 3 failed`
+  (rp167-red.txt): favourite `assertHeightIsAtLeast(48.dp)` failed on the
+  20 dp node; status chip had no `contentDescription` node at all; format
+  chip measured 32 dp.
+- green: 3/3 (rp167-green2.txt — after hoisting a `stringResource` out of
+  the non-composable `semantics {}` lambda and activating the facet):
+  favourite, status chip and format chip all ≥48 dp in both dimensions.
+- gates: `.\gradlew.bat :feature:library:testDebugUnitTest
+  :core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  EXIT 0, BUILD SUCCESSFUL in 2m06s (rp167-gates.txt) — full library suite
+  (21 tests incl. the 3 new; notably `LibraryZeroResultsTrapTest` still
+  finds and clicks the format-chip tag and `LibrarySelectionBulkTest`
+  still finds/clicks the favourite label), full core:ui suite, assemble,
+  lint.
+- Code commit `25e9733`.
+
+**Known gaps.** FilterChips in `feature:annotations` and `feature:goals`
+are still 32 dp — they belong to their own feature's audit rows, not this
+library batch (the row finding is the library screen). The chip container
+grows the filter row from 32 dp to 48 dp tall — intended (that *is* the
+target), and pill-to-pill gaps can widen by a few dp where a pill is
+narrower than its container.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 

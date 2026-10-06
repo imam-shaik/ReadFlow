@@ -210,7 +210,7 @@
 | RP-164 | MED | No shimmer/skeleton (F1.5/F2) | Implement | preview + UI test | DONE `f2cdeae` |
 | RP-165 | MED | No progress bar on cards (F1.5) | Wire `ProgressBarWithLabel` | card test | DONE `6f2b833` |
 | RP-166 | MED | Cover `contentDescription=null` | "Cover of {title}" + row semantics | a11y test | DONE `e56b53e` |
-| RP-167 | MED | Touch targets 20 dp / 32 dp chip | 48 dp containers | size test | TODO |
+| RP-167 | MED | Touch targets 20 dp / 32 dp chip | 48 dp containers | size test | DONE `25e9733` |
 | RP-168 | MED | ProgressMath/date in composition; no search debounce | Move to VM; 300 ms debounce | perf + debounce | TODO |
 | RP-169 | MED | Sort not locale-aware | `Collator` + SQL aware | accent-sort test | TODO |
 | RP-170 | MED | Empty reason wrong under collection filter | Honour `collectionFilterId` | collection-empty test | TODO |
