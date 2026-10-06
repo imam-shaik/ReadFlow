@@ -323,10 +323,25 @@ fun LibraryScreen(
                     )
                 }
 
+                // RP-158: a failed query gets its own branch — title, body and
+                // (when retryable) a Retry that re-subscribes the query.
+                is ResultState.Error -> EmptyState(
+                    title = stringResource(LibraryR.string.library_error_title),
+                    description = stringResource(LibraryR.string.library_load_failed_body),
+                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    modifier = Modifier.fillMaxSize(),
+                    action = {
+                        if (books.retryable) {
+                            TextButton(onClick = viewModel::retryLoad) {
+                                Text(stringResource(LibraryR.string.library_retry))
+                            }
+                        }
+                    },
+                )
+
                 else -> EmptyState(
                     title = stringResource(LibraryR.string.library_error_title),
-                    description = (books as? ResultState.Error)?.error?.userMessage
-                        ?: stringResource(LibraryR.string.library_import_failed),
+                    description = stringResource(LibraryR.string.library_import_failed),
                     icon = Icons.AutoMirrored.Filled.InsertDriveFile,
                     modifier = Modifier.fillMaxSize(),
                 )

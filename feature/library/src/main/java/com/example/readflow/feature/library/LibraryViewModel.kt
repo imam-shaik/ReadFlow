@@ -17,6 +17,7 @@ import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -91,19 +93,34 @@ class LibraryViewModel @Inject constructor(
     /** C.3: active collection filter (null = whole library). */
     private val collectionFilterId = MutableStateFlow<String?>(null)
 
-    private val booksFlow = combine(queryFlow, collectionFilterId) { q, cid -> q to cid }
-        .flatMapLatest { (q, cid) ->
-            val base = if (q.isBlank()) bookRepository.observeLibrary() else bookRepository.observeSearch(q)
-            if (cid == null) {
-                base
-            } else {
-                bookRepository.observeBookIdsOfCollection(cid).combine(base) { members, books ->
-                    val memberSet = members.toSet()
-                    books.filter { it.id in memberSet }
+    /** RP-158: bumped by [retryLoad]; flatMapLatest re-subscribes the query. */
+    private val retryTrigger = MutableStateFlow(0)
+
+    private val booksFlow: Flow<ResultState<List<Book>>> =
+        combine(queryFlow, collectionFilterId, retryTrigger) { q, cid, _ -> q to cid }
+            .flatMapLatest { (q, cid) ->
+                val base = if (q.isBlank()) bookRepository.observeLibrary() else bookRepository.observeSearch(q)
+                val scoped =
+                    if (cid == null) {
+                        base
+                    } else {
+                        bookRepository.observeBookIdsOfCollection(cid).combine(base) { members, books ->
+                            val memberSet = members.toSet()
+                            books.filter { it.id in memberSet }
+                        }
+                    }
+                val success: Flow<ResultState<List<Book>>> = scoped.map { ResultState.Success(it) }
+                // RP-158: a failed query surfaces as a retryable error — never
+                // as an empty list that the UI would render as "No books yet".
+                // The catch lives INSIDE flatMapLatest: only this subscription
+                // ends, so retryLoad()'s trigger can re-subscribe the query
+                // (an outer catch would complete booksFlow and strand retry).
+                // Cancellation is not a failure (RP-211): rethrow it untouched.
+                success.catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(ResultState.Error(AppError.Io(cause = e), retryable = true))
                 }
             }
-        }
-        .catch { emit(emptyList()) }
 
     private val _importInFlight = MutableStateFlow(false)
     private val _importSummary = MutableStateFlow<ImportSummary?>(null)
@@ -125,7 +142,8 @@ class LibraryViewModel @Inject constructor(
             bookRepository.observeCollections(), collectionFilterId,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
-            val books = values[1] as List<Book>
+            val booksRaw = values[1] as ResultState<List<Book>>
+            val books = (booksRaw as? ResultState.Success)?.data.orEmpty()
             @Suppress("UNCHECKED_CAST")
             val sel = values[4] as LibraryFilter.Selection
             @Suppress("UNCHECKED_CAST")
@@ -138,11 +156,16 @@ class LibraryViewModel @Inject constructor(
             val visible = LibraryFilter.appliedTo(books, sel)
             LibraryUiState(
                 query = query,
-                books = when {
-                    books.isEmpty() && query.isBlank() && sel == LibraryFilter.Selection() ->
-                        ResultState.Empty(EmptyReason.NO_BOOKS)
-                    books.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
-                    else -> ResultState.Success(visible)
+                books = when (booksRaw) {
+                    // RP-158: the failure outranks the empty checks — an
+                    // errored query would otherwise read as NO_BOOKS.
+                    is ResultState.Error -> booksRaw
+                    else -> when {
+                        books.isEmpty() && query.isBlank() && sel == LibraryFilter.Selection() ->
+                            ResultState.Empty(EmptyReason.NO_BOOKS)
+                        books.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
+                        else -> ResultState.Success(visible)
+                    }
                 },
                 continueReading = LibraryFilter.continueReading(visible),
                 importInFlight = values[2] as Boolean,
@@ -212,6 +235,11 @@ class LibraryViewModel @Inject constructor(
         // RP-059: the selection records every facet the user chose, so
         // isFiltering / equality / the empty-reason branch see the query too.
         selection.value = selection.value.copy(query = value)
+    }
+
+    /** RP-158: re-subscribe the library query after a failure (flatMapLatest restarts it). */
+    fun retryLoad() {
+        retryTrigger.value++
     }
 
     /**

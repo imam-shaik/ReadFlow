@@ -4,6 +4,8 @@
     <string name="library_search_hint">Search title or author</string>
     <string name="library_continue_reading">Continue reading</string>
     <string name="library_continue_reading_open">Continue reading %1$s</string>
+    <string name="library_load_failed_body">Your library couldn\'t be loaded. Try again.</string>
+    <string name="library_retry">Retry</string>
 <string name="library_clear_filters">Clear search &amp; filters</string>
     <string name="library_import">Import book</string>
     <string name="library_importing">Importing…</string>
