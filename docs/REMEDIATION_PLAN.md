@@ -170,7 +170,7 @@
 | RP-129 | MED | Eraser write storm (per-point deletes) | One delete per stroke per gesture | write-count test | DONE 2026-10-03 |
 | RP-130 | MED | Chapter progress/COMPLETED/mark-finished missing | Implement F6 remainder | tests | DONE 2026-10-04 |
 | RP-131 | MED | `SpeedUiState` boolean soup; chrome state not saveable | Sealed state; `rememberSaveable` | rotation test | TODO |
-| RP-132 | MED | VM hardcoded messages (Dep 047) | Resources | sweep | TODO |
+| RP-132 | MED | VM hardcoded messages (Dep 047) | Resources | sweep | DONE 2026-10-04 |
 | RP-133 | MED | Export temp file orphan on failure | Delete on failure | failure test | TODO |
 | RP-134 | MED | 1 000 highlights serial restore at open | Batch/limit | timed open test | TODO |
 | RP-135 | MED | Immersive mode + cutout insets missing | Implement F7 | manual + insets | TODO |
@@ -194,7 +194,7 @@
 | RP-148 | HIGH | Annotation search drops type filter | Apply filter in search | filter+query test | DONE `08779ad` |
 | RP-149 | HIGH | Annotation export ignores tab filter | Use active filter | export test | DONE `5eb3037` |
 | RP-150 | HIGH | F9.1 jump-and-pulse not wired | Row `onClick` → anchor; reader centre + pulse | integration test | TODO |
-| RP-151 | HIGH | F9.1 tabs/rows incomplete (no Images/Crops, no colour/date/page/date) | Tabs + metadata + filters + date sort | VM facet tests | TODO |
+| RP-151 | HIGH | F9.1 tabs/rows incomplete (no Images/Crops, no colour/date/page/date) | Tabs + metadata + filters + date sort | VM facet tests | DONE `3212aef` |
 | RP-152 | HIGH | Annotation Center is separate route, not sheet/side pane | Modal sheet phone / pane ≥600 dp | adaptive test | TODO |
 | RP-153 | HIGH | Format filter hard-wired off (`activeFormats = emptySet()`) | Surface in state + visible chip | filter test | TODO |
 | RP-154 | HIGH | "Continue reading" section absent | Horizontal recency section | VM section test | TODO |

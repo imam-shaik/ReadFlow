@@ -4133,6 +4133,60 @@ scaling, 7-column wrapping) still have no test — the module's previews
 were the previous floor. `StatsEngine`'s own empty-`heatCells` guard from
 the earlier sweep is redundant with this one now but harmless.
 
+### RP-151 — F9.1 tabs/rows incomplete — HIGH — DONE 2026-10-04
+
+**Finding.** The Annotation Center's chip row offered
+All/Highlights/Underlines/Notes/Bookmarks — `IMAGE` and `CROP` rows were
+reachable only under "All" despite live counts existing for them. There
+was no colour filter, no date filter, no sort control (spec F9.1:
+"Filters by colour/date … sort by reading order (default)/date"), and
+rows carried only `#n` + quote/note + type text — no colour dot, no
+page/chapter label, no date.
+
+**Fix.**
+- `AnnotationsUiState` gains `colourFilter: Int?`, `dateFilter:
+  AnnotationDateFilter` (rolling 7/30-day windows, named `MILLIS_PER_DAY`,
+  timezone-free) and `sort: AnnotationSort`; facets applied by the pure
+  `withFacets()` helper over the repository's **already numbered** list so
+  display numbers stay the global D9/ADR-004 sequence.
+- `NO_ANNOTATIONS` is reserved for a genuinely empty book; a facet that
+  narrows to nothing reports `NO_RESULTS`.
+- `export()` applies the same facets — extending RP-149's "what you see is
+  what you export" (identity when facets are idle, so RP-149's tests still
+  pin that behaviour).
+- Screen: Images/Crops chips with counts; colour row (Any + the five F9.2
+  palette values matching the reader toolbar, TalkBack-named dots);
+  `FacetDropdownChip` for date and sort (checkmark only when active);
+  rows gain the colour dot (`contentDescription`), `label`, and a
+  `ofLocalizedDate(MEDIUM)` date. 18 new string resources; no new deps.
+
+**Test evidence (red first).** New `AnnotationsFacetTest` (5 tests,
+Robolectric + Room, harness copied self-contained):
+- red: compile errors on every new API (`colourFilter`, `setColourFilter`,
+  `AnnotationDateFilter`, `setDateFilter`, `AnnotationSort`, `setSort`,
+  `sort`) — 15 unresolved references.
+- green: `imageTabFiltersToImagesAndCountsThem`,
+  `colourFilterNarrowsToThatColour`, `dateFilterDropsItemsOutsideTheWindow`,
+  `dateSortPutsNewestFirstAndDefaultKeepsReadingOrder`,
+  `emptyAfterAFacetNarrowsToNothingIsNoResults`.
+
+**Commands + results (hash).**
+- red `:feature:annotations:testDebugUnitTest` → EXIT 1 (unresolved
+  references, logged `rp151-red.txt`).
+- green `:feature:annotations:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**; `feature:annotations`
+  **12/0** (Export 2, Facet 5, SearchFilter 2, UndoSnackbar 3).
+- Commit `3212aef`.
+
+**Known gaps.** The date facet is a rolling window, not calendar
+"today/this week" (deliberate: no timezone/DST surface, §124). Type text
+under the row still comes from `AnnotationType.name` rather than a
+resource (RP-176 owns enum-label resources). Colour filter matches only
+the five palette colours — a stored `color` outside the palette filters
+only through "Any colour" (palette is closed by design, F9.2). UI-level
+(Compose) coverage of the new chips is preview/manual; the plan's
+"VM facet tests" gate is met.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
@@ -5578,3 +5632,22 @@ open blocker.
 - Mutations (all caught by the new tests, then restored): (1) drop the `?: totalUnits.takeIf { it > startPage }` guard -> `pdf without a page total keeps index and count but has no fraction` FAIL; (2) record the last scan index instead of the first in `firstPositionsByHref` -> `firstPositionsByHref records the first scan index per resource and skips non reflow` FAIL; (3) drop the bounds argument in the VM's `chapterProgressOf` call -> `reflowChapter_boundsComeFromThePositionScan` FAIL (NPE on `chapterFraction!!`).
 
 **Known gaps:** chapter segments stay hidden for a TOC with no titled entries (by design); the reflow fraction needs the position scan (O(positions), once per session, off the main thread); manual finish/reset lives on the library card menu only (book detail screen untouched); `:app:assembleDebug` remains red only on the other session's `document/reflow/DocxEngineFactory.kt` (recorded in RP-127/128).
+
+---
+## RP-132 - VM hardcoded messages (Dep 047)
+
+**Status:** Done (2026-10-04).
+
+**Finding:** Three user-facing English strings were authored inside ViewModels, which is what blocks RP-047 (`AppError` message keys) from being the last English standing. `ReaderViewModel.GENERIC_OPEN_FAILURE` was live (the unknown-throwable fallback on the open-error screen). `LibraryViewModel.DUPLICATE_MESSAGE` / `IMPORT_FAILED_MESSAGE` were dead: `_message` has no non-null writer since F1.2 moved import outcomes to the summary sheet, so the snackbar `when`-mapping in `LibraryScreen` was unreachable too.
+
+**Fix:**
+- Reader: `ReaderUiState.Error.message` is now `String?` - `null` means the screen resolves the generic copy; the VM no longer authors any English. `ReaderScreen`'s `ErrorState` falls back to the new `reader_open_failed` resource ("Couldn't open this document."), and `GENERIC_OPEN_FAILURE` is deleted. AppError-provided messages (e.g. `PasswordRequired().userMessage`) are untouched - those are RP-047's scope.
+- Library: the dead pre-F1.2 snackbar channel is gone - `_message`, `LibraryUiState.message`, `consumeMessage()`, the `LaunchedEffect(state.message)` mapping block, and both sentinel constants (the combine flow lost one input, so its `values[]` indices were renumbered). `library_duplicate` string removed as unused; `library_import_failed` stays (still labels summary-sheet failures). The undo snackbar keeps `snackbarHostState`.
+- Skipped on purpose: `SpeedViewModel.GENERIC_OPEN_FAILURE` lives in a file the sibling session has uncommitted (RP-131 scope) - recorded as a known gap, not touched.
+
+**Commands + results:**
+- `.\gradlew.bat :feature:reader:testDebugUnitTest :feature:library:testDebugUnitTest :feature:reader:lintDebug :feature:library:lintDebug` -> BUILD SUCCESSFUL; reader tests=67 failures=0 errors=0 (FailureMatrix `open_unknownFailure_leavesTheGenericCopyToTheScreenResource` now asserts `error.message == null`).
+- `.\gradlew.bat :feature:library:compileDebugKotlin` -> BUILD SUCCESSFUL (exit=0).
+- Lint: reader 0 errors / 2 warnings (baseline `PluralsCandidate` + `UseKtx`), library 0 errors / 7 warnings (all pre-existing `PluralsCandidate`, none in changed strings). Leftover-ref grep (`state.message|library_duplicate|DUPLICATE_MESSAGE|consumeMessage`) -> 0.
+
+**Known gaps:** `SpeedViewModel.GENERIC_OPEN_FAILURE = "Couldn't open this book."` still sits in the sibling session's uncommitted speedread files; `AppError`'s own seven default English messages remain RP-047's scope; the reader fallback copy is asserted at the VM level (message is null) but not via a Compose UI test.
