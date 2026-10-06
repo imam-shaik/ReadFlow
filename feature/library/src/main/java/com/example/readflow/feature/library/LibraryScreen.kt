@@ -103,6 +103,7 @@ import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.components.FormatChip
+import com.example.readflow.ui.components.ShimmerBox
 import com.example.readflow.feature.library.R as LibraryR
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -836,12 +837,23 @@ private fun BookRow(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = progressText
-                    ?: stringResource(LibraryR.string.book_not_started),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            // F1.5 (RP-164): page counts show a skeleton until the indexer
+            // fills them in — then the live label replaces it.
+            if (book.indexState == IndexState.PENDING && progressText == null) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(COUNT_SKELETON_WIDTH_DP.dp)
+                        .height(COUNT_SKELETON_HEIGHT_DP.dp)
+                        .testTag(COUNT_SKELETON_TAG),
+                )
+            } else {
+                Text(
+                    text = progressText
+                        ?: stringResource(LibraryR.string.book_not_started),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         if (selectionMode) {
             Checkbox(checked = selected, onCheckedChange = { onClick() })
@@ -996,11 +1008,21 @@ private fun GridBookCard(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = progressText ?: stringResource(LibraryR.string.book_not_started),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        // F1.5 (RP-164): grid tile carries the same indexing skeleton.
+        if (book.indexState == IndexState.PENDING && progressText == null) {
+            ShimmerBox(
+                modifier = Modifier
+                    .width(COUNT_SKELETON_WIDTH_DP.dp)
+                    .height(COUNT_SKELETON_HEIGHT_DP.dp)
+                    .testTag(COUNT_SKELETON_TAG),
+            )
+        } else {
+            Text(
+                text = progressText ?: stringResource(LibraryR.string.book_not_started),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -1025,6 +1047,11 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
             contentDescription = null,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = size.then(Modifier.clip(MaterialTheme.shapes.small)),
+        )
+    } else if (book.indexState == IndexState.PENDING) {
+        // F2 (RP-164): the cover is still generating — shimmer placeholder.
+        ShimmerBox(
+            modifier = size.testTag(COVER_SHIMMER_TAG),
         )
     } else {
         Surface(
@@ -1180,6 +1207,12 @@ internal fun RemoveBookDialog(
 
 private const val LIST_COVER_WIDTH_DP = 48
 private const val LIST_COVER_HEIGHT_DP = 64
+
+/** RP-164 (F1.5): test tags + skeleton geometry for the indexing placeholders. */
+internal const val COUNT_SKELETON_TAG = "library_count_skeleton"
+internal const val COVER_SHIMMER_TAG = "library_cover_shimmer"
+private const val COUNT_SKELETON_WIDTH_DP = 112
+private const val COUNT_SKELETON_HEIGHT_DP = 16
 
 /** Minutes per hour for the time-left label. */
 private const val MINUTES_PER_HOUR = 60
