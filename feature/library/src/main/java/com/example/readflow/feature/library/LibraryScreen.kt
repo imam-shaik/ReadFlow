@@ -60,6 +60,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -291,6 +292,25 @@ fun LibraryScreen(
                 activeFormats = state.formats,
                 onToggleFormat = viewModel::toggleFormatFilter,
             )
+            // RP-171: import-in-flight feedback — `state.importInFlight` was
+            // written by the ViewModel but never read here, and the
+            // "Importing." resource sat unused since the baseline snapshot.
+            if (state.importInFlight) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(IMPORT_PROGRESS_TAG)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(LibraryR.string.library_importing),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
 
             when (val books = state.books) {
                 is ResultState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1333,6 +1353,9 @@ private const val COUNT_SKELETON_HEIGHT_DP = 16
 
 /** RP-165 (F1.5): test tag for the shared progress bar inside a card. */
 internal const val CARD_PROGRESS_TAG = "library_card_progress"
+
+/** RP-171: test tag for the import-in-flight banner. */
+internal const val IMPORT_PROGRESS_TAG = "library_import_progress"
 
 /** N7 / Design §108 (RP-167): minimum interactive touch target. */
 private const val TOUCH_TARGET_MIN_DP = 48

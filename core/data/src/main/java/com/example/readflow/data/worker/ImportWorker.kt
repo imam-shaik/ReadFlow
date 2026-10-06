@@ -6,6 +6,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.WorkerParameters
+import com.example.readflow.data.R
 import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.model.AppError
 import dagger.assisted.Assisted
@@ -61,7 +62,14 @@ class ImportWorker @AssistedInject constructor(
                     // RP-019: a cancellation must abort the batch, never be
                     // swallowed into the "failed files" list.
                     if (e is CancellationException) throw e
-                    failures.add((e as? AppError)?.userMessage ?: GENERIC_FAILURE)
+                    // RP-171: the generic reason is a shared resource (it
+                    // travels to the summary sheet as localized text), not a
+                    // hardcoded English sentinel — typed errors keep their
+                    // message until RP-047 gives AppError message keys.
+                    failures.add(
+                        (e as? AppError)?.userMessage
+                            ?: applicationContext.getString(R.string.import_failure_generic),
+                    )
                 },
             )
         }
@@ -89,7 +97,5 @@ class ImportWorker @AssistedInject constructor(
         const val KEY_ADDED = "added"
         const val KEY_DUPLICATES = "duplicates"
         const val KEY_FAILURES = "failures"
-
-        const val GENERIC_FAILURE = "This file couldn't be imported."
     }
 }
