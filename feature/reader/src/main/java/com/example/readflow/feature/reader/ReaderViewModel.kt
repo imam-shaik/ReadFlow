@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 /**
  * Issue #8: the currently long-pressed PDF word — page + its 0..1 page-space
@@ -885,22 +886,32 @@ class ReaderViewModel @Inject constructor(
 
     // ---- F9.2: highlights from text selection ------------------------------
 
-    /** Re-applies every persisted text mark of this book to the fresh session. */
+    /**
+     * Re-applies every persisted text mark of this book to the fresh session.
+     * RP-134: applied in [HIGHLIGHT_RESTORE_BATCH_SIZE]-mark batches with a
+     * [yield] between them, so a book with ~1 000 marks cannot monopolise the
+     * dispatcher for the whole restore - and nothing is capped or dropped:
+     * every mark still reaches the session.
+     */
     private fun restoreHighlights(s: DocumentSession) {
         viewModelScope.launch(context = safeHandler) {
             runCatching {
                 annotationRepository.observeAllTypes(bookId).first()
                     .filter { it.type in TEXT_MARK_TYPES && it.deletedAt == null }
-                    .forEach { annotation ->
-                        val location = locationOfAnchor(annotation) ?: return@forEach
-                        annotation.color?.let { colour ->
-                            s.applyHighlight(
-                                annotation.id,
-                                location,
-                                colour,
-                                annotation.type.toHighlightStyle(),
-                            )
+                    .chunked(HIGHLIGHT_RESTORE_BATCH_SIZE)
+                    .forEach { batch ->
+                        batch.forEach { annotation ->
+                            val location = locationOfAnchor(annotation) ?: return@forEach
+                            annotation.color?.let { colour ->
+                                s.applyHighlight(
+                                    annotation.id,
+                                    location,
+                                    colour,
+                                    annotation.type.toHighlightStyle(),
+                                )
+                            }
                         }
+                        yield()
                     }
             }
         }
@@ -1762,6 +1773,14 @@ class ReaderViewModel @Inject constructor(
             AnnotationType.UNDERLINE,
             AnnotationType.STRIKE,
         )
+
+        /**
+         * RP-134: marks the open-path restore applies per dispatcher turn before
+         * yielding. One serial `forEach` over a book with ~1 000 marks starved
+         * the main dispatcher for the whole restore; batches keep each turn
+         * bounded (config, not a magic number) while still restoring every mark.
+         */
+        const val HIGHLIGHT_RESTORE_BATCH_SIZE = 100
 
         /** Issue #8: how many same-word occurrences the selection refinement probes. */
         const val MAX_OCCURRENCE_PROBES = 8

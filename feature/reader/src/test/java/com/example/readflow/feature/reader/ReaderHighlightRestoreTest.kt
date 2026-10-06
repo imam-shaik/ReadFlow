@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -179,6 +180,50 @@ class ReaderHighlightRestoreTest {
         assertEquals("must anchor on the readable row's page", 3, (fake!!.applied[0].location as ReadingLocation.Pdf).page)
     }
 
+    /**
+     * RP-134 — the row's scenario: ~1 000 marks stored against one book. The
+     * open path must restore ALL of them (batching must never drop a mark,
+     * exactly once each) and finish the whole open+restore within the named
+     * budget, so a serial full-restore regression gets caught as a timeout.
+     */
+    @Test
+    fun reopen_restoresThousandMarks_exactlyOnceWithinBudget() {
+        runBlocking {
+            repeat(THOUSAND_MARKS) { i ->
+                annotationRepository.create(
+                    bookId = bookId,
+                    type = AnnotationType.HIGHLIGHT,
+                    anchorJson = Mappers.pdfAnchorToJson(
+                        PdfAnchor(
+                            page = i % TOTAL_PAGES,
+                            rects = listOf(NormRect(l = 0.1f, t = 0.1f, r = 0.4f, b = 0.2f)),
+                            quote = null,
+                        ),
+                    ),
+                    sortKey = i.toDouble(),
+                    quote = null,
+                    color = COLOUR_YELLOW,
+                )
+            }
+        }
+
+        val openedAt = System.currentTimeMillis()
+        val vm = createViewModel()
+        awaitReady(vm)
+        awaitCondition("all $THOUSAND_MARKS marks must be restored", timeoutMs = RESTORE_TIMEOUT_MS) {
+            (fake?.applied?.size ?: 0) >= THOUSAND_MARKS
+        }
+        val elapsedMs = System.currentTimeMillis() - openedAt
+
+        val applied = fake!!.applied
+        assertEquals("every stored mark reaches the session", THOUSAND_MARKS, applied.size)
+        assertEquals("each mark applied exactly once", THOUSAND_MARKS, applied.mapTo(HashSet()) { it.id }.size)
+        assertTrue(
+            "open + restore must stay inside the budget (took ${elapsedMs}ms)",
+            elapsedMs < OPEN_THOUSAND_MARKS_BUDGET_MS,
+        )
+    }
+
     // ---- harness ----------------------------------------------------------
 
     private fun createViewModel(): ReaderViewModel {
@@ -295,5 +340,15 @@ class ReaderHighlightRestoreTest {
         const val COLOUR_BLUE = -0xffff00
         const val COLOUR_GREEN = -0xff0001
         const val EPUB_LOCATOR_JSON = "{\"href\":\"chapter.xhtml\",\"type\":\"application/xhtml+xml\"}"
+        const val TOTAL_PAGES = 40
+
+        /** RP-134: the row's scale of marks. */
+        const val THOUSAND_MARKS = 1_000
+
+        /** RP-134: worst-case wait for the restore loop to drain all batches. */
+        const val RESTORE_TIMEOUT_MS = 15_000L
+
+        /** RP-134: named budget for open + full restore (guards gross regressions). */
+        const val OPEN_THOUSAND_MARKS_BUDGET_MS = 30_000L
     }
 }
