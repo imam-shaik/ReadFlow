@@ -33,7 +33,6 @@ data class LibraryUiState(
     val query: String = "",
     val books: ResultState<List<Book>> = ResultState.Loading,
     val importInFlight: Boolean = false,
-    val message: String? = null,
     /** F1.2 import summary sheet: "3 added, 1 duplicate, 1 failed: why". */
     val importSummary: ImportSummary? = null,
     /** F1.4 UI selection state. */
@@ -91,7 +90,6 @@ class LibraryViewModel @Inject constructor(
         .catch { emit(emptyList()) }
 
     private val _importInFlight = MutableStateFlow(false)
-    private val _message = MutableStateFlow<String?>(null)
     private val _importSummary = MutableStateFlow<ImportSummary?>(null)
     private val selection = MutableStateFlow(LibraryFilter.Selection())
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
@@ -106,20 +104,20 @@ class LibraryViewModel @Inject constructor(
 
     val uiState: StateFlow<LibraryUiState> =
         combine(
-            queryFlow, booksFlow, _importInFlight, _message, _importSummary,
+            queryFlow, booksFlow, _importInFlight, _importSummary,
             selection, _selectedIds, _gridView, pendingUndo,
             bookRepository.observeCollections(), collectionFilterId,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val books = values[1] as List<Book>
             @Suppress("UNCHECKED_CAST")
-            val sel = values[5] as LibraryFilter.Selection
+            val sel = values[4] as LibraryFilter.Selection
             @Suppress("UNCHECKED_CAST")
-            val selectedIds = values[6] as Set<String>
+            val selectedIds = values[5] as Set<String>
             @Suppress("UNCHECKED_CAST")
-            val undo = values[8] as UndoableRemoval?
+            val undo = values[7] as UndoableRemoval?
             @Suppress("UNCHECKED_CAST")
-            val collections = values[9] as List<BookCollection>
+            val collections = values[8] as List<BookCollection>
             val query = values[0] as String
             LibraryUiState(
                 query = query,
@@ -130,12 +128,11 @@ class LibraryViewModel @Inject constructor(
                     else -> ResultState.Success(LibraryFilter.appliedTo(books, sel))
                 },
                 importInFlight = values[2] as Boolean,
-                message = values[3] as String?,
-                importSummary = values[4] as ImportSummary?,
+                importSummary = values[3] as ImportSummary?,
                 sort = sel.sort,
                 statusFilter = sel.status,
                 selectedIds = selectedIds,
-                gridView = values[7] as Boolean,
+                gridView = values[6] as Boolean,
                 undoPending = undo != null,
                 collections = collections,
                 collectionFilterId = values[10] as String?,
@@ -242,10 +239,6 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun consumeMessage() {
-        _message.value = null
-    }
-
     fun importBook(uri: Uri) = importBooks(listOf(uri))
 
     /**
@@ -346,10 +339,5 @@ class LibraryViewModel @Inject constructor(
                 bookRepository.addBookToCollection(collectionId, bookId)
             }
         }
-    }
-
-    companion object {
-        const val DUPLICATE_MESSAGE = "This book is already in your library."
-        const val IMPORT_FAILED_MESSAGE = "Import failed. Please try again."
     }
 }

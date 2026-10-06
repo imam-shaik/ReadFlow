@@ -113,22 +113,6 @@ fun LibraryScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> if (uris.isNotEmpty()) viewModel.importBooks(uris) }
 
-    val duplicateMessage = stringResource(LibraryR.string.library_duplicate)
-    val importFailed = stringResource(LibraryR.string.library_import_failed)
-    LaunchedEffect(state.message) {
-        val message = state.message
-        if (message != null) {
-            snackbarHostState.showSnackbar(
-                when {
-                    message == LibraryViewModel.DUPLICATE_MESSAGE -> duplicateMessage
-                    message == LibraryViewModel.IMPORT_FAILED_MESSAGE -> importFailed
-                    else -> message
-                },
-            )
-            viewModel.consumeMessage()
-        }
-    }
-
     // F1.2 import summary sheet: "3 added, 1 duplicate, 1 failed: why".
     state.importSummary?.let { summary ->
         ModalBottomSheet(onDismissRequest = viewModel::consumeImportSummary) {

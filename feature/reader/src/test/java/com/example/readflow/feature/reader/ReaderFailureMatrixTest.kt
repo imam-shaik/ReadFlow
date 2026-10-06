@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -135,7 +136,7 @@ class ReaderFailureMatrixTest {
     }
 
     @Test
-    fun open_unknownFailure_fallsBackToTheGenericMessage() {
+    fun open_unknownFailure_leavesTheGenericCopyToTheScreenResource() {
         engineResult = { Result.failure(IllegalStateException("boom")) }
         val vm = createViewModel()
 
@@ -143,7 +144,10 @@ class ReaderFailureMatrixTest {
             vm.state.value is ReaderUiState.Error
         }
         val error = vm.state.value as ReaderUiState.Error
-        assertEquals("unknown throwables keep the safe generic copy", ReaderViewModel.GENERIC_OPEN_FAILURE, error.message)
+        assertNull(
+            "unknown throwables carry no VM-authored copy; the screen resolves reader_open_failed",
+            error.message,
+        )
         assertFalse("an unknown failure must not promise a retry that may loop", error.retryable)
     }
 

@@ -145,7 +145,8 @@ sealed interface ReaderUiState {
     ) : ReaderUiState
 
     data class Error(
-        val message: String,
+        /** null = unknown failure; the screen resolves its generic copy. */
+        val message: String?,
         val retryable: Boolean,
         val askPassword: Boolean = false,
     ) : ReaderUiState
@@ -1289,7 +1290,7 @@ class ReaderViewModel @Inject constructor(
                 onFailure = { e ->
                     val appError = e as? AppError
                     _state.value = ReaderUiState.Error(
-                        message = appError?.userMessage ?: GENERIC_OPEN_FAILURE,
+                        message = appError?.userMessage,
                         retryable = e is AppError.Io || e is AppError.WrongPassword,
                         askPassword = e is AppError.PasswordRequired || e is AppError.WrongPassword,
                     )
@@ -1797,7 +1798,5 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #9: full-page render rect for drawing captures. */
         val FULL_PAGE_RECT = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
-
-        const val GENERIC_OPEN_FAILURE = "Couldn't open this document."
     }
 }

@@ -480,7 +480,7 @@ private fun ErrorState(
     var password by remember { mutableStateOf("") }
     EmptyState(
         title = stringResource(ReaderR.string.reader_unsupported_format),
-        description = error.message,
+        description = error.message ?: stringResource(ReaderR.string.reader_open_failed),
         icon = Icons.Default.Warning,
         modifier = Modifier.fillMaxSize(),
         action = {

@@ -60,6 +60,7 @@
     <!-- Issue #5: annotated-PDF export -->
     <string name="reader_export_annotated">Export annotated PDF</string>
     <string name="reader_export_failed">Couldn\'t export the annotated PDF</string>
+    <string name="reader_open_failed">Couldn\'t open this document.</string>
 
     <!-- RP-109 (F9.2): selection toolbar -->
     <string name="reader_selection_actions">Selection actions</string>
