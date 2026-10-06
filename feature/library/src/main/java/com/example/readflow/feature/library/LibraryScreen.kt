@@ -103,6 +103,7 @@ import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.components.FormatChip
+import com.example.readflow.ui.components.ProgressBarWithLabel
 import com.example.readflow.ui.components.ShimmerBox
 import com.example.readflow.feature.library.R as LibraryR
 
@@ -772,10 +773,20 @@ private fun BookRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val progressText = progressLabelFor(book)
+    // F1.5 (RP-165): the card contract is cover, title, chip, PROGRESS BAR.
+    // progressLabelFor only returns a progress label once reading has started
+    // (currentPage > 0 and totalPages > 0 guards), and skeleton / indexing /
+    // failed states are excluded below — everything else keeps the text label.
+    val showProgressBar = progressText != null &&
+        book.indexProgress == null &&
+        book.indexState != IndexState.FAILED
     val a11y = buildString {
         append(book.title)
         book.author?.let { append(", $it") }
-        progressText?.let { append(". $it") }
+        // The bar announces its own label (ProgressBarWithLabel semantics);
+        // fold the text into the row description only when no bar shows, or
+        // TalkBack would read the progress twice.
+        if (!showProgressBar) progressText?.let { append(". $it") }
         if (selected) append(", selected")
     }
     Row(
@@ -845,6 +856,13 @@ private fun BookRow(
                         .width(COUNT_SKELETON_WIDTH_DP.dp)
                         .height(COUNT_SKELETON_HEIGHT_DP.dp)
                         .testTag(COUNT_SKELETON_TAG),
+                )
+            } else if (showProgressBar) {
+                // F1.5 (RP-165): shared spec §7.1 bar carries the progress.
+                ProgressBarWithLabel(
+                    fraction = book.progress.fraction,
+                    label = progressText.orEmpty(),
+                    modifier = Modifier.testTag(CARD_PROGRESS_TAG),
                 )
             } else {
                 Text(
@@ -958,10 +976,14 @@ private fun GridBookCard(
     onLongClick: () -> Unit,
 ) {
     val progressText = progressLabelFor(book)
+    // F1.5 (RP-165): grid tile renders the same shared progress bar as the row.
+    val showProgressBar = progressText != null &&
+        book.indexProgress == null &&
+        book.indexState != IndexState.FAILED
     val a11y = buildString {
         append(book.title)
         book.author?.let { append(", $it") }
-        progressText?.let { append(". $it") }
+        if (!showProgressBar) progressText?.let { append(". $it") }
         if (selected) append(", selected")
     }
     Column(
@@ -1015,6 +1037,13 @@ private fun GridBookCard(
                     .width(COUNT_SKELETON_WIDTH_DP.dp)
                     .height(COUNT_SKELETON_HEIGHT_DP.dp)
                     .testTag(COUNT_SKELETON_TAG),
+            )
+        } else if (showProgressBar) {
+            // F1.5 (RP-165): shared spec §7.1 bar carries the progress.
+            ProgressBarWithLabel(
+                fraction = book.progress.fraction,
+                label = progressText.orEmpty(),
+                modifier = Modifier.testTag(CARD_PROGRESS_TAG),
             )
         } else {
             Text(
@@ -1213,6 +1242,9 @@ internal const val COUNT_SKELETON_TAG = "library_count_skeleton"
 internal const val COVER_SHIMMER_TAG = "library_cover_shimmer"
 private const val COUNT_SKELETON_WIDTH_DP = 112
 private const val COUNT_SKELETON_HEIGHT_DP = 16
+
+/** RP-165 (F1.5): test tag for the shared progress bar inside a card. */
+internal const val CARD_PROGRESS_TAG = "library_card_progress"
 
 /** Minutes per hour for the time-left label. */
 private const val MINUTES_PER_HOUR = 60
