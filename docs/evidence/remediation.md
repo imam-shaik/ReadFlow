@@ -5752,6 +5752,70 @@ gate green.
   library entirely are pruned.
 
 
+### RP-182 — Library card time-left hardcodes 230 WPM — DONE 2026-10-06
+
+**Finding.** `BookCardMeta.of(book)` computed `minutesLeft` with
+`ProgressMath.DEFAULT_READING_WPM` (230) unconditionally. The user's
+actual pace (session median via `SessionRecorder.rollingWpm()`) was
+never consulted, so the library card over/under-stated remaining time
+for anyone reading at a different speed. Spec edgecase §126–127
+forbids hardcoded reading speeds.
+
+**Fix.**
+- `BookCardMeta.of(book, wpm = ReadingPace.WPM_DEFAULT)`: the WPM
+  argument feeds `ProgressMath.timeLeftMinutes`; previews and cold-path
+  LibraryScreen fallbacks keep the default via the named parameter.
+- `LibraryViewModel` injects `SessionRecorder` (Hilt-provided) and
+  maintains `rollingWpmFlow` (initialised to `ReadingPace.WPM_DEFAULT`).
+  Refreshed on `init` and whenever `booksFlow` re-emits — a finished
+  reading session changes book rows, so the next library paint picks up
+  the new pace.
+- `rollingWpmFlow` is combine index **12** (appended — existing indices
+  above stay put, per the RP-174 re-base lesson).
+- `cardMetaFor(books, wpm)` cache now invalidates on books identity OR
+  wpm change — a pace update recomputes once; unrelated uiState
+  emissions (selection, import bars) still reuse the map (RP-168
+  preserved; `LibraryPerfDebounceTest.assertSame` still holds because
+  sort-only changes leave both keys unchanged).
+- All 15 existing `LibraryViewModel(...)` test construction sites pass
+  `sessionRecorder = SessionRecorder(db.sessionDao(), db.dailyStatDao(),
+  db.goalDao(), CoroutineScope(Dispatchers.Unconfined))`.
+
+**Test evidence (red first).**
+- Red (rp182-red.txt, EXIT 1): `LibraryRollingWpmCardTest` failed to
+  compile — `No parameter with name 'sessionRecorder'` at both call
+  sites — the accepted compile-red for an injected collaborator.
+- Green (rp182-test.txt, EXIT 0): both value tests pass —
+  `cardMinutesLeft_usesRollingSessionWpm_notTheHardcodedDefault` seeds
+  3 sessions @300 wpm, expects ceil(1000/300)=4 (hardcoded 230 would
+  give 5); `cardMinutesLeft_fallsBackToDefaultWpm_withoutSessions`
+  confirms the default path with no session rows.
+- Full gate (rp182-gate.txt, EXIT 0): library + annotations + core:ui +
+  core:model + core:data + assembleDebug + lintDebug.
+
+**PR gate.** Data safety — no schema/user files; pace is derived read-
+only. Performance — one extra Room read (`recentWpms` LIMIT 10) per
+library-list emission; card-meta recomputation still identity-cached;
+combine grew one flow (13 ≤ 12-flow precedent intact). Document
+correctness — n/a. Lifecycle — `rollingWpmFlow` is a StateFlow owned by
+the VM; refresh coroutines die with `viewModelScope`. Security — n/a.
+UX — card time-left now tracks the reader's real pace; no-session users
+see the documented default. Testing — red-first compile-red accepted;
+value tests prove the 4-vs-5 divergence and the fallback; gate green.
+
+**Known gaps.**
+- LibraryScreen cold-path fallbacks (`?: BookCardMeta.of(book)` at
+  L830/L889/L924) still use `ReadingPace.WPM_DEFAULT` — they only fire
+  if `cardMeta` misses a book, which the VM path never does (meta is
+  computed for every book in the list). Acceptable defensive default.
+- Refresh is list-emission-driven, not session-completion-driven: a
+  library already open when a session finishes updates on the next
+  book-row change, not instantly mid-session (matches how progress
+  itself reaches the card).
+- No instrumented test of the live pace change on-device (RP-047
+  precedent — no emulator; value tests cover the computation path).
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
