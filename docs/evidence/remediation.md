@@ -4773,6 +4773,66 @@ existing cover in an indexing pass is a scope/perf decision not in this
 row; regeneration converts on demand). Nothing globs thumbnails by
 extension, so PNG and WebP covers coexist safely meanwhile.
 
+### RP-164 — No shimmer/skeleton (F1.5/F2) — DONE 2026-10-06
+
+**Finding.** Spec F1.5 (BUILD_PLAN L262): "Not-yet-indexed books show a
+skeleton for page counts then update live." Spec F2 (L271): "Placeholder
+shimmer while generating." The library showed a premature **"Not started"**
+text and a bare file icon for a `PENDING` book, so the two moments where
+the UI honestly has nothing to show were rendered as if the book were
+indexed-but-unread.
+
+**Fix.** New shared `ShimmerBox` in `core:ui/components/Shimmer.kt` — a
+dependency-free alpha pulse (named `SHIMMER_PULSE_MS=900`,
+`SHIMMER_ALPHA_MIN/MAX`) over `surfaceVariant`, **decorative by design**
+(no semantics: the card's `mergeDescendants` `contentDescription` keeps
+announcing title/author/progress instead of a meaningless fragment), plus
+a `@Preview`. `LibraryScreen`: `BookRow` and `GridBookCard` show the
+count skeleton when `indexState == PENDING && progressText == null`
+(the moment counts don't exist yet — once `indexProgress` reports, the
+live "Indexing. n of m" label wins, and READY/FAILED keep the existing
+text); `CoverThumb` shimmers when `coverPath == null && PENDING`, and
+keeps the static file-icon fallback for READY/FAILED. Tags
+`library_count_skeleton` / `library_cover_shimmer` are `internal const`
+in LibraryScreen and referenced by the test (single source of truth).
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibrarySkeletonTest.kt` (Robolectric 34, v2
+`createComposeRule`, real Room + `LibraryViewModel` + WorkManager harness
+copied from `LibrarySelectionBulkTest`):
+- red: `.\gradlew.bat :feature:library:testDebugUnitTest --tests
+  '*LibrarySkeletonTest*'` → EXIT 1, `2 tests completed, 1 failed`
+  (rp164-red.txt): `pendingBookShowsSkeletonsThenLiveUpdateWhenIndexed`
+  failed at the skeleton `assertExists` (no such node before the fix);
+  the "no skeleton on indexed book" test passed as a guard from day one.
+  (Two follow-up red runs then exposed compile errors before the fix was
+  in: the merged-row tag needs `useUnmergedTree` — see gotcha below.)
+- green: 3/3 after implementation (rp164-green7.txt) — pending → skeleton
+  + shimmer and **no** premature "Not started"; `updateIndex(READY)` →
+  live update (skeleton gone via `waitUntil`, real text appears, cover
+  shimmer replaced by the static tile); mid-index `setIndexProgress` →
+  live "Indexing. 3 of 12" with **no** skeleton; indexed book → zero
+  skeleton/shimmer nodes.
+- gates: `.\gradlew.bat :feature:library:testDebugUnitTest
+  :core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  EXIT 0, BUILD SUCCESSFUL in 2m42s (rp164-gates.txt) — full library
+  suite (13 tests incl. the 3 new), full core:ui suite, assemble, lint.
+- Code commit `f2cdeae`.
+
+**API gotcha (recorded for later rows).** Compose BOM 2026.09
+(ui-test 1.12.1) **renamed `useUnmergedNode` → `useUnmergedTree`** on
+`onNodeWithTag`/`onAllNodesWithTag` (verified via `javap -l` on the
+artifact's `FindersKt` LocalVariableTable). Tags on children of a
+`mergeDescendants` row need `useUnmergedTree = true`; the misleading
+assertExists failure message still suggests the old name.
+
+**Known gaps.** The whole-list initial load still shows
+`CircularProgressIndicator` (spec F1.5/F2 speak to card-level skeletons,
+not the list-load state; a grid skeleton for first paint is a candidate
+if UX review wants it). The shimmer keeps pulsing under
+`ANIMATOR_DURATION_SCALE = 0` the same way every Compose animation does
+(RP-137's `rememberReducedMotion` wiring, when done, should cover it).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 

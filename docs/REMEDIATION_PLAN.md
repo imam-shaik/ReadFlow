@@ -207,7 +207,7 @@
 | RP-161 | HIGH | Missing book id = endless spinner | Sealed not-found state | bad-id test | DONE `4c2925f` |
 | RP-162 | HIGH | `GeneratedCover` `hashCode().absoluteValue` overflow | `floorMod` + contrast tests | `Int.MIN_VALUE` test | DONE `30f24c4` |
 | RP-163 | MED | Cover PNG 480×720 q90 ≠ WebP ~360×540 q80 | Spec format | file test | DONE `8b829ce` |
-| RP-164 | MED | No shimmer/skeleton (F1.5/F2) | Implement | preview + UI test | TODO |
+| RP-164 | MED | No shimmer/skeleton (F1.5/F2) | Implement | preview + UI test | DONE `f2cdeae` |
 | RP-165 | MED | No progress bar on cards (F1.5) | Wire `ProgressBarWithLabel` | card test | TODO |
 | RP-166 | MED | Cover `contentDescription=null` | "Cover of {title}" + row semantics | a11y test | TODO |
 | RP-167 | MED | Touch targets 20 dp / 32 dp chip | 48 dp containers | size test | TODO |
