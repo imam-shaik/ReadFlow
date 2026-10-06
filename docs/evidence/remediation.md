@@ -4833,6 +4833,71 @@ if UX review wants it). The shimmer keeps pulsing under
 `ANIMATOR_DURATION_SCALE = 0` the same way every Compose animation does
 (RP-137's `rememberReducedMotion` wiring, when done, should cover it).
 
+### RP-165 — No progress bar on cards (F1.5) — DONE 2026-10-06
+
+**Finding.** Spec F1.5 (BUILD_PLAN L262): "Book card: cover, title, format
+chip, progress bar, `107 / 254 pages · 42 % · 147 left`." The card rendered
+the progress *text* (F6 label) but never the bar; the shared spec §7.1
+`ProgressBarWithLabel` (core:ui) was used only by the stats screen, so
+`Wire ProgressBarWithLabel` was the whole fix.
+
+**Fix.** `BookRow` and `GridBookCard` now render
+`ProgressBarWithLabel(fraction = book.progress.fraction, label = progressText,
+modifier = Modifier.testTag(CARD_PROGRESS_TAG))` whenever `progressLabelFor`
+returns a real progress label (its own `currentPage > 0 && totalPages > 0`
+guards) and the book is not indexing (`indexProgress != null`) nor `FAILED` —
+so skeleton / not-started / indexing / failed keep the plain `Text` exactly
+as before (RP-164 behaviour preserved; `indexState == PENDING` with a
+progress label also shows the bar, matching the old text precedence). The
+row's `mergeDescendants` `contentDescription` folds the progress text in
+**only when no bar shows**: the component announces its own label, so
+otherwise TalkBack would read the progress twice. `CARD_PROGRESS_TAG` is an
+`internal const` beside the RP-164 tags (single source of truth for test).
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryCardProgressTest.kt` (Robolectric 34,
+v2 `createComposeRule`, real Room + `LibraryViewModel` harness from
+`LibrarySkeletonTest`; the reading book is seeded with a
+`ReadingPositionEntity(currentPage = 107, fraction = 107/254)` and
+`totalWords = 0` so the label deterministically uses the pages-only format):
+- red: `.\gradlew.bat :feature:library:testDebugUnitTest --tests
+  '*LibraryCardProgressTest*'` → EXIT 1,
+  `Unresolved reference 'CARD_PROGRESS_TAG'` (rp165-red3.txt) — the bar and
+  its tag do not exist before the fix. (Two earlier red runs fixed
+  test-authoring only: `ProgressBarRangeInfo` import/package and its
+  renamed `range` parameter — see gotcha.)
+- first post-fix run (rp165-green1.txt, EXIT 1): both tests compiled but
+  `readingBookCardShowsSharedProgressBarWithLabel` failed at the *unscoped*
+  `onNodeWithText(label)` — "Expected exactly 1 node but found 2": the F1.4
+  continue-card also prints the progress text. Assertion scoped to the bar
+  tag (`onNodeWithTag(CARD_PROGRESS_TAG).assert(hasText(label))`).
+- green: 2/2 (rp165-green4.txt): bar present with
+  `ProgressBarRangeInfo(107f/254f, 0f..1f)` + tag + label text; the label
+  is the `contentDescription` of **exactly one** node; the row's own
+  `contentDescription == "Reading Book, Author"` (no progress folded in —
+  no double announcement); the unstarted card has no bar tag and keeps
+  "Not started".
+- gates: `.\gradlew.bat :feature:library:testDebugUnitTest
+  :core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  EXIT 0, BUILD SUCCESSFUL in 2m32s (rp165-gates.txt) — full library suite
+  (15 tests incl. the 2 new), full core:ui suite, assemble, lint.
+- Code commit `6f2b833`.
+
+**API gotcha (recorded for later rows).** ui-test 1.12.1: the generic
+matcher assertion is the *extension* `SemanticsNodeInteraction.assert
+(matcher)` from `androidx.compose.ui.test.AssertionsKt` and needs
+`import androidx.compose.ui.test.assert` — there is no `check(matcher)`
+member. `ProgressBarRangeInfo` lives in `androidx.compose.ui.semantics`
+(not `ui.progress`) and its range parameter is named `range` (was
+`valueRange`).
+
+**Known gaps.** The F1.4 continue-card still shows the progress as plain
+text — it is outside this row's F1.5 scope and announces itself via its own
+`contentDescription` ("Continue reading …"). The test exercises the list
+layout; `GridBookCard` shares the identical branch but view mode is a
+persisted setting, so flipping it here would couple this row to settings
+state (a grid-mode assertion can ride along with a future layout test).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
