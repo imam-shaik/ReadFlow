@@ -594,7 +594,7 @@ private fun AnnotationRow(
     } else {
         null
     }
-    val typeLabel = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() }
+    val typeLabel = stringResource(annotation.type.toLabelRes())
     val mediaPath = annotation.mediaPath
     val capturePreview: (@Composable () -> Unit)? = if (
         mediaPath != null &&
@@ -653,6 +653,17 @@ private fun AnnotationType.rowIcon(): ImageVector = when (this) {
     AnnotationType.IMAGE -> Icons.Default.Image
     AnnotationType.CROP -> Icons.Default.Crop
     AnnotationType.BOOKMARK -> Icons.Default.Bookmark
+}
+
+/** RP-176: type labels come from resources, never from `enum .name`. */
+private fun AnnotationType.toLabelRes(): Int = when (this) {
+    AnnotationType.HIGHLIGHT -> AnnotationsR.string.annotations_type_highlight
+    AnnotationType.UNDERLINE -> AnnotationsR.string.annotations_type_underline
+    AnnotationType.STRIKE -> AnnotationsR.string.annotations_type_strike
+    AnnotationType.NOTE -> AnnotationsR.string.annotations_type_note
+    AnnotationType.IMAGE -> AnnotationsR.string.annotations_type_image
+    AnnotationType.CROP -> AnnotationsR.string.annotations_type_crop
+    AnnotationType.BOOKMARK -> AnnotationsR.string.annotations_type_bookmark
 }
 
 /**
