@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class LibraryUiState(
@@ -46,6 +47,8 @@ data class LibraryUiState(
     val gridView: Boolean = false,
     /** F1.6 (Wave C): set while an undoable removal is showing. */
     val undoPending: Boolean = false,
+    /** RP-160: the undo window's revision — bumps per removal; the snackbar keys its window on it. */
+    val undoRevision: Int = 0,
     /** C.3: collections for the filter menu; null id = no collection filter. */
     val collections: List<BookCollection> = emptyList(),
     val collectionFilterId: String? = null,
@@ -62,6 +65,15 @@ data class ImportSummary(
 data class UndoableRemoval(
     val bookIds: List<String>,
     val deleteNotes: Boolean,
+    /**
+     * RP-160: bumps on every removal that joins the window. The snackbar
+     * shows one window per revision, and `consumeUndo` only finalises the
+     * revision it actually displayed — so a rapid second delete can be
+     * neither swallowed by the first snackbar nor cleared by its expiry.
+     * ([deleteNotes] is informational: each book's purge fate is persisted
+     * on its row at soft-delete time.)
+     */
+    val revision: Int = 0,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -141,6 +153,7 @@ class LibraryViewModel @Inject constructor(
                 selectedIds = selectedIds,
                 gridView = values[6] as Boolean,
                 undoPending = undo != null,
+                undoRevision = undo?.revision ?: 0,
                 collections = collections,
                 // RP-132's _message removal shrank the combine from 11 flows
                 // to 10; every index above was re-based but this one was not,
@@ -288,10 +301,14 @@ class LibraryViewModel @Inject constructor(
     fun deleteBook(book: Book, deleteNotes: Boolean) {
         viewModelScope.launch {
             bookRepository.removeBook(book.id, deleteNotes)
-            pendingUndo.value = UndoableRemoval(
-                bookIds = listOf(book.id),
-                deleteNotes = deleteNotes,
-            )
+            // RP-160: join the open window instead of clobbering it.
+            pendingUndo.update { current ->
+                UndoableRemoval(
+                    bookIds = (current?.bookIds.orEmpty() + book.id).distinct(),
+                    deleteNotes = deleteNotes,
+                    revision = (current?.revision ?: 0) + 1,
+                )
+            }
         }
     }
 
@@ -301,14 +318,17 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             ids.forEach { id -> bookRepository.removeBook(id, deleteNotes) }
             clearSelection()
-            pendingUndo.value = UndoableRemoval(
-                bookIds = ids,
-            deleteNotes = deleteNotes,
-            )
+            pendingUndo.update { current ->
+                UndoableRemoval(
+                    bookIds = (current?.bookIds.orEmpty() + ids).distinct(),
+                    deleteNotes = deleteNotes,
+                    revision = (current?.revision ?: 0) + 1,
+                )
+            }
         }
     }
 
-    /** F1.6 undo: restores every book of the last removal (notes included). */
+    /** F1.6 undo: restores every book of the open window (RP-160: all removals since the last consume). */
     fun undoRemoval() {
         val removal = pendingUndo.value ?: return
         pendingUndo.value = null
@@ -317,9 +337,15 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    /** Snackbar dismissed or expired — the removal becomes final at purge time. */
-    fun consumeUndo() {
-        pendingUndo.value = null
+    /**
+     * Snackbar dismissed or expired — the removal becomes final at purge
+     * time. RP-160 keyed: only the revision this snackbar actually showed
+     * may be cleared; a newer removal (revision) keeps its own window.
+     */
+    fun consumeUndo(expectedRevision: Int) {
+        pendingUndo.update { current ->
+            if (current?.revision == expectedRevision) null else current
+        }
     }
 
     fun toggleFavorite(book: Book) {

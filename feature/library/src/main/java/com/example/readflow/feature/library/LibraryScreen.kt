@@ -163,10 +163,14 @@ fun LibraryScreen(
 
     // F1.6 (Wave C): undoable removal — one snackbar with an Undo action; letting
     // it expire finalises the removal (purge runs after the 24 h window).
+    // RP-160: the window is keyed on `undoRevision` — a second delete inside an
+    // open window restarts it, and consumeUndo only finalises the revision this
+    // snackbar showed, so a rapid delete is never swallowed or cleared early.
     val removedLabel = stringResource(LibraryR.string.library_removed_snackbar)
     val undoLabel = stringResource(LibraryR.string.library_undo)
-    LaunchedEffect(state.undoPending) {
+    LaunchedEffect(state.undoRevision) {
         if (state.undoPending) {
+            val shownRevision = state.undoRevision
             val result = snackbarHostState.showSnackbar(
                 message = removedLabel,
                 actionLabel = undoLabel,
@@ -174,7 +178,7 @@ fun LibraryScreen(
             )
             when (result) {
                 SnackbarResult.ActionPerformed -> viewModel.undoRemoval()
-                SnackbarResult.Dismissed -> viewModel.consumeUndo()
+                SnackbarResult.Dismissed -> viewModel.consumeUndo(shownRevision)
             }
         }
     }
