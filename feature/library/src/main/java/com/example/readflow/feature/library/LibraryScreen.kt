@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -83,7 +84,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -596,34 +599,71 @@ private fun FilterRow(
                 .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(
+        FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.ALL,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.ALL) },
-            label = { Text(stringResource(LibraryR.string.library_filter_all)) },
+            label = stringResource(LibraryR.string.library_filter_all),
         )
-        FilterChip(
+        FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.READING,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.READING) },
-            label = { Text(stringResource(LibraryR.string.library_filter_reading)) },
+            label = stringResource(LibraryR.string.library_filter_reading),
         )
-        FilterChip(
+        FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.FINISHED,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.FINISHED) },
-            label = { Text(stringResource(LibraryR.string.library_filter_finished)) },
+            label = stringResource(LibraryR.string.library_filter_finished),
         )
-        FilterChip(
+        FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.FAVORITES,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.FAVORITES) },
-            label = { Text(stringResource(LibraryR.string.library_filter_favorites)) },
+            label = stringResource(LibraryR.string.library_filter_favorites),
         )
         BookFormat.entries.filter { it in activeFormats }.forEach { format ->
-            FilterChip(
+            FilterChip48(
                 selected = true,
                 onClick = { onToggleFormat(format) },
-                label = { Text(format.label) },
+                label = format.label,
                 modifier = Modifier.testTag(FORMAT_FILTER_CHIP_TAG_PREFIX + format.name),
             )
         }
+    }
+}
+
+/**
+ * N7 / Design §108 (RP-167): the chip keeps its Material 3 visual pill while
+ * the container supplies the ≥48 dp touch target (same container pattern as
+ * `core:ui` `ColourPicker`). The container is the announced control
+ * (`contentDescription` + `selected` state); the inner chip clears its
+ * semantics so TalkBack sees one labelled button instead of two, and keeps
+ * its own onClick so taps inside the pill hit the chip itself.
+ */
+@Composable
+private fun FilterChip48(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = TOUCH_TARGET_MIN_DP.dp,
+                minHeight = TOUCH_TARGET_MIN_DP.dp,
+            )
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        FilterChip(
+            selected = selected,
+            onClick = onClick,
+            label = { Text(label) },
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 
@@ -877,14 +917,23 @@ private fun BookRow(
             Checkbox(checked = selected, onCheckedChange = { onClick() })
         } else {
             if (book.favorite) {
-                Icon(
-                    Icons.Default.Favorite,
-                    contentDescription = stringResource(LibraryR.string.book_action_unfavorite),
-                    tint = MaterialTheme.colorScheme.primary,
+                // N7 / Design §108 (RP-167): 20 dp heart inside a 48 dp
+                // touch container — same pattern as core:ui ColourPicker.
+                val unfavLabel = stringResource(LibraryR.string.book_action_unfavorite)
+                Box(
                     modifier = Modifier
-                        .size(20.dp)
-                        .clickable(onClick = onToggleFavorite),
-                )
+                        .size(TOUCH_TARGET_MIN_DP.dp)
+                        .clickable(onClick = onToggleFavorite)
+                        .semantics { contentDescription = unfavLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Favorite,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(FAVORITE_ICON_SIZE_DP.dp),
+                    )
+                }
                 Spacer(Modifier.width(4.dp))
             }
             Box {
@@ -1249,6 +1298,12 @@ private const val COUNT_SKELETON_HEIGHT_DP = 16
 
 /** RP-165 (F1.5): test tag for the shared progress bar inside a card. */
 internal const val CARD_PROGRESS_TAG = "library_card_progress"
+
+/** N7 / Design §108 (RP-167): minimum interactive touch target. */
+private const val TOUCH_TARGET_MIN_DP = 48
+
+/** Visual heart size inside the 48 dp favourite container (§108). */
+private const val FAVORITE_ICON_SIZE_DP = 20
 
 /** Minutes per hour for the time-left label. */
 private const val MINUTES_PER_HOUR = 60
