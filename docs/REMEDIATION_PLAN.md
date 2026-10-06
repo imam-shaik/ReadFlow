@@ -198,7 +198,7 @@
 | RP-152 | HIGH | Annotation Center is separate route, not sheet/side pane | Modal sheet phone / pane ≥600 dp | adaptive test | TODO |
 | RP-153 | HIGH | Format filter hard-wired off (`activeFormats = emptySet()`) | Surface in state + visible chip | filter test | DONE `6b6f40e` |
 | RP-154 | HIGH | "Continue reading" section absent | Horizontal recency section | VM section test | DONE `f378b3c` |
-| RP-155 | HIGH | Multi-select lacks add-to-collection; bulk unfavourite | Implement | bulk tests | TODO |
+| RP-155 | HIGH | Multi-select lacks add-to-collection; bulk unfavourite | Implement | bulk tests | DONE `edc4d8d` |
 | RP-156 | HIGH | F9.6: no delete-all confirm; no attachments prompt | Implement | confirm-flow tests | TODO |
 | RP-157 | HIGH | F9.3 draft loss (remember, close-before-write, no retry, no `update()`) | `rememberSaveable` + autosave + save-then-close + Retry + `update()` | rotation + failure tests | TODO |
 | RP-158 | HIGH | Library DB errors swallowed as "No books yet" | `.catch { emit(Error) }` + retry | DB-failure test | DONE `e0b8519` |

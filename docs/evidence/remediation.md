@@ -4526,6 +4526,61 @@ replace it. The test sabotages the schema itself; no in-app corruption
 detector (integrity check) exists — out of scope for this row.
 
 
+### RP-155 — multi-select: no add-to-collection, no bulk unfavourite — DONE 2026-10-06
+
+**Finding.** F1.4 requires multi-select to "add to collection, favourite,
+remove". The bar offered favourite (hard-wired `favorite = true`), delete
+and cancel only: `setFavoritesForSelection` already accepted `false` but
+no UI could ever pass it (a selection of favourites could only be
+re-favourited), and there was no way to add a selection to a collection —
+`toggleBookInCollection` covers one book at a time. The unfavourite
+string (`library_selection_unfavorite`) was already translated and dead.
+
+**Fix.**
+- `LibraryViewModel.addSelectionToCollection(collectionId)`: reads the
+  selection, one-shot membership read
+  (`observeBookIdsOfCollection.first()`), skips books already in the
+  collection (idempotent — a cross-ref PK re-insert can't explode), then
+  clears the selection;
+- `SelectionBar`: the star is now a toggle — `allFavorite` (derived at
+  the call site from `state.books` + `state.selectedIds`) decides between
+  `Star`/"Favorite selected" and `Outlined.StarBorder`/"Unfavorite
+  selected" (shape + label, not colour alone, spec L419); a new
+  PlaylistAdd action (hidden when the user has no collections — CRUD is
+  RP-172) opens a `DropdownMenu` of `state.collections`, each entry
+  adding the whole selection;
+- string `library_selection_add_to_collection` ("Add selected to
+  collection") as the action's purpose label (spec L417).
+
+**Test evidence (red first).** New `LibrarySelectionBulkTest` (2 tests):
+1. VM-level: select 2 of 3 → bulk favourite (third stays unfavoured,
+   selection clears) → bulk unfavourite → add-to-collection (exactly the
+   two selected ids land in the collection) → re-add of existing members
+   is idempotent;
+2. screen-level: b1 pre-favourited ⇒ the SelectionBar star exposes
+   **Unfavorite selected**, clicking it unfavourites b1 and clears the
+   selection; reselecting shows the add affordance, the menu lists "Sci",
+   clicking it puts b1 in the collection.
+- red: `Unresolved reference 'addSelectionToCollection'` +
+  `library_selection_add_to_collection` ×2 (`rp155-red.txt`, EXIT 1);
+- green: library **10/0** (`rp155-green.txt`).
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1 (`rp155-red.txt`).
+- green `:feature:library:testDebugUnitTest` → BUILD SUCCESSFUL, 10/0
+  (`rp155-green.txt`).
+- gates `:feature:library:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → BUILD SUCCESSFUL, EXIT 0 (`rp155-gates.txt`).
+- Commit `edc4d8d`.
+
+**Known gaps.** No bulk "remove from collection" (F1.4's "remove" is the
+delete path; per-book membership removal stays on the detail/chip
+toggle — a bulk remove needs a selected-collection context the state
+doesn't carry). Creating a collection from the menu is RP-172's UI. The
+add affordance is hidden while `state.collections` is empty, so on a
+fresh install it appears only after the first collection exists.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
