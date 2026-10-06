@@ -5115,6 +5115,51 @@ collation (by design — same source as `LOCALIZED`); CI's default locale
 is latin so tests are locale-stable for these fixtures. `observeLibrary`
 orders by numeric timestamps — no text collation needed there.
 
+### RP-170 — Empty reason wrong under collection filter — DONE 2026-10-06
+
+**Finding.** The empty-reason branch gated NO_BOOKS on
+`sel == LibraryFilter.Selection()` — full equality against the default.
+That is the wrong question twice over: (1) the branch's correctness
+depended on `selection.collectionId` being a *mirror* of the
+authoritative `collectionFilterId` flow rather than reading the flow the
+row prescribes; (2) equality also includes `sort`, so a mere sort change
+(not a filter — `Selection.isFiltering` deliberately excludes it) flipped
+an empty library to NO_RESULTS: the user lost the Import CTA behind a
+"Clear filters" button that cannot clear a sort, and could never reach
+import from that state.
+
+**Fix.** NO_BOOKS now checks only what can EXCLUDE books: blank query,
+`status == ALL`, empty `formats`, and `activeCollectionId == null` —
+`activeCollectionId` read from `values[9]` (the `collectionFilterId`
+flow), also reused for `LibraryUiState.collectionFilterId`. Everything
+else empty stays NO_RESULTS.
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryCollectionEmptyTest.kt` ×4 (real
+Room + VM harness):
+- red: `--tests '*LibraryCollectionEmptyTest*'` → EXIT 1, 4 tests /
+  1 failed (rp170-red2.txt): `emptyLibraryWithNonDefaultSort_stillReportsNoBooks`
+  asserted NO_BOOKS, got NO_RESULTS (AssertionError L133). The three
+  collection-contract cases passed *before* the fix — RP-059's mirror
+  already made the collection half behave; they now pin the contract
+  against future divergence.
+- green: 4/4 (rp170-green.txt): empty collection under filter →
+  NO_RESULTS + clear resets `collectionFilterId` to null; empty library
+  under collection → NO_RESULTS; fresh empty library → NO_BOOKS; empty
+  library + TITLE sort → NO_BOOKS.
+- gates: `:feature:library:testDebugUnitTest :core:model:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` → EXIT 0, BUILD SUCCESSFUL in
+  2m16s (rp170-gates.txt) — library suite **28 tests / 0 failures**,
+  model suite green, assemble + lint clean.
+- Code commit `413f1df`.
+
+**Known gaps.** The mirror (`selection.collectionId`) still exists for
+`appliedTo`/`isFiltering` semantics — only the empty-reason authority
+moved to the flow; both are written together in `setCollectionFilter`, so
+no second change point was introduced. Empty-state copy is still binary
+(Import vs Clear filters); a dedicated "collection is empty" message would
+belong to a copy/UX row, not this one.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
