@@ -23,6 +23,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -277,6 +285,11 @@ fun ReaderScreen(
     val context = LocalContext.current
     var chromeVisible by remember { mutableStateOf(true) }
     var externalLinkToConfirm by remember { mutableStateOf<String?>(null) }
+    // RP-135 (F7): immersive reading - bars hidden (transient on edge swipe)
+    // only while a book is actually on screen and the chrome overlay is away.
+    // Loading/error keep normal bars; leaving the reader restores them via the
+    // effect's dispose, so a hidden-bar window never leaks past this screen.
+    ReaderSystemBars(chromeVisible = chromeVisible || state !is ReaderUiState.Ready)
 
     // D14/RP-103: the debounced write is forced the moment the reader is
     // backgrounded (ON_PAUSE/ON_STOP) — waiting for the next tick would lose up
@@ -717,6 +730,11 @@ private fun ReadyReader(
         topBar = {
             if (chromeVisible) {
                 TopAppBar(
+                    // RP-135 (F7): status bar and display cutout (landscape
+                    // notch), explicit so the AC holds regardless of defaults.
+                    windowInsets = WindowInsets.statusBars.union(
+                        WindowInsets.displayCutout,
+                    ),
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = background,
                         titleContentColor = content,
@@ -892,6 +910,14 @@ private fun ReadyReader(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(background)
+                        // RP-135 (F7): the scrubber clears the gesture bar and
+                        // side cutouts (landscape), while its background keeps
+                        // bleeding edge-to-edge behind them.
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+                            ),
+                        )
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     // RP-110 (F7): after a jump big enough to lose the reader's
