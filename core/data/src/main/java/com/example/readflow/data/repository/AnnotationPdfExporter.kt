@@ -7,9 +7,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import com.example.readflow.data.files.stageAtomically
 import com.example.readflow.model.Annotation
 import java.io.File
-import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -148,16 +148,7 @@ class AnnotationPdfExporter @Inject constructor() {
             }
             endPage()
 
-            val tmp = File(target.parentFile, target.name + ".tmp")
-            FileOutputStream(tmp).use { out ->
-                doc.writeTo(out)
-                out.fd.sync()
-            }
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                target.delete()
-                if (!tmp.renameTo(target)) throw java.io.IOException("Couldn't finalise ${target.name}")
-            }
+            stageAtomically(target) { out -> doc.writeTo(out) }
             target
         } finally {
             doc.close()

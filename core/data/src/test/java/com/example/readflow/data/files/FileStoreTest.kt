@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -66,6 +67,42 @@ class FileStoreTest {
         assertEquals(expected, hash)
         assertEquals(bytes.size.toLong(), total)
         assertEquals(true, target.exists())
+    }
+
+    /** RP-133: a write that fails mid-stream must not leave the staged temp. */
+    @Test
+    fun stageAtomically_writeFailure_leavesNoTemp() {
+        val target = fileStore.bookFile("failed", "pdf")
+
+        try {
+            stageAtomically(target) { out ->
+                out.write(1)
+                throw IOException("disk full")
+            }
+            fail("expected IOException")
+        } catch (expected: IOException) {
+            // simulated mid-write failure (disk full)
+        }
+
+        assertFalse("no temp left behind", File(target.parentFile, target.name + ".tmp").exists())
+        assertFalse("no half-written target", target.exists())
+    }
+
+    /** RP-133: a rename that cannot land must not leave the staged temp. */
+    @Test
+    fun writeAtomic_renameFailure_leavesNoTemp() {
+        val target = fileStore.bookFile("occupied", "pdf")
+        target.mkdirs()
+        File(target, "child.txt").writeText("in the way")
+
+        try {
+            fileStore.writeAtomic(target, "x".toByteArray())
+            fail("expected IOException")
+        } catch (expected: IOException) {
+            // a non-empty directory cannot be replaced by the rename
+        }
+
+        assertFalse("no temp left behind", File(target.parentFile, target.name + ".tmp").exists())
     }
 
     /** RP-025: injection/construction must do no disk I/O — dirs appear on first use. */

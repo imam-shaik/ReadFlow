@@ -97,16 +97,7 @@ class FileStore @Inject constructor(
 
     /** Atomic write of bytes (thumbnails, converted files, exports staged in private storage). */
     fun writeAtomic(target: File, bytes: ByteArray) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, target.name + ".tmp")
-        FileOutputStream(tmp).use {
-            it.write(bytes)
-            it.fd.sync()
-        }
-        if (!tmp.renameTo(target)) {
-            target.delete()
-            if (!tmp.renameTo(target)) throw java.io.IOException("Couldn't finalise ${target.name}")
-        }
+        stageAtomically(target) { out -> out.write(bytes) }
     }
 
     fun sha256Of(file: File): String {
@@ -162,5 +153,30 @@ class FileStore @Inject constructor(
 
         /** Free-space re-check cadence during a copy (RP-003; 16 MB of stream). */
         const val FREE_SPACE_CHECK_INTERVAL_BYTES = 16L * 1024 * 1024
+    }
+}
+
+/**
+ * RP-133: stage [write] into `target`'s sibling `.tmp`, fsync, then rename
+ * atomically (spec §7.7 crash recovery). Any failure — the write itself
+ * (disk full) or the rename — deletes the staged temp before rethrowing, so a
+ * failed export/write never leaves an orphan for the RP-002 cold-start sweep
+ * to find. Shared by [FileStore.writeAtomic] and the annotation PDF exporter.
+ */
+internal fun stageAtomically(target: File, write: (FileOutputStream) -> Unit) {
+    target.parentFile?.mkdirs()
+    val tmp = File(target.parentFile, target.name + ".tmp")
+    try {
+        FileOutputStream(tmp).use { out ->
+            write(out)
+            out.fd.sync()
+        }
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) throw IOException("Couldn't finalise ${target.name}")
+        }
+    } catch (e: Exception) {
+        tmp.delete()
+        throw e
     }
 }
