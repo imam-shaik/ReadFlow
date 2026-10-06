@@ -212,7 +212,7 @@
 | RP-166 | MED | Cover `contentDescription=null` | "Cover of {title}" + row semantics | a11y test | DONE `e56b53e` |
 | RP-167 | MED | Touch targets 20 dp / 32 dp chip | 48 dp containers | size test | DONE `25e9733` |
 | RP-168 | MED | ProgressMath/date in composition; no search debounce | Move to VM; 300 ms debounce | perf + debounce | DONE `d5907f5` |
-| RP-169 | MED | Sort not locale-aware | `Collator` + SQL aware | accent-sort test | TODO |
+| RP-169 | MED | Sort not locale-aware | `Collator` + SQL aware | accent-sort test | DONE `4d370f8` |
 | RP-170 | MED | Empty reason wrong under collection filter | Honour `collectionFilterId` | collection-empty test | TODO |
 | RP-171 | MED | Import summary messages dead; English sentinels | Wire `_message`; resources | duplicate-import UI | TODO |
 | RP-172 | MED | No collection create/rename/delete UI (VM APIs dead) | Build UI | lifecycle test | TODO |

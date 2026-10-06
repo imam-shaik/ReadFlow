@@ -5064,6 +5064,57 @@ restore — the input is reapplied, not lost. The trailing clear icon keeps
 its pre-existing `contentDescription = null`; that belongs to the a11y
 sweep rows, not this perf row.
 
+### RP-169 — Sort not locale-aware — DONE 2026-10-06
+
+**Finding.** Every text ordering compared raw `lowercase()` codepoints:
+`LibraryFilter` TITLE/AUTHOR keys and all title tie-breaks (appliedTo +
+continueReading), and SQL `ORDER BY title COLLATE NOCASE` in
+`BookDao.search` (plus `ORDER BY sortKey, name` in `CollectionDao`).
+Codepoint/ASCII order puts accented letters (`Á` = U+00C1) after `z`, so
+"Áztex" sorted below "Zulu" in both layers.
+
+**Fix.**
+- `LibraryFilter` (core:model): TITLE/AUTHOR keys became
+  `collator.getCollationKey(...)` and every title tie-break
+  `thenBy(collator) { it.title }` — one `java.text.Collator.getInstance()`
+  (system locale) created per `appliedTo`/`continueReading` call, since
+  Collator is not thread-safe. Numeric keys (RECENT/ADDED/PROGRESS)
+  untouched; descending set unchanged.
+- SQL (core:data): `BookDao.search` → `ORDER BY title COLLATE LOCALIZED`;
+  `CollectionDao.observeAll` name tie-break → `name COLLATE LOCALIZED`.
+  Verified against Android docs (developer.android.com `SQLiteDatabase`:
+  Android supplies `LOCALIZED` [follows system locale] and `UNICODE`
+  collations) and empirically — Robolectric's SQLite accepts
+  `COLLATE LOCALIZED` (DaoTest green). `LIKE` is unchanged: accent-blind
+  *matching* is a separate search finding, not this sort row.
+
+**Test evidence (red first).**
+- red (model): `:core:model:testDebugUnitTest --tests '*LibraryFilterTest*'`
+  → EXIT 1, 20 tests / 3 failed (rp169-red.txt): title, author and
+  tie-break accent cases all assertional-failed on old code.
+- red (DAO): `:core:data:testDebugUnitTest --tests '*DaoTest*'` → EXIT 1,
+  25 tests / 2 failed (rp169-red-dao.txt): search order
+  `[Zulu, Áztex]` and collection names `[Zulu club, Áztex club]` — both
+  assertion failures (proving the queries execute; no missing-collation
+  error under NOCASE).
+- green: one expectation was corrected during the fix — true collation of
+  `Apple/Áztex/Zulu` is primary-level `p < z`, so `Apple < Áztex < Zulu`
+  (the old-code result `[Apple, Zulu, Áztex]` still fails it):
+  model 20/20 (rp169-green-model.txt), DAO 25/25 (rp169-green-dao.txt).
+- gates: `:core:model:testDebugUnitTest :core:data:testDebugUnitTest
+  :feature:library:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  → EXIT 0, BUILD SUCCESSFUL in 3m43s (rp169-gates.txt) — model
+  **274/274**, data **150/150**, library **24/24**, 0 failures; assemble
+  + lint clean.
+- Code commit `4d370f8`.
+
+**Known gaps.** `LIKE` matching stays ASCII-case-insensitive and
+accent-blind ("alvaro" does not find "Álvaro") — that is a search-result
+finding, out of this sort row. Non-latin scripts get the system locale's
+collation (by design — same source as `LOCALIZED`); CI's default locale
+is latin so tests are locale-stable for these fixtures. `observeLibrary`
+orders by numeric timestamps — no text collation needed there.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
