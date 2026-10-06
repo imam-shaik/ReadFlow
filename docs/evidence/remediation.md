@@ -5847,3 +5847,19 @@ open blocker.
 - One run aborted pre-tests on the shared `classes.jar` lock (sibling session building); `--stop` + retry fixed it - environment, not code.
 
 **Known gaps:** the PDF exporter's write-phase cleanup is exercised only through the shared helper (Robolectric cannot drive `PdfDocument`); no test forces a real disk-full during `writeTo`. `BackupCodec` staging has its own cleanup path and was left alone (restore, not export).
+
+---
+## RP-134 - 1 000 highlights serial restore at open
+
+**Status:** Done (2026-10-06).
+
+**Finding:** `ReaderViewModel.restoreHighlights` walked every persisted text mark of a book in one serial `forEach` with no suspension between marks, so a ~1 000-mark book kept the main dispatcher busy for the entire open-path restore. The per-mark engine work is unavoidable from the reader layer (each `applyHighlight` is its own engine call), but the restore loop itself never yielded.
+
+**Fix:** `restoreHighlights` now chunks the marks with a named `HIGHLIGHT_RESTORE_BATCH_SIZE = 100` and `yield()`s between batches - bounded dispatcher turns, no cap and no dropped marks: every mark still reaches the session, in repository order, skipping unreadable anchors per batch exactly as before.
+
+**Commands + results:**
+- `.\gradlew.bat :feature:reader:testDebugUnitTest --tests '*ReaderHighlightRestoreTest*'` -> BUILD SUCCESSFUL, 3/3, fresh 05:17:27Z. New `reopen_restoresThousandMarks_exactlyOnceWithinBudget` seeds 1 000 PDF-anchored marks, opens the reader, asserts all 1 000 reach the session exactly once (size + distinct-id count) and that open+restore completes inside the named `OPEN_THOUSAND_MARKS_BUDGET_MS = 30_000` budget (measured ~2.7s for the whole test including seeding); the two existing restore tests still pass.
+- Mutation: `.dropLast(1)` on the batch stream (batch-boundary off-by-one) -> all 3 tests FAIL (fresh 05:07:03Z); restore -> 3/3 green again.
+- One rerun aborted on the shared `core:model` classes.jar lock (sibling session building); `--stop` + retry - environment, not code.
+
+**Known gaps:** the engine-side cost when a navigator is already attached (reflow's `HighlightBuffer.put` re-declares the whole group per mark - O(n^2) serialisation at n=1 000) lives in `document/reflow`, which is off-limits for this wave; a batch decoration API there is a candidate for a future ADR if 1 000-mark EPUB books show measurable reopen lag (PDF's `applyHighlight` is a no-op, so the reader-layer batching is the dominant lever for PDF). The 30 s budget is a gross-regression guard, not a CI micro-benchmark.
