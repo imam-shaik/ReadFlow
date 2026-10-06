@@ -419,4 +419,17 @@ class LibraryViewModel @Inject constructor(
             }
         }
     }
+
+    /** F1.4 (RP-155): adds every selected book to [collectionId]; already-present
+     *  members are skipped (idempotent), then the selection is cleared. */
+    fun addSelectionToCollection(collectionId: String) {
+        val ids = _selectedIds.value.toList()
+        viewModelScope.launch {
+            val members = bookRepository.observeBookIdsOfCollection(collectionId).first().toSet()
+            ids.filter { it !in members }.forEach { id ->
+                bookRepository.addBookToCollection(collectionId, id)
+            }
+            clearSelection()
+        }
+    }
 }

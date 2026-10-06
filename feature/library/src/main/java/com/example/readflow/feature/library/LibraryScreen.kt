@@ -40,12 +40,14 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -183,13 +185,25 @@ fun LibraryScreen(
         }
     }
 
+    // RP-155 (F1.4): the SelectionBar needs the selection's favourite state
+    // (all-favourite ⇒ the star must UNfavourite) and the collection list for
+    // its add-to-collection menu — both derived from state already on screen.
+    val selectedBooks = when (val booksState = state.books) {
+        is ResultState.Success -> booksState.data.filter { it.id in state.selectedIds }
+        else -> emptyList()
+    }
+    val selectionAllFavorite = selectedBooks.isNotEmpty() && selectedBooks.all { it.favorite }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectedIds.isNotEmpty()) {
                 SelectionBar(
                     count = state.selectedIds.size,
-                    onFavorite = { viewModel.setFavoritesForSelection(favorite = true) },
+                    allFavorite = selectionAllFavorite,
+                    collections = state.collections,
+                    onToggleFavorite = { viewModel.setFavoritesForSelection(favorite = !selectionAllFavorite) },
+                    onAddToCollection = viewModel::addSelectionToCollection,
                     onDelete = { deleteDialogForSelection = true },
                     onCancel = viewModel::clearSelection,
                 )
@@ -505,10 +519,18 @@ private fun LibraryTopBar(
 @Composable
 private fun SelectionBar(
     count: Int,
-    onFavorite: () -> Unit,
+    allFavorite: Boolean,
+    collections: List<com.example.readflow.model.BookCollection>,
+    onToggleFavorite: () -> Unit,
+    onAddToCollection: (String) -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    // RP-155 (F1.4): favourite is a toggle — all-favourite ⇒ the star offers
+    // the UNfavourite action (state is also carried by icon shape + label,
+    // not colour alone). Add-to-collection opens a menu of existing
+    // collections (hidden when there are none — CRUD lives in RP-172).
+    var addMenuOpen by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(stringResource(LibraryR.string.library_selection_count, count)) },
         navigationIcon = {
@@ -517,8 +539,36 @@ private fun SelectionBar(
             }
         },
         actions = {
-            IconButton(onClick = onFavorite) {
-                Icon(Icons.Default.Star, contentDescription = stringResource(LibraryR.string.library_selection_favorite))
+            IconButton(onClick = onToggleFavorite) {
+                if (allFavorite) {
+                    Icon(
+                        Icons.Outlined.StarBorder,
+                        contentDescription = stringResource(LibraryR.string.library_selection_unfavorite),
+                    )
+                } else {
+                    Icon(Icons.Default.Star, contentDescription = stringResource(LibraryR.string.library_selection_favorite))
+                }
+            }
+            if (collections.isNotEmpty()) {
+                Box {
+                    IconButton(onClick = { addMenuOpen = true }) {
+                        Icon(
+                            Icons.Default.PlaylistAdd,
+                            contentDescription = stringResource(LibraryR.string.library_selection_add_to_collection),
+                        )
+                    }
+                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                        collections.forEach { collection ->
+                            DropdownMenuItem(
+                                text = { Text(collection.name) },
+                                onClick = {
+                                    addMenuOpen = false
+                                    onAddToCollection(collection.id)
+                                },
+                            )
+                        }
+                    }
+                }
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, contentDescription = stringResource(LibraryR.string.library_selection_delete))

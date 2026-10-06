@@ -49,6 +49,7 @@
     <string name="library_selection_favorite">Favorite selected</string>
     <string name="library_selection_unfavorite">Unfavorite selected</string>
     <string name="library_selection_cancel">Cancel selection</string>
+<string name="library_selection_add_to_collection">Add selected to collection</string>
     <string name="library_delete_confirm_title">Delete %1$d books?</string>
     <string name="library_delete_confirm_body">Your files are not affected — only the copies in ReadFlow are removed.</string>
     <string name="library_delete_confirm_action">Delete</string>
