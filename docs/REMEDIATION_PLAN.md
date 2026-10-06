@@ -201,7 +201,7 @@
 | RP-155 | HIGH | Multi-select lacks add-to-collection; bulk unfavourite | Implement | bulk tests | TODO |
 | RP-156 | HIGH | F9.6: no delete-all confirm; no attachments prompt | Implement | confirm-flow tests | TODO |
 | RP-157 | HIGH | F9.3 draft loss (remember, close-before-write, no retry, no `update()`) | `rememberSaveable` + autosave + save-then-close + Retry + `update()` | rotation + failure tests | TODO |
-| RP-158 | HIGH | Library DB errors swallowed as "No books yet" | `.catch { emit(Error) }` + retry | DB-failure test | TODO |
+| RP-158 | HIGH | Library DB errors swallowed as "No books yet" | `.catch { emit(Error) }` + retry | DB-failure test | DONE `e0b8519` |
 | RP-159 | HIGH | Cover regenerate deletes old cover first | Render-then-swap | failure keeps old test | TODO |
 | RP-160 | HIGH | Rapid deletes clobber single-slot undo | Multi-slot/keyed undo | two-delete test | DONE `3ada2ef` |
 | RP-161 | HIGH | Missing book id = endless spinner | Sealed not-found state | bad-id test | DONE `4c2925f` |

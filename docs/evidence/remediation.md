@@ -4474,6 +4474,57 @@ keyed consume, but the union-restore itself is not mutex-guarded against
 a concurrent `undoRemoval()` — both paths clear via the same slot, so
 the loser simply no-ops (verified by construction, not tested).
 
+### RP-158 — library DB errors swallowed as "No books yet" — DONE 2026-10-06
+
+**Finding.** `booksFlow` ended in `.catch { emit(emptyList()) }`, so any
+query failure became an empty list — and with a blank query and default
+selection that is exactly `Empty(NO_BOOKS)`: the "Nothing here yet,
+import a book" first-run state. A corrupted/broken database therefore
+looked like a fresh install. The screen *had* an Error branch
+(`library_error_title` + `error.userMessage`) but it was unreachable
+dead code, and there was no retry anywhere.
+
+**Fix.** `booksFlow` now emits `Flow<ResultState<List<Book>>>`:
+- the `catch` sits **inside** `flatMapLatest` and emits
+  `ResultState.Error(AppError.Io(cause), retryable = true)` — only that
+  subscription ends, so the new `retryTrigger`/`retryLoad()` (a third
+  input to booksFlow's combine) can re-subscribe the query. An outer
+  catch was implemented first; it **completes** `booksFlow` after the
+  first error, permanently stranding retry — the test's retry round-trip
+  caught this on the first green attempt;
+- `CancellationException` is explicitly rethrown (RP-211's lesson —
+  never swallow cancellation);
+- the uiState combine checks `is ResultState.Error` **before** the
+  empty-reason branches, so a failure can never read as NO_BOOKS;
+- screen: dedicated Error branch — `library_error_title` + new
+  `library_load_failed_body` + Retry button gated on `retryable`; the
+  else branch (unsupported/permission) drops its now-dead Error cast.
+
+**Test evidence (red first).** New `LibraryDbFailureTest`: seed → await
+Success → `DROP TABLE books` (PRAGMA foreign_keys OFF first) →
+re-subscribe via a query change → await `Error(retryable = true)` →
+render screen (title, body, Retry) → click Retry → await a **fresh**
+`Error` instance (identity `!==` the first) against the still-broken
+schema, proving retry re-subscribes and the UI stays honest.
+- red: `Unresolved reference 'library_retry'` (`rp158-red.txt`, EXIT 1);
+- green: library **8/0** (`rp158-green2.txt`); first green attempt
+  failed on the retry await with the outer-catch design (timeout at
+  LibraryDbFailureTest.kt:133).
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1 (`rp158-red.txt`).
+- green `:feature:library:testDebugUnitTest` → BUILD SUCCESSFUL, 8/0
+  (`rp158-green2.txt`).
+- gates `:app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL, EXIT 0
+  (`rp158-gates.txt`).
+- Commit `e0b8519`.
+
+**Known gaps.** `AppError.Io`'s default userMessage ("…while reading
+this file") is not shown by this screen (it uses resources) but would
+be visible to any future consumer — RP-047's message-key sweep should
+replace it. The test sabotages the schema itself; no in-app corruption
+detector (integrity check) exists — out of scope for this row.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
