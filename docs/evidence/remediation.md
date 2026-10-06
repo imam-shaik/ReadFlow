@@ -4652,6 +4652,63 @@ test deps (it had none); the compose rule is the v2
 `androidx.compose.ui.test.junit4.v2.createComposeRule` used by
 feature:library.
 
+### RP-159 — Cover regenerate deletes old cover first — DONE 2026-10-06
+
+**Finding.** `CoverGenerator.regenerateFor` (app) called
+`bookRepository.clearCover(bookId)` *before* rendering. The render runs in a
+best-effort `catch`, so every failure mode — engine `open()` throwing,
+render throwing — left a previously covered book with `coverPath = null`
+and an orphaned thumbnail file: a "cosmetic" retry path destroyed working
+data instead of risking it (N-data-safety). `BookCoverRegenerator`'s KDoc
+even documented the lossy contract as intended behaviour.
+
+**Fix.** Render-then-swap. `regenerateFor` no longer pre-clears: it fetches
+the book and renders; `renderAndPersist` compresses, then
+`fileStore.writeAtomic` (stage + rename, FileStore.kt L99) overwrites the
+single thumbnail slot `${id}.png` and `setCover` re-points the DB row at
+the same path. Success replaces bytes in place (Room still emits — it
+invalidates per table, not per value); any failure before the atomic write
+leaves DB row *and* file untouched, so the old cover keeps showing and the
+next pass retries. Interface KDoc updated to the non-lossy contract. The
+two production callers (`BookDetailViewModel.regenerateCover`,
+`LibraryViewModel.regenerateCover`) are fire-and-forget launches with no
+UI keyed on a transient null — verified before removing the clear.
+
+**Test evidence (red first).** New `app/src/test/.../CoverRegenerateTest.kt`
+(Robolectric sdk 34, real in-memory Room `BookRepository` + real
+`FileStore`, seeded cover file + DB row):
+- `failedRenderKeepsTheExistingCover` — `DocumentEngineFactory` SAM throws →
+  asserts `coverPath` still points at the old file *and* file bytes are
+  byte-identical to the seed.
+- `successfulRenderSwapsTheCoverInPlace` — fake `DocumentSession.renderRegion`
+  returns a bitmap → asserts path is the same slot and the bytes changed.
+  (The fake session mirrors `ReaderFailureMatrixTest`'s `FakeSession` shape;
+  `app/build.gradle.kts` gained `room.runtime`/`room.ktx` test deps because
+  `core:data` keeps Room `implementation`-internal.)
+
+**Commands + results:**
+- Red: `.\gradlew.bat :app:testDebugUnitTest --tests '*CoverRegenerateTest*'` ->
+  EXIT 1, `failedRenderKeepsTheExistingCover FAILED — java.lang.AssertionError
+  at CoverRegenerateTest.kt:117`, `2 tests completed, 1 failed`
+  (rp159-red2.txt) — first red run also exposed a compile error (suspend
+  `get()` called outside a coroutine), fixed to `runBlocking { … }`.
+- Green: same command after the fix -> EXIT 0, BUILD SUCCESSFUL, 2/2
+  (rp159-green.txt).
+- Gates: `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` -> EXIT 0, BUILD SUCCESSFUL in 1m15s (rp159-gates.txt) —
+  whole app test suite (existing 4 + new 2), assemble, lint all clean.
+- Code commit `ed1c33b` (CoverGenerator, BookCoverRegenerator KDoc, test,
+  app test deps).
+
+**Known gaps.** `BookRepository.clearCover` lost its only production
+caller; kept deliberately (public repo API with a passing test pinning it —
+`BookRepositoryCollectionsTest.clearCover_removesThumbnailPath_soPassRegenerates`)
+rather than deleting covered functionality (rule 12). A failed render that
+succeeds on the *fallback* path (source render fails → typographic
+`GeneratedCover`) still swaps the old cover for a generated one — that is
+an intentional design choice of `renderAndPersist`, not a regression, and
+is unchanged by RP-159.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
