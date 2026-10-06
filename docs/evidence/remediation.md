@@ -5729,3 +5729,22 @@ open blocker.
 - Lint: reader 0 errors / 2 warnings (baseline `PluralsCandidate` + `UseKtx`), library 0 errors / 7 warnings (all pre-existing `PluralsCandidate`, none in changed strings). Leftover-ref grep (`state.message|library_duplicate|DUPLICATE_MESSAGE|consumeMessage`) -> 0.
 
 **Known gaps:** `SpeedViewModel.GENERIC_OPEN_FAILURE = "Couldn't open this book."` still sits in the sibling session's uncommitted speedread files; `AppError`'s own seven default English messages remain RP-047's scope; the reader fallback copy is asserted at the VM level (message is null) but not via a Compose UI test.
+
+---
+## RP-133 - export temp file orphan on failure
+
+**Status:** Done (2026-10-06).
+
+**Finding:** Two atomic-write sites staged `target.tmp` without a failure path: `FileStore.writeAtomic` (annotations export payload, covers, reader attachments) orphaned the temp when `FileOutputStream` failed mid-write (disk full) or when the final rename could not land; `AnnotationPdfExporter.export` (F9.7 PDF export) orphaned it whenever `PdfDocument.writeTo` threw - the common disk-full case. `FileStore.copyWithHash` already deleted on failure; `StorageSweeper` (RP-002) only reclaims such orphans at the next cold start.
+
+**Fix:**
+- New shared `stageAtomically(target, write)` in `core/data/.../files/FileStore.kt`: stage into the sibling `.tmp`, fsync, rename - any exception deletes the staged temp before rethrowing (same contract `copyWithHash` already honoured).
+- `FileStore.writeAtomic` now delegates to it (its rename path previously had no cleanup at all).
+- `AnnotationPdfExporter` calls it instead of its bespoke block, so a failed PDF export deletes the temp; the kdoc contract line stays true because the helper IS the FileStore contract.
+
+**Commands + results:**
+- `.\gradlew.bat :core:data:testDebugUnitTest --tests '*FileStoreTest*' --tests '*AnnotationPdfExporterTest*'` -> BUILD SUCCESSFUL; FileStoreTest 5/5 (new `stageAtomically_writeFailure_leavesNoTemp` injects a mid-write `IOException` after a byte is staged and asserts no `.tmp` and no target; new `writeAtomic_renameFailure_leavesNoTemp` forces the rename onto a non-empty directory and asserts no `.tmp`), AnnotationPdfExporterTest 3/3 (math-only - full `export()` still cannot run under Robolectric, as that file documents).
+- Mutation: deleted the `tmp.delete()` from the helper's catch -> both new tests FAIL (fresh run 04:26Z, failures=2); restore -> both green again.
+- One run aborted pre-tests on the shared `classes.jar` lock (sibling session building); `--stop` + retry fixed it - environment, not code.
+
+**Known gaps:** the PDF exporter's write-phase cleanup is exercised only through the shared helper (Robolectric cannot drive `PdfDocument`); no test forces a real disk-full during `writeTo`. `BackupCodec` staging has its own cleanup path and was left alone (restore, not export).

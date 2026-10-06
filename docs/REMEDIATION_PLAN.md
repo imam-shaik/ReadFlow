@@ -171,7 +171,7 @@
 | RP-130 | MED | Chapter progress/COMPLETED/mark-finished missing | Implement F6 remainder | tests | DONE 2026-10-04 |
 | RP-131 | MED | `SpeedUiState` boolean soup; chrome state not saveable | Sealed state; `rememberSaveable` | rotation test | TODO |
 | RP-132 | MED | VM hardcoded messages (Dep 047) | Resources | sweep | DONE 2026-10-04 |
-| RP-133 | MED | Export temp file orphan on failure | Delete on failure | failure test | TODO |
+| RP-133 | MED | Export temp file orphan on failure | Delete on failure | failure test | DONE 2026-10-06 |
 | RP-134 | MED | 1 000 highlights serial restore at open | Batch/limit | timed open test | TODO |
 | RP-135 | MED | Immersive mode + cutout insets missing | Implement F7 | manual + insets | TODO |
 | RP-136 | MED | `systemGestures` deferral absent; predictive back disabled | Insets filter; manifest + `BackHandler` | gesture manual check | TODO |
