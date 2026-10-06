@@ -23,10 +23,27 @@ import kotlinx.coroutines.launch
  * C.1: everything the detail route shows — full metadata, reading progress,
  * favourite, cover regeneration, collection membership and the undoable removal.
  */
+/**
+ * RP-161: load lifecycle of the detail route. Before, the UI only had
+ * `book == null` (spinner) and a `missing` flag that required an explicit
+ * removal — a bad route id therefore spun forever. The sealed state makes
+ * "not found" reachable without a removal and keeps the spinner honest.
+ */
+sealed interface BookDetailStatus {
+    /** No library emission yet — spinner. */
+    data object Loading : BookDetailStatus
+
+    /** The library loaded and this id is not in it (bad link or purge). */
+    data object NotFound : BookDetailStatus
+
+    /** The book is on screen. */
+    data object Ready : BookDetailStatus
+}
+
 data class BookDetailUiState(
     val book: Book? = null,
+    val status: BookDetailStatus = BookDetailStatus.Loading,
     val collections: List<CollectionMembership> = emptyList(),
-    val missing: Boolean = false,
     val undoPending: Boolean = false,
 )
 
@@ -47,7 +64,6 @@ class BookDetailViewModel @Inject constructor(
 
     private val bookId: String = checkNotNull(savedStateHandle[ARG_BOOK_ID])
 
-    private val removed = MutableStateFlow(false)
     private val undoable = MutableStateFlow(false)
 
     /**
@@ -78,12 +94,15 @@ class BookDetailViewModel @Inject constructor(
         bookRepository.observeLibrary().map { books -> books.firstOrNull { it.id == bookId } },
         bookRepository.observeCollections(),
         membershipsFlow,
-        combine(removed, undoable) { r, u -> r to u },
-    ) { book, collections, memberships, undoState ->
-        val (isRemoved, canUndo) = undoState
+        undoable,
+    ) { book, collections, memberships, canUndo ->
         val containsById = memberships.toMap()
         BookDetailUiState(
             book = book,
+            // The first emission is also the verdict: combine cannot run
+            // before the library flow answers, so `null` here means the id
+            // really is absent (RP-161), not "still loading".
+            status = if (book == null) BookDetailStatus.NotFound else BookDetailStatus.Ready,
             collections = collections.map { collection ->
                 CollectionMembership(
                     id = collection.id,
@@ -91,7 +110,6 @@ class BookDetailViewModel @Inject constructor(
                     contains = containsById[collection.id] ?: false,
                 )
             },
-            missing = book == null && isRemoved,
             undoPending = canUndo,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_TIMEOUT_MS), BookDetailUiState())
@@ -125,11 +143,12 @@ class BookDetailViewModel @Inject constructor(
      * C.1 removal: soft delete so Undo stays possible; the notes choice decides
      * the fate of annotations at purge time (captured for the purge worker via
      * the removal record — kept with the same semantics as the library dialog).
+     * The route flips to `NotFound` on its own once the book leaves the
+     * library, so only the undo window is tracked here (RP-161).
      */
     fun remove(deleteNotes: Boolean) {
         viewModelScope.launch {
             bookRepository.removeBook(bookId, deleteNotes)
-            removed.value = true
             undoable.value = true
         }
     }
@@ -139,7 +158,6 @@ class BookDetailViewModel @Inject constructor(
         undoable.value = false
         viewModelScope.launch {
             bookRepository.restoreBook(bookId)
-            removed.value = false
         }
     }
 

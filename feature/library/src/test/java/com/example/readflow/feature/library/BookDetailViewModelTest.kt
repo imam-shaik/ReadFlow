@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -75,7 +76,7 @@ class BookDetailViewModelTest {
         // Real 2 s deadline: runBlocking's clock is wall time, so a stream that
         // never emits fails instead of hanging the suite.
         val state = withTimeoutOrNull(2_000) {
-            vm.uiState.first { it.book != null || it.missing }
+            vm.uiState.first { it.status != BookDetailStatus.Loading }
         }
         assertNotNull(
             "uiState must emit for a book whose library has zero collections",
@@ -83,6 +84,20 @@ class BookDetailViewModelTest {
         )
         assertEquals(bookId, state!!.book?.id)
         assertTrue(state.collections.isEmpty())
+    }
+
+    @Test
+    fun unknownBookIdResolvesToNotFoundInsteadOfSpinning() = runBlocking {
+        val vm = createViewModel(bookId = "no-such-book")
+        val state = withTimeoutOrNull(2_000) {
+            vm.uiState.first { it.status == BookDetailStatus.NotFound }
+        }
+        assertNotNull(
+            "RP-161: a bad route id must reach NotFound, never spin forever",
+            state,
+        )
+        assertNull("an unknown id has no book", state!!.book)
+        assertEquals(BookDetailStatus.NotFound, state.status)
     }
 
     @Test
@@ -99,7 +114,7 @@ class BookDetailViewModelTest {
 
     // ---- helpers ------------------------------------------------------------
 
-    private fun createViewModel() = BookDetailViewModel(
+    private fun createViewModel(bookId: String = this.bookId) = BookDetailViewModel(
         savedStateHandle = SavedStateHandle(mapOf(BookDetailViewModel.ARG_BOOK_ID to bookId)),
         bookRepository = bookRepository,
         coverRegenerator = NoopRegenerator,

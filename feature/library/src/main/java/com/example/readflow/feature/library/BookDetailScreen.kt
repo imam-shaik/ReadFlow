@@ -109,8 +109,17 @@ fun BookDetailScreen(
             )
         },
     ) { padding ->
-        when {
-            state.missing -> Column(
+        when (state.status) {
+            BookDetailStatus.Loading -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(Modifier.padding(32.dp))
+            }
+
+            BookDetailStatus.NotFound -> Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -123,16 +132,7 @@ fun BookDetailScreen(
                 )
             }
 
-            state.book == null -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(Modifier.padding(32.dp))
-            }
-
-            else -> {
+            BookDetailStatus.Ready -> {
                 val book = state.book ?: return@Scaffold
                 Column(
                     modifier = Modifier
