@@ -204,15 +204,27 @@ class LibraryViewModel @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             val collections = values[8] as List<BookCollection>
             val query = values[0] as String
+            // RP-170: the ACTIVE COLLECTION is read from the authoritative
+            // collectionFilterId flow (the selection copy is a mirror).
+            val activeCollectionId = values[9] as String?
             val visible = LibraryFilter.appliedTo(books, sel)
             LibraryUiState(
                 query = query,
                 books = when (booksRaw) {
-                    // RP-158: the failure outranks the empty checks — an
+                    // RP-158: the failure outranks the empty checks - an
                     // errored query would otherwise read as NO_BOOKS.
                     is ResultState.Error -> booksRaw
                     else -> when {
-                        books.isEmpty() && query.isBlank() && sel == LibraryFilter.Selection() ->
+                        // RP-170: NO_BOOKS only when nothing can EXCLUDE books
+                        // — query, status/format facets, active collection.
+                        // Full Selection() equality was wrong: a mere sort
+                        // change (not a filter, see Selection.isFiltering)
+                        // flipped an empty library to NO_RESULTS, hiding the
+                        // Import CTA behind a "Clear filters" that cannot
+                        // clear a sort.
+                        books.isEmpty() && query.isBlank() && activeCollectionId == null &&
+                            sel.status == LibraryFilter.StatusFilter.ALL &&
+                            sel.formats.isEmpty() ->
                             ResultState.Empty(EmptyReason.NO_BOOKS)
                         books.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
                         else -> ResultState.Success(visible)
@@ -233,7 +245,7 @@ class LibraryViewModel @Inject constructor(
                 // to 10; every index above was re-based but this one was not,
                 // so the library route threw AIOOBE(10) on its first emission
                 // and the screen spun forever (caught by RP-146's test).
-                collectionFilterId = values[9] as String?,
+                collectionFilterId = activeCollectionId,
                 // RP-168: computed once per book-list emission, reused across
                 // unrelated uiState emissions (identity-cached in cardMetaFor).
                 cardMeta = cardMetaFor(books),
