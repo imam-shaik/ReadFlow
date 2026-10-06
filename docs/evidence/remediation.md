@@ -5161,6 +5161,70 @@ no second change point was introduced. Empty-state copy is still binary
 belong to a copy/UX row, not this one.
 
 
+### RP-171 - Import summary messages dead; English sentinels - DONE 2026-10-06
+
+**Finding.** `LibraryScreen` never read `state.importInFlight` — an
+import batch had zero progress UI — and `library_importing` had been dead
+since the baseline snapshot. `ImportWorker`'s fallback failure reason was
+the hardcoded English `GENERIC_FAILURE` sentinel, which travels in the
+worker's output data to the summary sheet's `Failed:` line. The row's fix
+column ("Wire `_message`") is stale: RP-132 deliberately deleted that
+channel; failure reasons reach the sheet as localized strings embedded in
+the `failures` array, not via a VM message channel. No feature:library
+test covered `importSummary` or the duplicate lines.
+
+**Fix.**
+- `LibraryScreen`: in-flight banner below `FilterRow` while
+  `state.importInFlight` — `library_importing` text + indeterminate
+  `LinearProgressIndicator`, `testTag` `IMPORT_PROGRESS_TAG`.
+- `ImportWorker`: generic reason now `R.string.import_failure_generic`
+  (new shared resource in `core:data` strings); `GENERIC_FAILURE` const
+  deleted (no dead code). Typed `AppError.userMessage` failures are
+  untouched — `ImportWorker` is listed as an RP-047 consumer.
+- The summary sheet itself needed no change — it already rendered
+  `library_summary_added/duplicates/failed_reason/done`; the tests pin it.
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryImportSummaryUiTest.kt` ×3, against
+the REAL pipeline (in-memory Room, real `LibraryViewModel`,
+`WorkManagerTestInitHelper` + `SynchronousExecutor`, real `ImportWorker`
+built by the `WorkerFactory`, content streams registered on the shadow
+ContentResolver):
+- red (rp171-red/red2.txt): compile failure — unresolved
+  `IMPORT_PROGRESS_TAG` (the missing banner); rp171-red3.txt: unresolved
+  `import_failure_generic` (the missing resource). Both symbols are the
+  exact changes under test.
+- green (rp171-green3.txt): 3/3 — duplicate batch (added=1 → same bytes →
+  added=0, duplicates=1, all `library_summary_*` lines rendered);
+  in-flight banner appears while gated, disappears after the batch;
+  generic failure renders `library_summary_failed_reason` filled from the
+  resource, not English code.
+- stability: the first full-suite runs were flaky (rp171-gates.txt,
+  rp171-full-rerun.txt: `duplicateImportBatch` timed out twice) because
+  `runBlocking { withTimeout { uiState.first { … } } }` blocks the test
+  thread while WorkManager/collector updates sit in Robolectric's paused
+  main-looper queue (suppressed `UnExecutedRunnablesException`).
+  Replaced with `awaitUi`/`awaitWorkRunning` helpers that drain via
+  `compose.waitForIdle()` every poll: class ×3 + full suite ×4 green
+  (rp171-stability*.txt).
+- gates (rp171-gates2.txt): `:feature:library:testDebugUnitTest
+  :core:model:testDebugUnitTest :core:data:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` → EXIT 0, BUILD SUCCESSFUL in
+  2m18s — library suite **31 tests / 0 failures**, model + data suites
+  green, assemble + lint clean.
+- Code commit `83014a5`.
+
+**Known gaps.**
+- `_message` wiring not done: the channel no longer exists (RP-132);
+  typed `AppError` failure text stays English until RP-047.
+- `AppError.Duplicate` is dead (never constructed; `BookImporter` returns
+  `ImportOutcome.Duplicate`) — cleanup belongs to RP-047.
+- Banner is indeterminate; no position/total bar (overlaps RP-174).
+- The reason string is resolved in the worker at import time, so a locale
+  switch mid-session won't re-localize past summaries (same limitation as
+  every other worker-emitted string).
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
