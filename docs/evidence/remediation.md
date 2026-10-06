@@ -4187,6 +4187,38 @@ only through "Any colour" (palette is closed by design, F9.2). UI-level
 (Compose) coverage of the new chips is preview/manual; the plan's
 "VM facet tests" gate is met.
 
+### RP-180 — `feature:annotations` dependency hygiene — MED — DONE 2026-10-04
+
+**Finding.** Two build-file defects:
+1. `implementation(project(":document:api"))` with **zero**
+   `com.example.readflow.document.*` imports anywhere in the module's
+   sources (grep over `feature/annotations/src`).
+2. The module calls `androidx.activity.compose
+   .rememberLauncherForActivityResult` (four export SAF launchers) but
+   never declared `androidx.activity:activity-compose` — it compiled only
+   through a transitive chain, while `app`, `feature:library` and
+   `feature:goals` all declare it explicitly.
+
+**Fix.** Removed `:document:api`; added
+`implementation(libs.activity.compose)` in the same position the sibling
+feature modules use. No other changes.
+
+**Test evidence (dependency check).** Grep proved the import count (0
+`document`, 2 `androidx.activity`); the *build itself* is the check —
+removing a dependency and still compiling the whole app proves it was
+unused, and the explicit `activity-compose` line resolving proves the
+declaration is correct.
+
+**Commands + results (hash).**
+- `:feature:annotations:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**; `feature:annotations`
+  **12/0**.
+- Commit `1278207`.
+
+**Known gaps.** No automated guard against future unused-project
+dependencies (a build-conventions check would be CI-level, outside this
+row). `:document:api` remains declared by other modules that do use it.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 

@@ -223,7 +223,7 @@
 | RP-177 | MED | Zero previews in feature modules | `@Preview` for every component | preview compile | TODO |
 | RP-178 | MED Dep 004 | N3 AC hash test absent | Instrumented hash+existence test | `androidTest` | TODO |
 | RP-179 | MED | List covers may decode at source size | Bounded `.size(...)` | memory note | TODO |
-| RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | TODO |
+| RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | DONE `1278207` |
 | RP-181 | MED | Selection edge cases (stale ids, empty undo, sequential bulk) | Fix | selection tests | TODO |
 | RP-182 | MED | Library card time-left uses hardcoded 230 WPM | Rolling-WPM inject | value test | TODO |
 | RP-183 | LOW | ktlint: dup/unused imports, mojibake, glued braces | Fix | lint clean | TODO |
