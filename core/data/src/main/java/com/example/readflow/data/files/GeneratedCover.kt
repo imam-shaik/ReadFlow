@@ -117,7 +117,8 @@ object GeneratedCover {
     const val ELLIPSIS = "…"
     const val TWO_F = 2f
 
-    // Named fractions of the canvas size (rule 13) — tuned for 480×720 covers.
+    // Named fractions of the canvas size (rule 13) — tuned for the spec's
+    // 360×540 covers (RP-163); aspect-neutral by construction.
     const val MARGIN_FRACTION = 0.12f
     const val TITLE_BAND_TOP_FRACTION = 0.30f
     const val TITLE_BAND_HEIGHT_FRACTION = 0.34f

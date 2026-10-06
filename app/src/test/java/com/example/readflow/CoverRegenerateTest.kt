@@ -26,11 +26,13 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * RP-159 (spec F2): regeneration used to `clearCover` BEFORE rendering, so
@@ -38,19 +40,23 @@ import org.robolectric.annotation.Config
  * cover was destroyed by a "cosmetic" operation. Render-then-swap: the DB
  * row and the file stay untouched until the new bytes are atomically in
  * place.
+ *
+ * RP-163 (spec F2): the slot format is WebP — an already-WebP cover swaps
+ * bytes in place, and a legacy PNG slot is superseded (and removed) only
+ * after the WebP is written.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CoverRegenerateTest {
 
     private val bookId = "b1"
+    private val oldCoverBytes = "OLD-COVER-BYTES".toByteArray()
 
     private lateinit var context: Context
     private lateinit var db: ReadFlowDatabase
     private lateinit var bookRepository: BookRepository
     private lateinit var fileStore: FileStore
-    private lateinit var oldCoverFile: File
-    private lateinit var oldCoverBytes: ByteArray
 
     @Before
     fun setUp() {
@@ -68,9 +74,6 @@ class CoverRegenerateTest {
             FileStore(context),
         )
         fileStore = FileStore(context)
-        oldCoverFile = fileStore.thumbnailsDir.resolve("$bookId.png")
-        oldCoverBytes = "OLD-COVER-BYTES".toByteArray()
-        oldCoverFile.writeBytes(oldCoverBytes)
         runBlocking {
             db.bookDao().insert(
                 BookEntity(
@@ -82,7 +85,7 @@ class CoverRegenerateTest {
                     sizeBytes = 1L,
                     storedPath = "/b1.pdf",
                     readablePath = null,
-                    coverPath = oldCoverFile.absolutePath,
+                    coverPath = null,
                     totalPages = 10,
                     totalWords = 1_000,
                     status = "READING",
@@ -103,8 +106,29 @@ class CoverRegenerateTest {
         db.close()
     }
 
+    /** Writes [bytes] to the named thumbnail slot and points the book at it. */
+    private fun seedCover(fileName: String, bytes: ByteArray = oldCoverBytes): File {
+        val file = fileStore.thumbnailsDir.resolve(fileName)
+        file.writeBytes(bytes)
+        runBlocking { bookRepository.setCover(bookId, file.absolutePath) }
+        return file
+    }
+
+    private fun replacementGenerator(): CoverGenerator {
+        val replacement = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888)
+        replacement.eraseColor(0xFF224466.toInt())
+        return CoverGenerator(
+            bookRepository = bookRepository,
+            fileStore = fileStore,
+            engineFactory = DocumentEngineFactory { _, _ ->
+                Result.success(FakeCoverSession(rendered = replacement))
+            },
+        )
+    }
+
     @Test
     fun failedRenderKeepsTheExistingCover() {
+        val slot = seedCover("$bookId.webp")
         val generator = CoverGenerator(
             bookRepository = bookRepository,
             fileStore = fileStore,
@@ -116,39 +140,53 @@ class CoverRegenerateTest {
         val stored = runBlocking { bookRepository.get(bookId) }
         assertEquals(
             "a failed render must not clear the stored cover",
-            oldCoverFile.absolutePath,
+            slot.absolutePath,
             stored?.coverPath,
         )
         assertArrayEquals(
             "a failed render must not touch the cover file",
             oldCoverBytes,
-            oldCoverFile.readBytes(),
+            slot.readBytes(),
         )
     }
 
     @Test
-    fun successfulRenderSwapsTheCoverInPlace() {
-        val replacement = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888)
-        replacement.eraseColor(0xFF224466.toInt())
-        val generator = CoverGenerator(
-            bookRepository = bookRepository,
-            fileStore = fileStore,
-            engineFactory = DocumentEngineFactory { _, _ ->
-                Result.success(FakeCoverSession(rendered = replacement))
-            },
-        )
+    fun successfulRenderSwapsWebpBytesInPlace() {
+        val slot = seedCover("$bookId.webp")
 
-        runBlocking { generator.regenerateFor(bookId) }
+        runBlocking { replacementGenerator().regenerateFor(bookId) }
 
         val stored = runBlocking { bookRepository.get(bookId) }
         assertEquals(
             "the thumbnail is a single slot — the path never moves",
-            oldCoverFile.absolutePath,
+            slot.absolutePath,
             stored?.coverPath,
         )
+        assertTrue("the new bytes landed in the slot", slot.isFile)
         assertFalse(
             "the new bytes replaced the old ones",
-            oldCoverBytes.contentEquals(oldCoverFile.readBytes()),
+            oldCoverBytes.contentEquals(slot.readBytes()),
+        )
+    }
+
+    @Test
+    fun legacyPngSlotIsReplacedAndRemoved() {
+        val legacy = seedCover("$bookId.png")
+        assertTrue(legacy.isFile)
+
+        runBlocking { replacementGenerator().regenerateFor(bookId) }
+
+        val stored = runBlocking { bookRepository.get(bookId) }
+        val webp = fileStore.thumbnailsDir.resolve("$bookId.webp")
+        assertEquals(
+            "the book now points at the WebP slot",
+            webp.absolutePath,
+            stored?.coverPath,
+        )
+        assertTrue("the WebP slot exists", webp.isFile)
+        assertFalse(
+            "the superseded legacy PNG is removed (no orphan)",
+            legacy.exists(),
         )
     }
 
