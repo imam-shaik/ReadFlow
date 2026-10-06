@@ -4219,6 +4219,52 @@ declaration is correct.
 dependencies (a build-conventions check would be CI-level, outside this
 row). `:document:api` remains declared by other modules that do use it.
 
+### RP-161 — missing book id = endless spinner — HIGH — DONE 2026-10-04
+
+**Finding.** The detail route knew exactly two things: `book == null`
+(spinner) and `missing = book == null && isRemoved`. A route id that
+never existed — stale deep link, purged book — satisfied neither, so the
+screen spun forever waiting for a book that could never arrive.
+
+**Fix.** `BookDetailUiState.missing: Boolean` → sealed
+`BookDetailStatus { Loading, NotFound, Ready }`:
+- `Loading` is only `stateIn`'s pre-emission value;
+- the first `combine` emission is the verdict — `combine` cannot run
+  before `observeLibrary()` answers, so `book == null` there means the id
+  is genuinely absent, not "still loading";
+- `NotFound` renders the existing `book_detail_missing` text — the string
+  was deliberately **not** re-worded because `feature/library`'s
+  `strings.xml` carries concurrent uncommitted work from the parallel
+  session (both bad-id and removal read as "no longer in the library").
+- The `removed` flow existed only to feed `missing` (grep-verified) and is
+  gone; `undoable` alone drives the undo snackbar, unchanged.
+
+**Test evidence (red first).** `BookDetailViewModelTest` +
+`unknownBookIdResolvesToNotFoundInsteadOfSpinning` (harness's
+`createViewModel` now takes an id, defaulting to the seeded one):
+- red: 6 unresolved references (`BookDetailStatus` ×3, `status` ×3) after
+  one retry — the first red run died in `:core:data:compileDebugKotlin`
+  on the parallel session's uncommitted `AnnotationPdfExporter.kt` edit,
+  which compiled again 90 s later;
+- green: new bad-id test + the RP-145 zero-collections test (rewritten to
+  wait on `status != Loading`) + membership test all pass.
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1 (`rp161-red2.txt`).
+- green `:feature:library:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → tests **3/0**; `assembleDebug` OK; lint first failed
+  on a stale KSP model (`ReadFlowDatabase_Impl.kt` not found) and then on
+  a daemon `--stop` from the concurrent session — the retry
+  `:app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0** (`rp161-lint3.txt`).
+- Commit `4c2925f`.
+
+**Known gaps.** No Compose test asserting the screen *renders* NotFound
+(the screen's `when` is exhaustive over the sealed state, which is the
+compile-time guarantee the plan's "sealed" fix asks for). The bad-id
+message reuses the removal wording rather than a dedicated string
+(strings.xml was off-limits mid-churn); a follow-up can add
+`book_detail_not_found` when the file is quiet.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
