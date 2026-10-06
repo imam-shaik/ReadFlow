@@ -18,6 +18,7 @@ import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.local.ReadingPositionEntity
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.worker.BookCoverRegenerator
 import com.example.readflow.data.worker.IndexScheduler
@@ -25,6 +26,7 @@ import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -88,6 +90,12 @@ class LibraryPerfDebounceTest {
             indexScheduler = IndexScheduler(context),
             settingsRepository = SettingsRepository(context),
             coverRegenerator = NoopRegenerator,
+            sessionRecorder = SessionRecorder(
+                sessionDao = db.sessionDao(),
+                dailyStatDao = db.dailyStatDao(),
+                goalDao = db.goalDao(),
+                appScope = CoroutineScope(Dispatchers.Unconfined),
+            ),
         )
     }
 

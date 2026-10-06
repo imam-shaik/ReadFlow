@@ -21,9 +21,11 @@ import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.importer.BookImporter
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.worker.ImportWorker
 import com.example.readflow.data.worker.IndexScheduler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -144,6 +146,12 @@ class LibraryImportProgressTest {
             coverRegenerator = object : com.example.readflow.data.worker.BookCoverRegenerator {
                 override suspend fun regenerateFor(bookId: String) = Unit
             },
+            sessionRecorder = SessionRecorder(
+                sessionDao = db.sessionDao(),
+                dailyStatDao = db.dailyStatDao(),
+                goalDao = db.goalDao(),
+                appScope = CoroutineScope(Dispatchers.Unconfined),
+            ),
         )
     }
 

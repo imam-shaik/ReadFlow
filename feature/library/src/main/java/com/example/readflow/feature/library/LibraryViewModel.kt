@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.worker.IndexScheduler
 import com.example.readflow.model.AppError
@@ -15,6 +16,7 @@ import com.example.readflow.model.BookCollection
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ProgressMath
+import com.example.readflow.model.ReadingPace
 import com.example.readflow.model.ResultState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -83,7 +85,11 @@ data class BookCardMeta(
     val minutesLeft: Int,
 ) {
     companion object {
-        fun of(book: Book): BookCardMeta = BookCardMeta(
+        /**
+         * RP-182: [wpm] is the user's rolling pace (session median via
+         * SessionRecorder); previews and cold-path fallbacks use the default.
+         */
+        fun of(book: Book, wpm: Int = ReadingPace.WPM_DEFAULT): BookCardMeta = BookCardMeta(
             dateLabel = DATE_FORMATTER.format(
                 java.time.Instant.ofEpochMilli(book.importedAt)
                     .atZone(java.time.ZoneId.systemDefault()),
@@ -96,7 +102,7 @@ data class BookCardMeta(
             },
             minutesLeft = ProgressMath.timeLeftMinutes(
                 ProgressMath.wordsLeft(book.totalWords, book.progress.fraction),
-                ProgressMath.DEFAULT_READING_WPM,
+                wpm,
             ),
         )
     }
@@ -132,6 +138,7 @@ class LibraryViewModel @Inject constructor(
     private val indexScheduler: IndexScheduler,
     private val settingsRepository: SettingsRepository,
     private val coverRegenerator: com.example.readflow.data.worker.BookCoverRegenerator,
+    private val sessionRecorder: SessionRecorder,
 ) : ViewModel() {
 
     private val queryFlow = MutableStateFlow("")
@@ -170,15 +177,25 @@ class LibraryViewModel @Inject constructor(
 
     /** RP-168: card meta cache — recompute only when the book list itself changes. */
     private var cardMetaSource: List<Book>? = null
+    private var cardMetaWpm: Int = ReadingPace.WPM_DEFAULT
     private var cardMetaCache: Map<String, BookCardMeta> = emptyMap()
 
-    private fun cardMetaFor(books: List<Book>): Map<String, BookCardMeta> {
-        if (books !== cardMetaSource) {
+    private fun cardMetaFor(books: List<Book>, wpm: Int): Map<String, BookCardMeta> {
+        if (books !== cardMetaSource || wpm != cardMetaWpm) {
             cardMetaSource = books
-            cardMetaCache = books.associate { it.id to BookCardMeta.of(it) }
+            cardMetaWpm = wpm
+            cardMetaCache = books.associate { it.id to BookCardMeta.of(it, wpm) }
         }
         return cardMetaCache
     }
+
+    /**
+     * RP-182: the user's rolling reading pace (median of recent sessions,
+     * [ReadingPace.WPM_DEFAULT] until session data exists). Refreshed on init
+     * and whenever the library list re-emits — a finished reading session
+     * changes book rows, so the next library paint picks up the new pace.
+     */
+    private val rollingWpmFlow = MutableStateFlow(ReadingPace.WPM_DEFAULT)
 
     private val _importInFlight = MutableStateFlow(false)
     private val _importSummary = MutableStateFlow<ImportSummary?>(null)
@@ -209,6 +226,8 @@ class LibraryViewModel @Inject constructor(
             bookRepository.observeCollections(), collectionFilterId,
             // RP-174: appended — existing indices above stay put.
             _importPosition, _importTotal,
+            // RP-182: appended — rolling pace for card time-left.
+            rollingWpmFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val booksRaw = values[1] as ResultState<List<Book>>
@@ -229,6 +248,8 @@ class LibraryViewModel @Inject constructor(
             // RP-170: the ACTIVE COLLECTION is read from the authoritative
             // collectionFilterId flow (the selection copy is a mirror).
             val activeCollectionId = values[9] as String?
+            @Suppress("UNCHECKED_CAST")
+            val wpm = values[12] as Int
             val visible = LibraryFilter.appliedTo(books, sel)
             LibraryUiState(
                 query = query,
@@ -270,7 +291,8 @@ class LibraryViewModel @Inject constructor(
                 collectionFilterId = activeCollectionId,
                 // RP-168: computed once per book-list emission, reused across
                 // unrelated uiState emissions (identity-cached in cardMetaFor).
-                cardMeta = cardMetaFor(books),
+                // RP-182: recomputed when the rolling pace changes too.
+                cardMeta = cardMetaFor(books, wpm),
                 importPosition = values[10] as Int?,
                 importTotal = values[11] as Int?,
             )
@@ -322,6 +344,16 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             _gridView.value = settingsRepository.settings.first().gridView
         }
+        // RP-182: rolling pace for card time-left — on init, and again whenever
+        // the library list re-emits (a finished session changes book rows).
+        viewModelScope.launch { refreshRollingWpm() }
+        viewModelScope.launch {
+            booksFlow.collect { refreshRollingWpm() }
+        }
+    }
+
+    private suspend fun refreshRollingWpm() {
+        rollingWpmFlow.value = sessionRecorder.rollingWpm()
     }
 
     fun setQuery(value: String) {
