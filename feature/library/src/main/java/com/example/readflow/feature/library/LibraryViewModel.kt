@@ -135,7 +135,11 @@ class LibraryViewModel @Inject constructor(
                 gridView = values[6] as Boolean,
                 undoPending = undo != null,
                 collections = collections,
-                collectionFilterId = values[10] as String?,
+                // RP-132's _message removal shrank the combine from 11 flows
+                // to 10; every index above was re-based but this one was not,
+                // so the library route threw AIOOBE(10) on its first emission
+                // and the screen spun forever (caught by RP-146's test).
+                collectionFilterId = values[9] as String?,
             )
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
@@ -188,6 +192,20 @@ class LibraryViewModel @Inject constructor(
         // RP-059: the selection records every facet the user chose, so
         // isFiltering / equality / the empty-reason branch see the query too.
         selection.value = selection.value.copy(query = value)
+    }
+
+    /**
+     * RP-146: the way out of the zero-results trap — resets every facet that
+     * could have emptied the list (query, status, formats, collection) in one
+     * action. Sort and grid are view preferences, not filters, and stay.
+     */
+    fun clearSearchAndFilters() {
+        setQuery("")
+        setCollectionFilter(null)
+        selection.value = selection.value.copy(
+            status = LibraryFilter.StatusFilter.ALL,
+            formats = emptySet(),
+        )
     }
 
     // -- F1.4 sort / filter / grid / multi-select -----------------------------

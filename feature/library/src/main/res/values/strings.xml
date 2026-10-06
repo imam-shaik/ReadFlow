@@ -2,6 +2,7 @@
 <resources>
     <string name="library_title">Library</string>
     <string name="library_search_hint">Search title or author</string>
+<string name="library_clear_filters">Clear search &amp; filters</string>
     <string name="library_import">Import book</string>
     <string name="library_importing">Importing…</string>
     <string name="library_empty_title">No books yet</string>

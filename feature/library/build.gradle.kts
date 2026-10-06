@@ -57,4 +57,10 @@ dependencies {
     testImplementation(libs.room.runtime)
     testImplementation(libs.room.ktx)
     testImplementation(libs.core.testing)
+    // RP-146: LibraryScreen runs under the compose ui-test rule (Robolectric),
+    // and LibraryViewModel's init collects WorkManager's import info, so the
+    // WorkManager test harness must be on the classpath too.
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.work.testing)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

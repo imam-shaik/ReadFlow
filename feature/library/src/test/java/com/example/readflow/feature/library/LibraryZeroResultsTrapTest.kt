@@ -1,0 +1,166 @@
+package com.example.readflow.feature.library
+
+import android.content.Context
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.importer.ImportIntentBus
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.data.repository.SettingsRepository
+import com.example.readflow.data.worker.BookCoverRegenerator
+import com.example.readflow.data.worker.IndexScheduler
+import com.example.readflow.model.EmptyReason
+import com.example.readflow.model.IndexState
+import com.example.readflow.model.ResultState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import com.example.readflow.feature.library.R as LibraryR
+
+/**
+ * RP-146: the zero-results trap. Search and the filter row lived inside
+ * `if (state.books is ResultState.Success)`, so the moment a query or filter
+ * produced no matches the chrome vanished with the list — and with it every
+ * way to undo the query or filter that caused the dead end.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LibraryZeroResultsTrapTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val mainDispatcher = UnconfinedTestDispatcher()
+    private lateinit var context: Context
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var bookRepository: BookRepository
+    private lateinit var viewModel: LibraryViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+        context = ApplicationProvider.getApplicationContext()
+        // LibraryViewModel's init collects IndexScheduler.observeImportInfo(),
+        // which resolves WorkManager immediately.
+        WorkManagerTestInitHelper.initializeTestWorkManager(
+            context,
+            Configuration.Builder().setExecutor(SynchronousExecutor()).build(),
+        )
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        bookRepository = BookRepository(
+            db.bookDao(),
+            db.readingPositionDao(),
+            db.annotationDao(),
+            db.sessionDao(),
+            db.collectionDao(),
+            db,
+            FileStore(context),
+        )
+        runBlocking { db.bookDao().insert(seedBook()) }
+        viewModel = LibraryViewModel(
+            bookRepository = bookRepository,
+            importIntentBus = ImportIntentBus(),
+            indexScheduler = IndexScheduler(context),
+            settingsRepository = SettingsRepository(context),
+            coverRegenerator = NoopRegenerator,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        db.close()
+    }
+
+    @Test
+    fun searchFieldSurvivesZeroResultsAndTheClearActionRestoresTheList() {
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.books is ResultState.Success }
+            }
+            viewModel.setQuery(QUERY)
+            withTimeout(5_000) {
+                viewModel.uiState.first {
+                    val books = it.books
+                    books is ResultState.Empty && books.reason == EmptyReason.NO_RESULTS
+                }
+            }
+        }
+
+        compose.setContent { LibraryScreen(onOpenBook = {}, viewModel = viewModel) }
+        compose.waitForIdle()
+
+        // The trap: both used to disappear with the Success-only chrome.
+        compose.onNodeWithText(QUERY).assertExists()
+        compose.onNodeWithText(clearLabel()).assertExists()
+
+        compose.onNodeWithText(clearLabel()).performClick()
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { state ->
+                    state.query.isEmpty() && state.books is ResultState.Success
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(BOOK_TITLE).assertExists()
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    private fun clearLabel(): String =
+        context.getString(LibraryR.string.library_clear_filters)
+
+    private object NoopRegenerator : BookCoverRegenerator {
+        override suspend fun regenerateFor(bookId: String) = Unit
+    }
+
+    private fun seedBook() = com.example.readflow.data.local.BookEntity(
+        id = "b1",
+        title = BOOK_TITLE,
+        author = "Trap Author",
+        format = "PDF",
+        sha256 = "hash-trap",
+        sizeBytes = 1L,
+        storedPath = "/trap.pdf",
+        readablePath = null,
+        coverPath = null,
+        totalPages = 10,
+        totalWords = 1_000,
+        status = "READING",
+        favorite = false,
+        importedAt = 1L,
+        lastOpenedAt = null,
+        languageTag = null,
+        indexState = IndexState.READY.name,
+        indexProgress = null,
+        indexProgressTotal = null,
+    )
+
+    private companion object {
+        const val QUERY = "zzz-no-such-book"
+        const val BOOK_TITLE = "Deep Search Book"
+    }
+}

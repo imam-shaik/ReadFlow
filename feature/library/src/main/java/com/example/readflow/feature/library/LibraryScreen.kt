@@ -218,29 +218,31 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (state.books is ResultState.Success) {
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = viewModel::setQuery,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text(stringResource(LibraryR.string.library_search_hint)) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setQuery("") }) {
-                                Icon(Icons.Default.Close, contentDescription = null)
-                            }
+            // RP-146: search and filters stay mounted for every state. They
+            // used to live inside `if (books is Success)`, so a query or
+            // filter that emptied the list also removed the only controls
+            // that could undo it (the zero-results trap).
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text(stringResource(LibraryR.string.library_search_hint)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setQuery("") }) {
+                            Icon(Icons.Default.Close, contentDescription = null)
                         }
-                    },
-                    singleLine = true,
-                )
-                FilterRow(
-                    statusFilter = state.statusFilter,
-                    onStatusFilter = viewModel::setStatusFilter,
-                )
-            }
+                    }
+                },
+                singleLine = true,
+            )
+            FilterRow(
+                statusFilter = state.statusFilter,
+                onStatusFilter = viewModel::setStatusFilter,
+            )
 
             when (val books = state.books) {
                 is ResultState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -290,6 +292,11 @@ fun LibraryScreen(
                                     onClick = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) },
                                 ) {
                                     Text(stringResource(LibraryR.string.library_import))
+                                }
+                            } else {
+                                // RP-146: NO_RESULTS must offer the way out.
+                                TextButton(onClick = viewModel::clearSearchAndFilters) {
+                                    Text(stringResource(LibraryR.string.library_clear_filters))
                                 }
                             }
                         },
