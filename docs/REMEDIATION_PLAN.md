@@ -216,7 +216,7 @@
 | RP-170 | MED | Empty reason wrong under collection filter | Honour `collectionFilterId` | collection-empty test | DONE `413f1df` |
 | RP-171 | MED | Import summary messages dead; English sentinels | Wire `_message`; resources | duplicate-import UI | DONE `83014a5` |
 | RP-172 | MED | No collection create/rename/delete UI (VM APIs dead) | Build UI | lifecycle test | DONE `cbff42d` |
-| RP-173 | MED | Shared `core:ui` components unused; duplicates shipped | Adopt shared; delete dupes | build + previews | TODO |
+| RP-173 | MED | Shared `core:ui` components unused; duplicates shipped | Adopt shared; delete dupes | build + previews | DONE `01a30d7` |
 | RP-174 | MED | Missing loading states (import/regenerate/export) | States for every async op | UI state tests | TODO |
 | RP-175 | MED | `HeatMap` crashes on empty input | Guard | empty-days test | DONE `e5de109` |
 | RP-176 | MED | Enum-derived labels (type/theme/colour) hardcoded | Resources | sweep | TODO |

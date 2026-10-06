@@ -5285,6 +5285,94 @@ Room + real VM + compose v2 rule):
 - Duplicate/blank rename is refused silently (repo returns false; VM
   ignores it) — visible error copy would be UX polish.
 
+### RP-173 — Shared `core:ui` components unused; duplicates shipped — DONE 2026-10-06
+
+**Finding.** Spec §7.1 ships the design-system library in `core:ui` (all
+previews present), but several components had zero consumers while the
+feature layers carried hand-rolled duplicates: library's
+`ContinueBookCard` (cover/title/progress only — no author, no format
+chip, custom a11y), annotations' private `AnnotationRow` (richer:
+entity-driven, colour dot, media preview, delete chip), and both screens
+rendered undo snackbars through Material's default `SnackbarHost` while
+the shared `UndoSnackbar` composable sat unused. Shared `GoalRing`,
+`ColourPicker`, `rememberReducedMotion` and `rememberHaptics` also had
+no imports anywhere. BUILD_PLAN §7.1 names these as the spec component
+library, so the remediation direction is **adoption**, not deletion.
+
+**Fix.** (Wave E scope: `feature:library`, `feature:annotations`,
+`core:ui`.)
+- `BookCard` gains `a11yLabel: String?` — purpose-based labels (N107)
+  override the descriptive default; `ContinueBookCard` now renders the
+  shared card (author + `FormatChip` + canonical progress label) under
+  its existing "Continue reading {title}" label.
+- `AnnotationRow` v2 — primitives extended with `numberText`,
+  `dotColorName`, `typeText`, `mediaContent` and `trailing`, with the
+  trailing slot kept OUTSIDE the merged surface so delete-chip test
+  tags/clicks stay standalone; the merged a11y label now reads like the
+  spec sample ("Highlight 3, yellow, meta, quote, note: …"). Annotations'
+  local row became a thin entity→primitives mapper (type icon per
+  `AnnotationType` using icons already on the classpath, colour name via
+  `colourNameResource`, capture preview via the Coil slot, delete
+  `AssistChip` with `ANNOTATION_DELETE_TAG_PREFIX`); the duplicated
+  layout code is gone.
+- `UndoSnackbar` — renders the action only when the snackbar carries one
+  (annotations' export confirmations stay action-less, matching Material's
+  default host), preview added; library and annotations snackbar hosts
+  both render the shared component.
+
+**Test evidence (red first).**
+- Red 1 (behavioural): `LibraryContinueReadingTest.
+  continueCard_rendersThroughTheSharedBookCard` — AssertionError,
+  "Continue Author" not found in the continue card (rp173-red-lib.txt,
+  LibraryContinueReadingTest.kt:141).
+- Red 2 (compile): the annotations mapper against the old shared
+  signature — 6 errors, unresolved `numberText`/`dotColorName`/
+  `typeText`/`mediaContent`/`trailing` (rp173-red-ann.txt).
+- Green (single gate): `:core:ui:testDebugUnitTest
+  :feature:annotations:testDebugUnitTest :feature:library:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` → EXIT 0, 2m02s
+  (rp173-green3.txt): core:ui **1/1**, annotations **20/20**, library
+  **34/34** (incl. the new test). Regression nets unchanged: annotations
+  delete/undo/facet suites, library undo/import/collection/debounce
+  suites.
+- Flake root cause + fix: an intermediate full-suite run failed
+  4 unrelated tests (`duplicateImportBatch`, debounce, touch-target,
+  zero-results) because the first draft of the new test called
+  `viewModel.setGridView(true)`, which **persists through
+  `SettingsRepository`** (`LibraryViewModel.kt:352`, re-read at `:295`) —
+  later test classes booted in grid view and could not find list-only
+  nodes; isolated class runs were green. The final test scopes its
+  assertions to the continue card's purpose-label node and writes no
+  settings; full suite green (rp173-libfull3.txt, 34/34).
+- Warnings: none introduced (only pre-existing
+  `AnnotationsViewModel.kt:109` Hilt annotation warning and the
+  LibraryScreen deprecations/`File(book.coverPath)` mismatch at HEAD).
+
+**PR gate.** Data safety — no data paths touched. Performance — visual
+adoption only, no new I/O or collectors. Document correctness — n/a.
+Lifecycle — snackbar/row changes do not alter state handling. Security —
+none. UX — continue cards gain the spec §7.1 author + format chip;
+purpose labels preserved; action-less snackbars unchanged. Testing —
+red-first behavioural test + full regression suites.
+
+**Known gaps.**
+- `GoalRing` (feature:goals shows text/bar only), `ColourPicker`
+  (reader `SelectionToolbar` has near-duplicate swatches — reader churn /
+  RP-047-adjacent; library only references it in comments),
+  `rememberReducedMotion`/`rememberHaptics` (no consumer anywhere): all
+  outside Wave E scope — adopt in their owning waves (F goals/settings,
+  reader when churn clears).
+- `BookRow`/`GridBookCard` remain feature-local by design: selection/
+  overflow/skeleton containers that already compose the shared
+  primitives (`FormatChip`, `ProgressBarWithLabel`, `ShimmerBox`); they
+  are supersets, not duplicates of `BookCard`.
+- RP-172's noted duplication — `BookDetailScreen.NewCollectionDialog` vs
+  library's `CollectionNameDialog` — is a feature-local pair, not a
+  `core:ui` dupe; still open for a follow-up cleanup row.
+- Annotations' type label is still code-derived
+  (`name.lowercase().replaceFirstChar`) — pre-existing pattern, left
+  untouched (RP-047 territory).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
