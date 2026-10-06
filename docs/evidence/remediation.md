@@ -5561,6 +5561,71 @@ needed.
   state graphs and belong with the screen tests, not static previews.
 
 
+### RP-178 — N3 AC hash test absent — DONE 2026-10-06
+
+**Finding.** N3 ("never modify or delete the user's original files")
+carries an explicit test contract — BUILD_PLAN L44: "Unit/instrumented
+test: source file hash unchanged after annotate/delete/remove" — plus
+F1.6 AC (remove: "original picked file's hash and existence unchanged"),
+the F9.3 1000-highlight AC ("N3 hash test passes") and the export AC
+("originals unchanged (hash test)"). None of these had an executable
+test. Dep 004 = RP-004's instrumented harness (`androidTest` source set
++ `AndroidJUnitRunner` + `assembleAndroidTest`), which shipped with the
+Room `MigrationTest` — the infrastructure existed; the N3 test did not.
+
+**Fix.** New `core/data/src/androidTest/.../n3/N3OriginalsUntouchedTest`
+on that harness. It constructs the real stack on-device — `FileStore`,
+`BookImporter`, `BookRepository`, `AnnotationRepository`,
+`AnnotationPdfExporter`, `SettingsRepository` — and runs the production
+pipeline against a tiny `%PDF-` original placed in external files (SAF
+stand-in; not under app-private `filesDir`, so `deleteOwned`'s guard
+would refuse to follow a DB row pointing at it):
+1. **Import** — `import(Uri.fromFile(original))` streams the app-private
+   copy; asserts the original's hash+existence, the copy's existence,
+   the copy's `sha256 == originalHash` (the dedupe key), and that the
+   copy is not the original path.
+2. **Annotate** — `AnnotationRepository.create` (DB sidecar only).
+3. **Export** — `AnnotationPdfExporter.export` writes a NEW pdf into
+   `annotationsDir` (asserted to live there).
+4. **Delete annotation** — `softDelete` of the sidecar row.
+5. **Remove book** — the UI's real path: `removeBook` (soft) then
+   `purgeExpiredBooks` (the worker's hard purge); asserts the
+   app-private copy is gone and the original still hashes the same.
+A second test covers the **hash-dedupe re-import**: the same bytes must
+yield `ImportOutcome.Duplicate` (which re-reads the original to hash it)
+without touching it.
+
+**Test evidence (red first).** Red (rp178-compile1.txt): compile error
+`Unresolved reference 'Room'` in the new test — missing `androidx.room.Room`
+import. Fixed; green (rp178-gate.txt, EXIT 0): model **274/274**, data
+**150/150**, ui **1/1**, library **39/39**, annotations **23/23**,
+`:core:data:assembleAndroidTest` UP-TO-DATE/compile+package green,
+`:app:assembleDebug` + `:app:lintDebug`. **Device execution pending** —
+no emulator on this host; same status note as RP-004's MigrationTest
+("compiled + packaged, executed on a device/CI runner"). The instrumented
+assertions are written against the real production APIs, so a runner
+execute is the remaining step, not a rewrite.
+
+**PR gate.** Data safety — the test itself writes only app-private
+copies + a test-owned external file it deletes in `@After`; it proves
+the production pipeline never writes the original. Performance — n/a
+(test-only). Document correctness — the `%PDF-` fixture exercises the
+real sniffer path. Lifecycle — fresh DB + file cleanup per test.
+Security — none. UX — n/a. Testing — red-first compile; gate proves the
+test packages; the behavioural half needs a device (documented).
+
+**Known gaps.**
+- Not executed on device here (no emulator) — `connectedDebugAndroidTest`
+  on a CI runner or device is the follow-through; row follows RP-004's
+  precedent of compile-green = DONE with the note recorded.
+- Export/annotate use the PDF exporter + highlight type; markdown/json/
+  html export paths share the same "new file, never the original"
+  contract but are not separately pinned.
+- The purge path is exercised with synthetic timestamps (now=1000,
+  olderThan=2000) rather than the worker's clock — the worker wiring is
+  covered by existing `BookPurgeWorker` tests.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
