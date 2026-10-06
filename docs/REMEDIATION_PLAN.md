@@ -224,7 +224,7 @@
 | RP-178 | MED Dep 004 | N3 AC hash test absent | Instrumented hash+existence test | `androidTest` | DONE `a510727` |
 | RP-179 | MED | List covers may decode at source size | Bounded `.size(...)` | memory note | DONE `f42ea19` |
 | RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | DONE `1278207` |
-| RP-181 | MED | Selection edge cases (stale ids, empty undo, sequential bulk) | Fix | selection tests | TODO |
+| RP-181 | MED | Selection edge cases (stale ids, empty undo, sequential bulk) | Fix | selection tests | DONE `57ad726` |
 | RP-182 | MED | Library card time-left uses hardcoded 230 WPM | Rolling-WPM inject | value test | TODO |
 | RP-183 | LOW | ktlint: dup/unused imports, mojibake, glued braces | Fix | lint clean | TODO |
 | RP-184 | LOW | 7 unused string resources | Remove | lint | TODO |

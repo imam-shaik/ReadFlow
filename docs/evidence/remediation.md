@@ -5664,6 +5664,94 @@ red-first source contract; gate green.
   (needs instrumentation with a large fixture bitmap + memory probe).
 
 
+### RP-181 — Selection edge cases (stale ids, empty undo, sequential bulk) — DONE 2026-10-06
+
+**Finding.** Three edge cases in `LibraryViewModel` multi-select:
+1. **Empty undo** — `deleteSelection` with an empty selection still
+   created an `UndoableRemoval` (bookIds empty, revision bumped), so
+   the UI opened an undo snackbar for a no-op removal.
+2. **Sequential bulk** — the empty call above bumped the revision of
+   the OPEN window; the snackbar that showed the old revision could
+   then never be cleared via `consumeUndo(oldRevision)`, orphaning
+   the window (undo stayed pending until process death).
+3. **Stale ids** — `_selectedIds` could keep ids for books gone from
+   the library; the SelectionBar count showed ghosts, and a
+   stale-only bulk delete still opened an undo window.
+
+**Fix.**
+- `deleteSelection`: early-return when the selection is empty (no
+  window, no revision bump); inside the coroutine, filter ids through
+  `bookRepository.get` and only soft-delete/join the undo window for
+  books that still exist; `clearSelection` always runs.
+- `undoRemoval`: defensively clears a window with no book ids.
+- `LibraryUiState.selectedIds` is now
+  `selectedIds.intersect(liveBookIds)` — the SelectionBar count is
+  pruned to books that still exist. `_selectedIds` keeps the raw set;
+  bulk ops filter stale ids at call time, so selection can survive
+  filter changes without acting on ghosts.
+
+**Gate finding fixed alongside (import summary flap).**
+`LibraryImportSummaryUiTest.duplicateImportBatch_showsTheDuplicateSummaryLines`
+failed intermittently — and also on the unmodified baseline — with
+`summary=null` while BOTH work infos showed SUCCEEDED with correct
+outputs. Root cause: when WorkManager surfaces several SUCCEEDED
+entries under the unique import name, `ImportWorkInfo.from` picked
+`firstOrNull { SUCCEEDED }` — the already-shown batch — so the issue
+#1 runId guard suppressed the fresh summary (wrong numbers would also
+have been reported had the guard passed).
+- `ImportWorkInfo.from(infos, preferredRunIds)`: finished chains now
+  prefer a SUCCEEDED entry whose id the session enqueued.
+- `IndexScheduler.enqueueImport` returns the `WorkRequest` id;
+  `LibraryViewModel.importBooks` records it in `importEnqueuedIds`,
+  and the guard is now `runId in importEnqueuedIds` — enqueue-time
+  identity, no longer racing the Flow's live-state emissions (which
+  `SynchronousExecutor` can coalesce away).
+- `observeImportInfo { preferred }` evaluates the preference per
+  emission: `importEnqueuedIds - listOfNotNull(importSummaryShownFor)`.
+- `ImportWorkInfoTest`: +2 tests (multi-succeeded preference; fallback
+  order). Note: WorkManager 2.12's Kotlin `WorkInfo` ctor is
+  `(id, state, tags, outputData, progress, …)` — fabricated test data
+  must target slot 4, not 5.
+
+**Test evidence (red first).** Red (rp181-red.txt): all four
+`LibrarySelectionEdgeTest` cases FAILED — empty bulk delete opened a
+window (`undoPending=true`), the sequential follow-up bumped the
+revision (`expected:<1> but was:<2>`), stale-only delete opened a
+window, and the display prune timed out. Import red
+(rp181-importinfo-red2.txt / rp181-importui-*.txt): `preferredRunIds`
+unresolved; `duplicateImportBatch` timed out on the second summary.
+Green (rp181-gate2.txt, EXIT 0): library 45/45 (incl. 4 new edge
+tests + import UI 3/3 stable across 3 repeats), annotations 23/23,
+core:ui 1/1, core:model 274, core:data (incl. ImportWorkInfoTest
+7/7), assembleDebug + lintDebug.
+
+**PR gate.** Data safety — undo windows can no longer orphan or
+no-op; stale ids never reach `removeBook`/`setFavorite`; no user
+files touched. Performance — one extra `intersect` per uiState
+emission (Set ops on small id sets); `get(id)` per selected id on
+bulk delete only. Document correctness — n/a. Lifecycle — revision-
+keyed consumeUndo (RP-160) preserved; empty windows cannot outlive
+their snackbar. Security — n/a. UX — SelectionBar count honest;
+empty bulk delete is silent instead of a fake undo; duplicate-import
+summary numbers now match the batch just finished. Testing —
+red-first edge tests; import flap reproduced on baseline then fixed;
+gate green.
+
+**Known gaps.**
+- `setFavoritesForSelection` still `clearSelection()`s even when every
+  selected id was stale (harmless — nothing to favourite — but the
+  selection is dropped rather than kept).
+- The import-summary flap's exact WorkManager emission interleaving is
+  timing-dependent; the fix removes the dependence on observing a live
+  RUNNING state, but there is no deterministic unit test for the
+  Flow-coalescing path itself (covered end-to-end by the repeated UI
+  test).
+- Selection pruning intersects against the UNFILTERED library list
+  (`books`), so ids selected under one filter remain selected when
+  the filter changes — by design; only books deleted from the
+  library entirely are pruned.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
