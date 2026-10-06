@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -112,12 +113,46 @@ class BookDetailViewModelTest {
         assertTrue(state.collections[0].contains)
     }
 
+    // ---- RP-174: loading state for cover regeneration ----------------------
+
+    @Test
+    fun regenerateCover_reportsInFlightUntilTheRegeneratorReturns() = runBlocking {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val vm = createViewModel(
+            regenerator = object : BookCoverRegenerator {
+                override suspend fun regenerateFor(bookId: String) {
+                    calls.incrementAndGet()
+                    release.await()
+                }
+            },
+        )
+        // Reach Ready first so the regenerate action is meaningful.
+        withTimeout(5_000) { vm.uiState.first { it.status == BookDetailStatus.Ready } }
+
+        vm.regenerateCover()
+        val inFlight = withTimeout(2_000) { vm.uiState.first { it.regenerateCoverInFlight } }
+        assertTrue("regenerate must report in flight while the worker runs", inFlight.regenerateCoverInFlight)
+
+        // A second tap while in flight is swallowed — one regeneration only.
+        vm.regenerateCover()
+        assertEquals(1, calls.get())
+
+        release.complete(Unit)
+        val done = withTimeout(2_000) { vm.uiState.first { !it.regenerateCoverInFlight } }
+        assertFalse("in flight must clear once the regenerator returns", done.regenerateCoverInFlight)
+        assertEquals(1, calls.get())
+    }
+
     // ---- helpers ------------------------------------------------------------
 
-    private fun createViewModel(bookId: String = this.bookId) = BookDetailViewModel(
+    private fun createViewModel(
+        bookId: String = this.bookId,
+        regenerator: BookCoverRegenerator = NoopRegenerator,
+    ) = BookDetailViewModel(
         savedStateHandle = SavedStateHandle(mapOf(BookDetailViewModel.ARG_BOOK_ID to bookId)),
         bookRepository = bookRepository,
-        coverRegenerator = NoopRegenerator,
+        coverRegenerator = regenerator,
     )
 
     private object NoopRegenerator : BookCoverRegenerator {

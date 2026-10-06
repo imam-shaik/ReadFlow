@@ -61,6 +61,13 @@ data class LibraryUiState(
      * recomposition. Keyed by book id; computed once per book-list emission.
      */
     val cardMeta: Map<String, BookCardMeta> = emptyMap(),
+    /**
+     * RP-174: live import progress from the running worker (per-file
+     * position/total); null while idle or before the worker publishes
+     * totals — the banner falls back to an indeterminate bar then.
+     */
+    val importPosition: Int? = null,
+    val importTotal: Int? = null,
 )
 
 /**
@@ -175,6 +182,10 @@ class LibraryViewModel @Inject constructor(
 
     private val _importInFlight = MutableStateFlow(false)
     private val _importSummary = MutableStateFlow<ImportSummary?>(null)
+
+    /** RP-174: per-file import progress published by ImportWorker. */
+    private val _importPosition = MutableStateFlow<Int?>(null)
+    private val _importTotal = MutableStateFlow<Int?>(null)
     private val selection = MutableStateFlow(LibraryFilter.Selection())
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _gridView = MutableStateFlow(false)
@@ -191,6 +202,8 @@ class LibraryViewModel @Inject constructor(
             queryFlow, booksFlow, _importInFlight, _importSummary,
             selection, _selectedIds, _gridView, pendingUndo,
             bookRepository.observeCollections(), collectionFilterId,
+            // RP-174: appended — existing indices above stay put.
+            _importPosition, _importTotal,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val booksRaw = values[1] as ResultState<List<Book>>
@@ -249,6 +262,8 @@ class LibraryViewModel @Inject constructor(
                 // RP-168: computed once per book-list emission, reused across
                 // unrelated uiState emissions (identity-cached in cardMetaFor).
                 cardMeta = cardMetaFor(books),
+                importPosition = values[10] as Int?,
+                importTotal = values[11] as Int?,
             )
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
@@ -268,6 +283,10 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             indexScheduler.observeImportInfo().collect { info ->
                 _importInFlight.value = info.running
+                // RP-174: mirror the worker's per-file progress; cleared the
+                // moment the run stops so the banner never shows stale bars.
+                _importPosition.value = if (info.running) info.position else null
+                _importTotal.value = if (info.running) info.total else null
                 val runId = info.runId
                 if (info.running) {
                     // Remember which run this session saw go live (issue #1).

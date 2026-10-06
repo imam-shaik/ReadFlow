@@ -45,6 +45,8 @@ data class BookDetailUiState(
     val status: BookDetailStatus = BookDetailStatus.Loading,
     val collections: List<CollectionMembership> = emptyList(),
     val undoPending: Boolean = false,
+    /** RP-174: cover regeneration in flight — the button disables and spins. */
+    val regenerateCoverInFlight: Boolean = false,
 )
 
 /** A collection with this book's membership flag baked in for the checkbox UI. */
@@ -65,6 +67,9 @@ class BookDetailViewModel @Inject constructor(
     private val bookId: String = checkNotNull(savedStateHandle[ARG_BOOK_ID])
 
     private val undoable = MutableStateFlow(false)
+
+    /** RP-174: cover regeneration in flight (double-tap guard + button state). */
+    private val regenerateInFlight = MutableStateFlow(false)
 
     /**
      * Per-collection membership flows, flat-mapped into one list flow.
@@ -95,7 +100,8 @@ class BookDetailViewModel @Inject constructor(
         bookRepository.observeCollections(),
         membershipsFlow,
         undoable,
-    ) { book, collections, memberships, canUndo ->
+        regenerateInFlight,
+    ) { book, collections, memberships, canUndo, regenerating ->
         val containsById = memberships.toMap()
         BookDetailUiState(
             book = book,
@@ -111,6 +117,7 @@ class BookDetailViewModel @Inject constructor(
                 )
             },
             undoPending = canUndo,
+            regenerateCoverInFlight = regenerating,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_TIMEOUT_MS), BookDetailUiState())
 
@@ -119,9 +126,21 @@ class BookDetailViewModel @Inject constructor(
         viewModelScope.launch { bookRepository.setFavorite(book.id, !book.favorite) }
     }
 
-    /** F2: re-render the cover through the :app pipeline. */
+    /**
+     * F2: re-render the cover through the :app pipeline.
+     * RP-174: reports in flight while the regenerator runs and swallows a
+     * second tap until it returns (one regeneration per press).
+     */
     fun regenerateCover() {
-        viewModelScope.launch { coverRegenerator.regenerateFor(bookId) }
+        if (regenerateInFlight.value) return
+        regenerateInFlight.value = true
+        viewModelScope.launch {
+            try {
+                coverRegenerator.regenerateFor(bookId)
+            } finally {
+                regenerateInFlight.value = false
+            }
+        }
     }
 
     fun addTo(collectionId: String) {

@@ -62,6 +62,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -228,6 +230,19 @@ fun AnnotationsScreen(
                 },
                 title = { Text(stringResource(AnnotationsR.string.annotations_title)) },
                 actions = {
+                    // RP-174: visible loading state for the export write —
+                    // the menu already disables while in flight.
+                    if (state.exportInFlight) {
+                        val exportingLabel =
+                            stringResource(AnnotationsR.string.annotations_exporting)
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .testTag(EXPORT_PROGRESS_TAG)
+                                .size(20.dp)
+                                .semantics { contentDescription = exportingLabel },
+                            strokeWidth = 2.dp,
+                        )
+                    }
                     ExportMenu(
                         enabled = !state.exportInFlight,
                         onPdf = { pdfLauncher.launch(PDF_SUGGESTED_NAME) },
@@ -662,3 +677,6 @@ internal suspend fun runUndoSnackbar(
 /** RP-156 (spec F9.6) test hooks: per-row delete chip + the sweep action. */
 internal const val ANNOTATION_DELETE_TAG_PREFIX = "annotation_delete_"
 internal const val ANNOTATION_DELETE_ALL_TAG = "annotation_delete_all"
+
+/** RP-174: visible export-in-flight indicator in the top bar. */
+internal const val EXPORT_PROGRESS_TAG = "annotations_export_progress"

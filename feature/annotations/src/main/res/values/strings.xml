@@ -43,6 +43,7 @@
     <string name="annotations_export_markdown">Markdown</string>
     <string name="annotations_export_json">JSON</string>
     <string name="annotations_export_html">HTML</string>
+    <string name="annotations_exporting">Exporting annotations…</string>
     <string name="annotations_export_started">Export ready — choose where to save it</string>
     <string name="annotations_export_done">Export saved</string>
     <string name="annotations_export_failed">Couldn\'t create the export file</string>

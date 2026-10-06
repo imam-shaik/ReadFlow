@@ -346,11 +346,11 @@ fun LibraryScreen(
             // RP-171: import-in-flight feedback — `state.importInFlight` was
             // written by the ViewModel but never read here, and the
             // "Importing." resource sat unused since the baseline snapshot.
+            // RP-174: determinate bar once the worker publishes position/total.
             if (state.importInFlight) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag(IMPORT_PROGRESS_TAG)
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -359,7 +359,24 @@ fun LibraryScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val importTotal = state.importTotal
+                    val importPosition = state.importPosition
+                    if (importTotal != null && importTotal > 0 && importPosition != null) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (importPosition.toFloat() / importTotal).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(IMPORT_PROGRESS_TAG),
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(IMPORT_PROGRESS_TAG),
+                        )
+                    }
                 }
             }
 

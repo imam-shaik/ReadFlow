@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -225,7 +226,19 @@ fun BookDetailScreen(
 
                     // Actions.
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = viewModel::regenerateCover) {
+                        // RP-174: regeneration reports in flight — the button
+                        // disables and spins until the regenerator returns.
+                        OutlinedButton(
+                            onClick = viewModel::regenerateCover,
+                            enabled = !state.regenerateCoverInFlight,
+                        ) {
+                            if (state.regenerateCoverInFlight) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(stringResource(LibraryR.string.book_detail_regenerate_cover))
                         }
                         OutlinedButton(onClick = viewModel::toggleFavorite) {
