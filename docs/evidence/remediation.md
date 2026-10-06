@@ -4364,6 +4364,60 @@ top-bar menu — the new chips only remove (matching the status chips,
 which also only set). The `FilterRow` lacks a NOT_STARTED status chip
 (pre-existing F1.4 surface, untouched here).
 
+### RP-154 — F1.4 "Continue reading" section — DONE 2026-10-06
+
+**Finding.** Spec F1.4 (BUILD_PLAN L261) promises two sections —
+"Continue reading" (horizontal, most-recent first) and "All books" —
+and the library only ever shipped the main list.
+
+**Fix.** Pure rule first: `LibraryFilter.continueReading(books)` in
+core:model — `BookStatus.READING` only (finished/archived are not "to be
+continued"; PAUSED reaches the reader through the status filter),
+newest `lastOpenedAt` first, never-opened last, title breaks ties,
+capped at `CONTINUE_READING_LIMIT = 5` (named, documented — no magic
+number). `LibraryUiState.continueReading` is derived from the
+**facet-applied** list, so the section scopes exactly like the list
+(query/format/status/collection) and disappears with it on NO_RESULTS.
+The Success branch became `Column { ContinueReadingSection; Box(weight) {
+grid|list } }`; each card is cover + title + resume label at sp-based
+width (Issue #10, same rule as every cover), with the a11y spec's
+purpose label — `library_continue_reading_open` = "Continue reading
+%1$s" (spec L417 gives that exact example) — and header
+`library_continue_reading`.
+
+**Test evidence (red first, one run with `--continue`).**
+- red: core:model `Unresolved 'continueReading'/'CONTINUE_READING_LIMIT'`
+  (LibraryFilterTest ×2) and feature:library `Unresolved
+  'continueReading'/'library_continue_reading[_open]'`
+  (LibraryContinueReadingTest) — `rp154-red.txt`, EXIT 1.
+- green: core:model **271/0** (recency order + status exclusion; limit
+  cap), feature:library **6/0** (`LibraryContinueReadingTest`: VM order
+  `[newer, older]`, COMPLETED and NOT_STARTED excluded; header and card
+  content-description render). One fixture fix en route: the RP-146
+  trap-test book was `READING` and now appeared twice (list + continue
+  card), making `onNodeWithText(title)` ambiguous — seeds are
+  `NOT_STARTED` with a comment explaining why.
+
+**Commands + results (hash).**
+- red `:core:model:testDebugUnitTest :feature:library:testDebugUnitTest
+  --continue` → EXIT 1 (`rp154-red.txt`).
+- green `:core:model:testDebugUnitTest` → 271/0; `:feature:library:testDebugUnitTest`
+  → 6/0 (`rp154-green3.txt`/`rp154-lib2.txt`); `:app:assembleDebug
+  :app:lintDebug` → BUILD SUCCESSFUL, EXIT 0 (`rp154-gatesA.txt`).
+- Commit `f378b3c`.
+- Infra note: three runs were lost to shared-workspace collisions — a
+  `classes.jar` file lock held by a leaked/stuck daemon (cleared with
+  `gradlew --stop` + killing the Kotlin daemon after confirming no build
+  client was attached), then two `--stop` commands issued by the
+  parallel session mid-build ("Gradle build daemon has been stopped: stop
+  command received"). Retried with backoff until green; no code changes.
+
+**Known gaps.** The "All books" header from F1.4's section pair is still
+absent (RP-154's row scoped only the continue section; worth its own row
+if kept). The section reads the facet-applied list, so a status filter of
+FINISHED empties it — deliberate (facet consistency) but untested against
+product intent.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
