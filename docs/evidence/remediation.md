@@ -5626,6 +5626,44 @@ test packages; the behavioural half needs a device (documented).
   covered by existing `BookPurgeWorker` tests.
 
 
+### RP-179 — List covers may decode at source size — DONE 2026-10-06
+
+**Finding.** Coil resolves decode size from the composable's layout
+constraints. `CoverThumb`'s list path sized the thumbnail with
+`Modifier.width(listWidth).heightIn(min = listHeight)` — width bounded
+(48 dp, sp-scaled) but maxHeight unbounded, so Coil could decode the
+full-resolution bitmap for a 48 dp row cover. The grid path
+(`fillMaxWidth().height(gridHeight)`) and the detail-screen caller
+(`width(DETAIL_COVER_WIDTH_DP).height(DETAIL_COVER_HEIGHT_DP)`) were
+already bounded.
+
+**Fix.** List path now uses `Modifier.size(listWidth, listHeight)` —
+both axes bounded, decode target == display size. Named constants
+(`LIST_COVER_WIDTH_DP`/`LIST_COVER_HEIGHT_DP`, sp-scaled per Issue #10)
+unchanged.
+
+**Test evidence (red first).** Red (rp179-red.txt):
+`coverThumb_listPath_usesBoundedSize` FAILED — the source still carried
+`heightIn(min = listHeight)`; `coverImage_detailCaller_isExplicitlySized`
+passed (detail caller already bounded). Contract test follows the
+RP-177 source-contract style (JVM cannot observe Coil's decode size).
+Green (rp179-gate.txt, EXIT 0): core:ui **1/1**, library **41/41**
+(39 + 2), annotations **23/23**, assembleDebug + lintDebug.
+
+**PR gate.** Data safety — n/a (rendering only). Performance — this IS
+the performance fix: bounded decode caps bitmap memory per cover.
+Document correctness — n/a. Lifecycle — n/a. Security — n/a. UX — no
+visual change (same dp sizes; Crop contentScale unchanged). Testing —
+red-first source contract; gate green.
+
+**Known gaps.**
+- Annotations capture preview keeps `fillMaxWidth().heightIn(max =
+  CAPTURE_PREVIEW_MAX_DP)` — maxHeight IS set there, so decode is
+  bounded; not part of the "list covers" row.
+- Coil's internal decode-size resolution is not asserted behaviourally
+  (needs instrumentation with a large fixture bitmap + memory probe).
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

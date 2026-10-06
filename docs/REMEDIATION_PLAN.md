@@ -222,7 +222,7 @@
 | RP-176 | MED | Enum-derived labels (type/theme/colour) hardcoded | Resources | sweep | DONE `307b4af` |
 | RP-177 | MED | Zero previews in feature modules | `@Preview` for every component | preview compile | DONE `3e4b0da` |
 | RP-178 | MED Dep 004 | N3 AC hash test absent | Instrumented hash+existence test | `androidTest` | DONE `a510727` |
-| RP-179 | MED | List covers may decode at source size | Bounded `.size(...)` | memory note | TODO |
+| RP-179 | MED | List covers may decode at source size | Bounded `.size(...)` | memory note | DONE `f42ea19` |
 | RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | DONE `1278207` |
 | RP-181 | MED | Selection edge cases (stale ids, empty undo, sequential bulk) | Fix | selection tests | TODO |
 | RP-182 | MED | Library card time-left uses hardcoded 230 WPM | Rolling-WPM inject | value test | TODO |
