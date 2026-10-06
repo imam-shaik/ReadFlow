@@ -40,6 +40,8 @@ data class LibraryUiState(
     val statusFilter: LibraryFilter.StatusFilter = LibraryFilter.StatusFilter.ALL,
     /** F1.4 format facets, surfaced so the chrome can show what is active. */
     val formats: Set<BookFormat> = emptySet(),
+    /** F1.4 "Continue reading": reading books, most recently opened first. */
+    val continueReading: List<Book> = emptyList(),
     val selectedIds: Set<String> = emptySet(),
     val gridView: Boolean = false,
     /** F1.6 (Wave C): set while an undoable removal is showing. */
@@ -121,14 +123,16 @@ class LibraryViewModel @Inject constructor(
             @Suppress("UNCHECKED_CAST")
             val collections = values[8] as List<BookCollection>
             val query = values[0] as String
+            val visible = LibraryFilter.appliedTo(books, sel)
             LibraryUiState(
                 query = query,
                 books = when {
                     books.isEmpty() && query.isBlank() && sel == LibraryFilter.Selection() ->
                         ResultState.Empty(EmptyReason.NO_BOOKS)
                     books.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
-                    else -> ResultState.Success(LibraryFilter.appliedTo(books, sel))
+                    else -> ResultState.Success(visible)
                 },
+                continueReading = LibraryFilter.continueReading(visible),
                 importInFlight = values[2] as Boolean,
                 importSummary = values[3] as ImportSummary?,
                 sort = sel.sort,

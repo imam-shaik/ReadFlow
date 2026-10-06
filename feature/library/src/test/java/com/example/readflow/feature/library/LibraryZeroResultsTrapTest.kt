@@ -192,7 +192,10 @@ class LibraryZeroResultsTrapTest {
         coverPath = null,
         totalPages = 10,
         totalWords = 1_000,
-        status = "READING",
+        // Not READING on purpose: these fixtures exist to test the zero-results
+        // trap and the format facet, and a READING seed would also surface in
+        // F1.4's "Continue reading" section — putting the title in two nodes.
+        status = "NOT_STARTED",
         favorite = false,
         importedAt = 1L,
         lastOpenedAt = null,

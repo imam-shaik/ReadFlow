@@ -92,6 +92,24 @@ object LibraryFilter {
         return filtered.sortedWith(base.thenBy { it.title.lowercase() })
     }
 
+    /**
+     * F1.4 "Continue reading": books in [BookStatus.READING], most recently
+     * opened first (never-opened last; title breaks ties), capped so the
+     * horizontal section stays one screenful. Deliberately READING-only —
+     * finished/archived books are not "to be continued", and PAUSED books
+     * reach the reader through the status filter instead of this shortcut.
+     */
+    const val CONTINUE_READING_LIMIT = 5
+
+    fun continueReading(books: List<Book>): List<Book> =
+        books
+            .filter { it.status == BookStatus.READING }
+            .sortedWith(
+                compareByDescending<Book> { it.lastOpenedAt ?: Long.MIN_VALUE }
+                    .thenBy { it.title.lowercase() },
+            )
+            .take(CONTINUE_READING_LIMIT)
+
     /** Toggles a book in the multi-select set (F1.4); select-none clears all. */
     fun toggled(selected: Set<String>, bookId: String?): Set<String> {
         if (bookId == null) return selected

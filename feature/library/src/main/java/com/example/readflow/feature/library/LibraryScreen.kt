@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -255,26 +256,36 @@ fun LibraryScreen(
                 }
 
                 is ResultState.Success -> {
-                    if (state.gridView) {
-                        BookGrid(
-                            books = books.data,
-                            selectedIds = state.selectedIds,
-                            selectionMode = state.selectedIds.isNotEmpty(),
-                            onOpenBook = onOpenBook,
-                            onToggleSelect = viewModel::toggleSelected,
-                        )
-                    } else {
-                        BookList(
-                            books = books.data,
-                            selectedIds = state.selectedIds,
-                            selectionMode = state.selectedIds.isNotEmpty(),
-                            onOpenBook = onOpenBook,
-                            onToggleSelect = viewModel::toggleSelected,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onDeleteRequest = { book -> deleteDialogFor = book },
-                            onOpenDetail = onOpenBookDetail,
-                            onSetStatus = viewModel::setBookStatus,
-                        )
+                    Column(Modifier.fillMaxSize()) {
+                        if (state.continueReading.isNotEmpty()) {
+                            ContinueReadingSection(
+                                books = state.continueReading,
+                                onOpenBook = onOpenBook,
+                            )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            if (state.gridView) {
+                                BookGrid(
+                                    books = books.data,
+                                    selectedIds = state.selectedIds,
+                                    selectionMode = state.selectedIds.isNotEmpty(),
+                                    onOpenBook = onOpenBook,
+                                    onToggleSelect = viewModel::toggleSelected,
+                                )
+                            } else {
+                                BookList(
+                                    books = books.data,
+                                    selectedIds = state.selectedIds,
+                                    selectionMode = state.selectedIds.isNotEmpty(),
+                                    onOpenBook = onOpenBook,
+                                    onToggleSelect = viewModel::toggleSelected,
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onDeleteRequest = { book -> deleteDialogFor = book },
+                                    onOpenDetail = onOpenBookDetail,
+                                    onSetStatus = viewModel::setBookStatus,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -540,6 +551,73 @@ private fun FilterRow(
                 onClick = { onToggleFormat(format) },
                 label = { Text(format.label) },
                 modifier = Modifier.testTag(FORMAT_FILTER_CHIP_TAG_PREFIX + format.name),
+            )
+        }
+    }
+}
+
+/** F1.4: horizontal "Continue reading" section above the main list. */
+@Composable
+private fun ContinueReadingSection(
+    books: List<Book>,
+    onOpenBook: (String) -> Unit,
+) {
+    Column(Modifier.padding(top = 8.dp)) {
+        Text(
+            text = stringResource(LibraryR.string.library_continue_reading),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(books, key = { it.id }) { book ->
+                ContinueBookCard(book = book, onClick = { onOpenBook(book.id) })
+            }
+        }
+    }
+}
+
+/**
+ * F1.4 continue card: cover, title and resume label under a purpose-based
+ * label ("Continue reading {title}" — a11y spec). Width is sp-based so the
+ * card grows with font scale like every other cover (Issue #10).
+ */
+@Composable
+private fun ContinueBookCard(
+    book: Book,
+    onClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val cardWidth = with(density) { CONTINUE_CARD_WIDTH_SP.sp.toDp() }
+    val cardLabel = stringResource(LibraryR.string.library_continue_reading_open, book.title)
+    Column(
+        modifier = Modifier
+            .width(cardWidth)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(8.dp)
+            .semantics(mergeDescendants = true) { contentDescription = cardLabel },
+    ) {
+        CoverThumb(book, fillMaxWidth = true)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = book.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        progressLabelFor(book)?.let { label ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1036,6 +1114,9 @@ private const val LIST_COVER_HEIGHT_DP = 64
 
 /** Minutes per hour for the time-left label. */
 private const val MINUTES_PER_HOUR = 60
+
+/** F1.4 continue-card width in sp — scales with font size (Issue #10). */
+private const val CONTINUE_CARD_WIDTH_SP = 96
 
 /** Issue #3: compact locale-aware date shown on every library card. */
 internal val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)

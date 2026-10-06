@@ -201,4 +201,29 @@ class LibraryFilterTest {
         )
         assertEquals(listOf("af"), scoped.map { it.id })
     }
+
+    // ---- RP-154: F1.4 "Continue reading" section ---------------------------
+
+    @Test
+    fun `continue reading keeps reading books newest first and excludes other statuses`() {
+        val books = listOf(
+            book("old", "Old", status = BookStatus.READING, lastOpenedAt = 100L),
+            book("new", "New", status = BookStatus.READING, lastOpenedAt = 300L),
+            book("done", "Done", status = BookStatus.COMPLETED, lastOpenedAt = 900L),
+            book("fresh", "Fresh", status = BookStatus.READING, lastOpenedAt = null),
+        )
+        val section = LibraryFilter.continueReading(books)
+        assertEquals(listOf("new", "old", "fresh"), section.map { it.id })
+    }
+
+    @Test
+    fun `continue reading caps the section at its limit`() {
+        val books = (1..(LibraryFilter.CONTINUE_READING_LIMIT + 2)).map { i ->
+            book("b$i", "B$i", lastOpenedAt = i.toLong())
+        }
+        assertEquals(
+            LibraryFilter.CONTINUE_READING_LIMIT,
+            LibraryFilter.continueReading(books).size,
+        )
+    }
 }
