@@ -5373,6 +5373,71 @@ red-first behavioural test + full regression suites.
   (`name.lowercase().replaceFirstChar`) — pre-existing pattern, left
   untouched (RP-047 territory).
 
+### RP-174 — Missing loading states (import/regenerate/export) — DONE 2026-10-06
+
+**Finding.** Three async operations in Wave E screens had no (or no
+visible) loading state: the import banner was indeterminate even though
+`ImportWorker` publishes per-file `position`/`total` (dropped by
+`LibraryViewModel`'s collector); cover regeneration on the detail screen
+was fire-and-forget (button always enabled, double-taps started parallel
+runs); annotations export only disabled the menu — nothing told the user
+the write was running.
+
+**Fix.**
+- Import: `LibraryUiState` gains `importPosition`/`importTotal`
+  (combine flows appended at indices 10/11 — existing indices untouched);
+  the collector mirrors `ImportWorkInfo` while running and clears both
+  the moment the run stops. The banner renders a **determinate**
+  `LinearProgressIndicator` when totals are known, indeterminate
+  otherwise. `IMPORT_PROGRESS_TAG` moved onto the bar itself (the
+  progress semantics live there; RP-171 existence checks unchanged).
+- Regenerate: `BookDetailUiState.regenerateCoverInFlight`; the action
+  sets it, swallows a second tap until the regenerator returns (one run
+  per press) and clears it in a `finally`. The button disables and shows
+  a 16 dp spinner while in flight.
+- Export: `AnnotationsScreen` shows a 20 dp `CircularProgressIndicator`
+  in the top bar while `exportInFlight` (new string
+  `annotations_exporting`, test tag `EXPORT_PROGRESS_TAG`); the export
+  menu still disables.
+
+**Test evidence (red first).** Red (rp174-red.txt): compile errors on
+`regenerateCoverInFlight` (×3) and `importPosition`/`importTotal`
+(×7) — the states did not exist; the red run also caught two invented
+APIs in the draft test (`assertDoesNotExist` import; `progress =`
+instead of `current =` on `ProgressBarRangeInfo`) before production code
+was written. Green (single gate, rp174-green1.txt, EXIT 0, 2m05s):
+core:ui **1/1**, annotations **20/20**, library **36/36** (34 + the two
+new tests) + `:app:assembleDebug` + `:app:lintDebug`.
+- `BookDetailViewModelTest.regenerateCover_reportsInFlightUntilThe_
+  RegeneratorReturns`: gated `CompletableDeferred` regenerator — flag
+  true while running, second tap swallowed (one call), flag false after
+  release.
+- `LibraryImportProgressTest.inFlightImport_exposesPositionAndTotal_
+  thenClearsThem`: real `ImportWorker` under a gated stream (harness
+  copied from RP-171) — `position=1/total=1` mirrored into `uiState`,
+  determinate `ProgressBarRangeInfo(current=1f, 0f..1f)` on the tagged
+  bar, both fields null after the batch, bar gone.
+
+**PR gate.** Data safety — no data paths touched; progress is read-only
+mirroring of WorkManager state. Performance — one extra pair of
+StateFlows in the existing combine; no new collectors. Document
+correctness — n/a. Lifecycle — cleared states are keyed to the run
+(live `ImportWorkInfo`), not timers. Security — none. UX — every async
+op now has visible feedback; import falls back to indeterminate when
+totals are unknown (first frames of a batch). Testing — red-first state
+tests for both new flags; annotations export indicator is visible in
+composition but its sub-frame window is not pinned by a UI test (flag
+semantics were covered by RP-123).
+
+**Known gaps.**
+- `LibraryViewModel.regenerateCover(book)` remains uncalled from any
+  screen (pre-existing dead API; in-flight state was added only where
+  the action is live — the detail screen).
+- Import progress is per-FILE (`position/total` = files done/files), not
+  per-byte — matches what `ImportWorker` publishes; byte-level progress
+  would need a worker change (no row owns it yet).
+- Annotations export indicator not pinned by a test (see above).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
