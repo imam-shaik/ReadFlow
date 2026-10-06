@@ -4265,6 +4265,62 @@ message reuses the removal wording rather than a dedicated string
 (strings.xml was off-limits mid-churn); a follow-up can add
 `book_detail_not_found` when the file is quiet.
 
+### RP-146 — zero-results trap (BLOCKER) — DONE 2026-10-06
+
+**Finding.** `LibraryScreen` mounted the search field and `FilterRow`
+inside `if (state.books is ResultState.Success)`. A query or filter that
+produced no matches flipped `books` to `Empty(NO_RESULTS)` — which hid
+the search field (so the query could not be cleared), hid the filter row
+(so status could not be cleared) and, with the X button living inside
+the field, removed every escape from the dead end the user had just
+created.
+
+**Fix.** Both controls are hoisted above the state `when` and stay
+mounted for every state. The `NO_RESULTS` branch of `EmptyState` gains
+the plan's clear action — a new `LibraryViewModel.clearSearchAndFilters()`
+resets query, status, formats and collection (sort/grid are view
+preferences and stay) — with the new `library_clear_filters` string.
+`NO_BOOKS` keeps its import action.
+
+**Regression found and fixed on the way (part of this commit).** The new
+test's first run died with `ArrayIndexOutOfBoundsException: Index 10` on
+the library `uiState` combine: commit `1c65065` (RP-132, the parallel
+session) removed `_message` from the 11-flow combine and re-based every
+index except `collectionFilterId`, still reading `values[10]` of 10
+flows. The library route therefore threw on its **first emission** and
+spun forever at runtime — invisible to `assembleDebug` and `lintDebug`
+(both had gone green on that tree). Now `values[9]`, with a comment
+naming the cause.
+
+**Test evidence (red first).** New `LibraryZeroResultsTrapTest` —
+`feature:library`'s first compose-ui test; `build.gradle.kts` gains
+`compose.ui.test.junit4` (v2 rule), `work.testing` and
+`compose.ui.test.manifest` (`LibraryViewModel.init` resolves WorkManager
+via `IndexScheduler.observeImportInfo()`, hence
+`WorkManagerTestInitHelper` + `SynchronousExecutor`):
+- red: `Unresolved reference 'library_clear_filters'` — after one
+  self-inflicted fix (missing `LibraryR` alias import) whose own red was
+  recorded separately;
+- green: seed a book → query with no match → `Empty(NO_RESULTS)` →
+  search field still mounted, clear action present → click → state back
+  to `Success` and the book's title renders. BookDetail suites unaffected
+  (library 4/0).
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1
+  (`rp146-red2.txt`).
+- green `:feature:library:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**, library **4/0**, no new
+  warnings (`rp146-green2.txt`).
+- Commit `b4204da`.
+
+**Known gaps.** The format chips in the top bar still read the hard-wired
+`activeFormats = emptySet()` (RP-153 owns that), so `clearSearchAndFilters`
+resets a format facet the UI cannot yet set; harmless today, noted for
+RP-153's implementer. Pre-existing `Icons.Filled.Sort/ViewList`
+deprecation warnings in `LibraryScreen` (RP-183's cleanup) were left
+alone.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
