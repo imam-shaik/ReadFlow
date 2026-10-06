@@ -4321,6 +4321,49 @@ RP-153's implementer. Pre-existing `Icons.Filled.Sort/ViewList`
 deprecation warnings in `LibraryScreen` (RP-183's cleanup) were left
 alone.
 
+### RP-153 — format filter hard-wired off — DONE 2026-10-06
+
+**Finding.** The format facet itself was never broken: `LibraryFilter.appliedTo`
+filters `book.format in selection.formats`, `LibraryViewModel.toggleFormatFilter`
+toggles it and `clearSearchAndFilters` resets it. What was broken was the
+UI contract — `LibraryScreen` passed `activeFormats = emptySet()` to
+`LibraryTopBar`, so the format menu never drew its checkmark (a toggled
+format looked like a no-op) and nothing outside the open menu showed a
+format filter was active, while the status facet always had its chip row.
+F1.4 requires filters for "status, format, collection, favourites";
+format was the half-wired one.
+
+**Fix.** `LibraryUiState.formats: Set<BookFormat>` (mapped from
+`sel.formats` in the uiState combine) is surfaced and passed through:
+the top-bar menu checkmark now reflects state, and `FilterRow` appends
+one selected chip per active format — tap to remove the facet — so the
+active state is visible without opening the menu. The chip row got
+`horizontalScroll` so status + format chips cannot clip each other off a
+phone-width screen. `FORMAT_FILTER_CHIP_TAG_PREFIX` (`internal`, next to
+`DATE_FORMATTER`) is the test hook; precedent: `SpeedReadingScreen`'s
+`WORD_AREA_TAG`.
+
+**Test evidence (red first).** `LibraryZeroResultsTrapTest` gains
+`activeFormatFilterShowsAVisibleChipAndNarrowsTheList`; the harness now
+seeds a PDF and an EPUB book (`seedBook` parametrised):
+- red: `Unresolved reference 'FORMAT_FILTER_CHIP_TAG_PREFIX'` ×2 and
+  `'formats'` (`rp153-red.txt`, EXIT 1);
+- green: toggle PDF → chip displayed, EPUB row gone, PDF row present →
+  tap chip → facet cleared, both rows back. Library **5/0**.
+
+**Commands + results (hash).**
+- red `:feature:library:testDebugUnitTest` → EXIT 1 (`rp153-red.txt`).
+- green `:feature:library:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → **BUILD SUCCESSFUL, EXIT 0**, library **5/0**; only
+  the three pre-existing `Icons.*`/type-mismatch warnings remain
+  (`rp153-green.txt`).
+- Commit `6b6f40e`.
+
+**Known gaps.** Format facets can still only be *added* through the
+top-bar menu — the new chips only remove (matching the status chips,
+which also only set). The `FilterRow` lacks a NOT_STARTED status chip
+(pre-existing F1.4 surface, untouched here).
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
