@@ -1070,10 +1070,14 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
     } else {
         Modifier.width(listWidth).heightIn(min = listHeight)
     }
+    // A11y spec (BUILD_PLAN L417): covers announce "Cover of {title}" — the
+    // shimmer branch below stays decorative because it is a placeholder, not
+    // a cover yet (RP-164 decision, guarded by LibraryCoverA11yTest).
+    val coverLabel = stringResource(LibraryR.string.book_cover_of, book.title)
     if (book.coverPath != null) {
         AsyncImage(
             model = java.io.File(book.coverPath),
-            contentDescription = null,
+            contentDescription = coverLabel,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = size.then(Modifier.clip(MaterialTheme.shapes.small)),
         )
@@ -1086,7 +1090,7 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
             shape = MaterialTheme.shapes.small,
-            modifier = size,
+            modifier = size.semantics { contentDescription = coverLabel },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(

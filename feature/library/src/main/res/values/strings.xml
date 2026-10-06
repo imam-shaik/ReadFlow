@@ -21,6 +21,7 @@
     <string name="book_action_delete">Delete from library</string>
     <string name="book_progress_percent">%1$d%%</string>
     <string name="book_not_started">Not started</string>
+    <string name="book_cover_of">Cover of %1$s</string>
     <string name="library_import_failed">Import failed. Please try again.</string>
     <string name="library_error_title">Something went wrong</string>
     <string name="library_summary_title">Import complete</string>
