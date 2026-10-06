@@ -5225,6 +5225,67 @@ ContentResolver):
   every other worker-emitted string).
 
 
+### RP-172 - No collection create/rename/delete UI (VM APIs dead) - DONE 2026-10-06
+
+**Finding.** `LibraryViewModel.createCollection`/`deleteCollection` had
+zero UI call sites; rename did not exist at ANY layer (no DAO query, no
+repository method, no ViewModel function); and the collections top-bar
+menu itself was wrapped in `if (collections.isNotEmpty())`, so on a fresh
+library CREATE had no entry point either. `BookDetailScreen` has its own
+create-and-add flow (`BookDetailViewModel.createCollectionAndAdd`) — a
+separate path, untouched by this row.
+
+**Fix.**
+- Collections menu always visible; gains `New collection` (always),
+  `Rename`/`Delete` (for the ACTIVE collection — the filter-first flow:
+  pick it, then manage it).
+- `CollectionNameDialog` (create + rename, test tag
+  `COLLECTION_NAME_FIELD_TAG`); delete reuses the shared `ConfirmDialog`.
+- `LibraryViewModel.renameCollection` (new); `deleteCollection` now
+  releases an active filter first — otherwise the screen keeps scoping to
+  a deleted id and RP-170's empty reason would strand (NO_RESULTS with a
+  clear-filters escape pointing at nothing).
+- `BookRepository.renameCollection`: blank + case-insensitive-duplicate
+  guards mirror `createCollection`; `CollectionDao.rename`
+  (`UPDATE collections SET name = :name WHERE id = :id`).
+- 7 new `library_collection_*` strings; create dialog reuses the existing
+  `book_detail_new_collection_title/label/create` + `library_remove_cancel`.
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryCollectionManageTest.kt` ×2 (real
+Room + real VM + compose v2 rule):
+- red (rp172-red.txt): compile — unresolved `COLLECTION_NAME_FIELD_TAG`
+  and six `library_collection_*` strings (exactly the additions).
+- green (rp172-green2.txt): 2/2 —
+  `createRenameDelete_lifecycle`: create on an EMPTY library (menu
+  reachable, collection appears, filter still null) → filter to it
+  (NO_RESULTS under RP-170) → rename (same id, new name everywhere,
+  filter kept) → delete (collections empty, `collectionFilterId` null,
+  empty reason back to NO_BOOKS / Import CTA);
+  `createDialog_cancel_leavesTheLibraryUntouched`: cancel a filled create
+  dialog → zero collections, filter null, NO_BOOKS.
+- gates (rp172-gates.txt): `:feature:library:testDebugUnitTest
+  :core:model:testDebugUnitTest :core:data:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` → EXIT 0, BUILD SUCCESSFUL in
+  3m17s — library suite **33 tests / 0 failures**; no new warnings (the
+  `File(book.coverPath)` warning at LibraryScreen.kt:1257 pre-exists at
+  HEAD).
+- Code commit `cbff42d`.
+
+**Known gaps.**
+- Rename/delete are only reachable for the ACTIVE collection (deliberate
+  filter-first UX); managing a non-active collection would need a
+  collection-management screen — feature scope, not remediation.
+- `LibraryViewModel.toggleBookInCollection` remains uncalled anywhere
+  (pre-existing Wave C dead API; membership management UI is out of this
+  row).
+- `BookDetailScreen`'s private `NewCollectionDialog` and the new
+  `CollectionNameDialog` now express the same name-entry shape —
+  unifying them belongs to RP-173.
+- Duplicate/blank rename is refused silently (repo returns false; VM
+  ignores it) — visible error copy would be UX polish.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
