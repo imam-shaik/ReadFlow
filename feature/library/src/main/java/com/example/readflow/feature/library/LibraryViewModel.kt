@@ -14,6 +14,7 @@ import com.example.readflow.model.BookStatus
 import com.example.readflow.model.BookCollection
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.LibraryFilter
+import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ResultState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -54,7 +55,45 @@ data class LibraryUiState(
     /** C.3: collections for the filter menu; null id = no collection filter. */
     val collections: List<BookCollection> = emptyList(),
     val collectionFilterId: String? = null,
+    /**
+     * RP-168: card labels' numbers, precomputed per book — the rows read
+     * them instead of running ProgressMath/date formatting on every
+     * recomposition. Keyed by book id; computed once per book-list emission.
+     */
+    val cardMeta: Map<String, BookCardMeta> = emptyMap(),
 )
+
+/**
+ * RP-168: what a card label needs beyond [Book] itself, computed in the
+ * ViewModel once per book-list emission. String assembly (resources,
+ * branches) stays in composition — only the math and the date move here.
+ * [dateLabel] uses the shared library [DATE_FORMATTER] (same package).
+ */
+data class BookCardMeta(
+    val dateLabel: String,
+    val percent: Int,
+    val pagesLeft: Int,
+    val minutesLeft: Int,
+) {
+    companion object {
+        fun of(book: Book): BookCardMeta = BookCardMeta(
+            dateLabel = DATE_FORMATTER.format(
+                java.time.Instant.ofEpochMilli(book.importedAt)
+                    .atZone(java.time.ZoneId.systemDefault()),
+            ),
+            percent = ProgressMath.percent(book.progress.fraction),
+            pagesLeft = if (book.progress.currentPage > 0 && book.progress.totalPages > 0) {
+                ProgressMath.pagesLeft(book.progress.currentPage, book.progress.totalPages)
+            } else {
+                0
+            },
+            minutesLeft = ProgressMath.timeLeftMinutes(
+                ProgressMath.wordsLeft(book.totalWords, book.progress.fraction),
+                ProgressMath.DEFAULT_READING_WPM,
+            ),
+        )
+    }
+}
 
 /** Outcome roll-up for a batch import (F1.2). */
 data class ImportSummary(
@@ -122,6 +161,18 @@ class LibraryViewModel @Inject constructor(
                 }
             }
 
+    /** RP-168: card meta cache — recompute only when the book list itself changes. */
+    private var cardMetaSource: List<Book>? = null
+    private var cardMetaCache: Map<String, BookCardMeta> = emptyMap()
+
+    private fun cardMetaFor(books: List<Book>): Map<String, BookCardMeta> {
+        if (books !== cardMetaSource) {
+            cardMetaSource = books
+            cardMetaCache = books.associate { it.id to BookCardMeta.of(it) }
+        }
+        return cardMetaCache
+    }
+
     private val _importInFlight = MutableStateFlow(false)
     private val _importSummary = MutableStateFlow<ImportSummary?>(null)
     private val selection = MutableStateFlow(LibraryFilter.Selection())
@@ -183,6 +234,9 @@ class LibraryViewModel @Inject constructor(
                 // so the library route threw AIOOBE(10) on its first emission
                 // and the screen spun forever (caught by RP-146's test).
                 collectionFilterId = values[9] as String?,
+                // RP-168: computed once per book-list emission, reused across
+                // unrelated uiState emissions (identity-cached in cardMetaFor).
+                cardMeta = cardMetaFor(books),
             )
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())

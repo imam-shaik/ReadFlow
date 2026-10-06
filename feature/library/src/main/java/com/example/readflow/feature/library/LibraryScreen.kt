@@ -77,6 +77,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,13 +102,13 @@ import com.example.readflow.model.BookStatus
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.LibraryFilter
-import com.example.readflow.model.ProgressMath
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.components.FormatChip
 import com.example.readflow.ui.components.ProgressBarWithLabel
 import com.example.readflow.ui.components.ShimmerBox
+import kotlinx.coroutines.delay
 import com.example.readflow.feature.library.R as LibraryR
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -249,17 +250,35 @@ fun LibraryScreen(
             // used to live inside `if (books is Success)`, so a query or
             // filter that emptied the list also removed the only controls
             // that could undo it (the zero-results trap).
+            // RP-168: the field reacts per keystroke; only the query hits the
+            // repository after SEARCH_DEBOUNCE_MS of quiet. The key on
+            // rememberSaveable re-seeds the field whenever an external clear
+            // (clear icon, clearSearchAndFilters) resets state.query.
+            var searchInput by rememberSaveable(state.query) { mutableStateOf(state.query) }
+            LaunchedEffect(searchInput) {
+                if (searchInput != state.query) {
+                    delay(SEARCH_DEBOUNCE_MS)
+                    viewModel.setQuery(searchInput)
+                }
+            }
             OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::setQuery,
+                value = searchInput,
+                onValueChange = { searchInput = it },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 placeholder = { Text(stringResource(LibraryR.string.library_search_hint)) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setQuery("") }) {
+                    if (searchInput.isNotEmpty()) {
+                        // Clear both layers at once: the pending debounce must
+                        // not re-apply the old text after the reset.
+                        IconButton(
+                            onClick = {
+                                searchInput = ""
+                                viewModel.setQuery("")
+                            },
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = null)
                         }
                     }
@@ -283,6 +302,7 @@ fun LibraryScreen(
                         if (state.continueReading.isNotEmpty()) {
                             ContinueReadingSection(
                                 books = state.continueReading,
+                                cardMeta = state.cardMeta,
                                 onOpenBook = onOpenBook,
                             )
                         }
@@ -292,6 +312,7 @@ fun LibraryScreen(
                                     books = books.data,
                                     selectedIds = state.selectedIds,
                                     selectionMode = state.selectedIds.isNotEmpty(),
+                                    cardMeta = state.cardMeta,
                                     onOpenBook = onOpenBook,
                                     onToggleSelect = viewModel::toggleSelected,
                                 )
@@ -300,6 +321,7 @@ fun LibraryScreen(
                                     books = books.data,
                                     selectedIds = state.selectedIds,
                                     selectionMode = state.selectedIds.isNotEmpty(),
+                                    cardMeta = state.cardMeta,
                                     onOpenBook = onOpenBook,
                                     onToggleSelect = viewModel::toggleSelected,
                                     onToggleFavorite = viewModel::toggleFavorite,
@@ -671,6 +693,7 @@ private fun FilterChip48(
 @Composable
 private fun ContinueReadingSection(
     books: List<Book>,
+    cardMeta: Map<String, BookCardMeta>,
     onOpenBook: (String) -> Unit,
 ) {
     Column(Modifier.padding(top = 8.dp)) {
@@ -685,7 +708,11 @@ private fun ContinueReadingSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(books, key = { it.id }) { book ->
-                ContinueBookCard(book = book, onClick = { onOpenBook(book.id) })
+                ContinueBookCard(
+                    book = book,
+                    meta = cardMeta[book.id] ?: BookCardMeta.of(book),
+                    onClick = { onOpenBook(book.id) },
+                )
             }
         }
     }
@@ -699,6 +726,7 @@ private fun ContinueReadingSection(
 @Composable
 private fun ContinueBookCard(
     book: Book,
+    meta: BookCardMeta,
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -721,7 +749,7 @@ private fun ContinueBookCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        progressLabelFor(book)?.let { label ->
+        progressLabelFor(book, meta)?.let { label ->
             Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
@@ -739,6 +767,7 @@ private fun BookList(
     books: List<Book>,
     selectedIds: Set<String>,
     selectionMode: Boolean,
+    cardMeta: Map<String, BookCardMeta>,
     onOpenBook: (String) -> Unit,
     onToggleSelect: (String?) -> Unit,
     onToggleFavorite: (Book) -> Unit,
@@ -754,6 +783,7 @@ private fun BookList(
         items(books, key = { it.id }) { book ->
             BookRow(
                 book = book,
+                meta = cardMeta[book.id] ?: BookCardMeta.of(book),
                 selected = book.id in selectedIds,
                 selectionMode = selectionMode,
                 onClick = {
@@ -774,6 +804,7 @@ private fun BookGrid(
     books: List<Book>,
     selectedIds: Set<String>,
     selectionMode: Boolean,
+    cardMeta: Map<String, BookCardMeta>,
     onOpenBook: (String) -> Unit,
     onToggleSelect: (String?) -> Unit,
 ) {
@@ -787,6 +818,7 @@ private fun BookGrid(
         gridItems(books, key = { it.id }) { book ->
             GridBookCard(
                 book = book,
+                meta = cardMeta[book.id] ?: BookCardMeta.of(book),
                 selected = book.id in selectedIds,
                 selectionMode = selectionMode,
                 onClick = {
@@ -802,6 +834,7 @@ private fun BookGrid(
 @Composable
 private fun BookRow(
     book: Book,
+    meta: BookCardMeta,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
@@ -812,7 +845,7 @@ private fun BookRow(
     onSetStatus: (BookStatus) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val progressText = progressLabelFor(book)
+    val progressText = progressLabelFor(book, meta)
     // F1.5 (RP-165): the card contract is cover, title, chip, PROGRESS BAR.
     // progressLabelFor only returns a progress label once reading has started
     // (currentPage > 0 and totalPages > 0 guards), and skeleton / indexing /
@@ -870,7 +903,7 @@ private fun BookRow(
             ) {
                 FormatChip(book.format.label)
                 Text(
-                    text = stringResource(LibraryR.string.book_date_added, dateAddedLabel(book)),
+                    text = stringResource(LibraryR.string.book_date_added, meta.dateLabel),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1019,12 +1052,13 @@ private fun BookRow(
 @Composable
 private fun GridBookCard(
     book: Book,
+    meta: BookCardMeta,
     selected: Boolean,
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val progressText = progressLabelFor(book)
+    val progressText = progressLabelFor(book, meta)
     // F1.5 (RP-165): grid tile renders the same shared progress bar as the row.
     val showProgressBar = progressText != null &&
         book.indexProgress == null &&
@@ -1072,7 +1106,7 @@ private fun GridBookCard(
         Spacer(Modifier.height(2.dp))
         // Issue #3: date added belongs on every card (grid included).
         Text(
-            text = stringResource(LibraryR.string.book_date_added, dateAddedLabel(book)),
+            text = stringResource(LibraryR.string.book_date_added, meta.dateLabel),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -1157,7 +1191,7 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
  * state (WS-6.3) or null when the book has not been started.
  */
 @Composable
-private fun progressLabelFor(book: Book): String? {
+private fun progressLabelFor(book: Book, meta: BookCardMeta): String? {
     if (book.indexState == IndexState.FAILED) {
         return stringResource(LibraryR.string.book_card_index_failed)
     }
@@ -1171,10 +1205,11 @@ private fun progressLabelFor(book: Book): String? {
     if (book.progress.currentPage <= 0) return null
     val totalPages = book.progress.totalPages
     if (totalPages <= 0) return null
-    val pagesLeft = ProgressMath.pagesLeft(book.progress.currentPage, totalPages)
-    val percent = ProgressMath.percent(book.progress.fraction)
-    val wordsLeft = ProgressMath.wordsLeft(book.totalWords, book.progress.fraction)
-    val minutes = ProgressMath.timeLeftMinutes(wordsLeft, ProgressMath.DEFAULT_READING_WPM)
+    // RP-168: numbers come from the ViewModel-precomputed meta — only the
+    // resource strings and branches stay in composition.
+    val pagesLeft = meta.pagesLeft
+    val percent = meta.percent
+    val minutes = meta.minutesLeft
     return if (minutes > 0) {
         if (minutes >= MINUTES_PER_HOUR) {
             stringResource(
@@ -1314,9 +1349,8 @@ private const val CONTINUE_CARD_WIDTH_SP = 96
 /** Issue #3: compact locale-aware date shown on every library card. */
 internal val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
 
-/** Book.importedAt (epoch ms) → localized date label. */
-private fun dateAddedLabel(book: Book): String =
-    DATE_FORMATTER.format(java.time.Instant.ofEpochMilli(book.importedAt).atZone(java.time.ZoneId.systemDefault()))
+/** RP-168: quiet period before the search field's text hits the repository. */
+internal const val SEARCH_DEBOUNCE_MS = 300L
 
 /** RP-153: test hook for the visible active-format chip in [FilterRow]. */
 internal const val FORMAT_FILTER_CHIP_TAG_PREFIX = "library_format_chip_"
