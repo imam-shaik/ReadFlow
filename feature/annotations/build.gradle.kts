@@ -35,8 +35,12 @@ android {
 dependencies {
     implementation(project(":core:ui"))
     implementation(project(":core:data"))
-    implementation(project(":document:api"))
     implementation(platform(libs.compose.bom))
+    // RP-180: the export SAF launchers use
+    // androidx.activity.compose.rememberLauncherForActivityResult — declare
+    // it directly like every other feature module instead of riding a
+    // transitive chain; drop :document:api, which nothing here imports.
+    implementation(libs.activity.compose)
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
