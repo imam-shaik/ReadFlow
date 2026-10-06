@@ -1251,10 +1251,13 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
     val gridHeight = with(density) { GRID_COVER_HEIGHT_DP.sp.toDp() }
     val listWidth = with(density) { LIST_COVER_WIDTH_DP.sp.toDp() }
     val listHeight = with(density) { LIST_COVER_HEIGHT_DP.sp.toDp() }
+    // RP-179: explicit bounded size on BOTH axes — a heightIn(min=…) would
+    // leave maxHeight unbounded and Coil could decode the full-resolution
+    // bitmap for a 48 dp thumbnail.
     val size = if (fillMaxWidth) {
         Modifier.fillMaxWidth().height(gridHeight)
     } else {
-        Modifier.width(listWidth).heightIn(min = listHeight)
+        Modifier.size(listWidth, listHeight)
     }
     // A11y spec (BUILD_PLAN L417): covers announce "Cover of {title}" — the
     // shimmer branch below stays decorative because it is a placeholder, not
