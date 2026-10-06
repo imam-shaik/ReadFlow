@@ -4709,6 +4709,70 @@ succeeds on the *fallback* path (source render fails → typographic
 an intentional design choice of `renderAndPersist`, not a regression, and
 is unchanged by RP-159.
 
+### RP-163 — Cover PNG 480x720 q90 → WebP ~360x540 q80 — DONE 2026-10-06
+
+**Finding.** Spec F2 (BUILD_PLAN L267, MICRO_PHASES L280): "PDF: render
+page 1 at ~360x540 → WebP (quality ~80) → `thumbnails/{id}.webp`" (the
+schema comment at BUILD_PLAN L199 also says `.webp`). `CoverGenerator`
+wrote PNG 480x720 q90 to `{id}.png` — wrong format, wrong geometry, wrong
+quality, wrong extension.
+
+**Fix.** `CoverGenerator` (app): WebP encode via
+`Bitmap.CompressFormat.WEBP_LOSSY` on API 30+ with the deprecated `WEBP`
+alias below (minSdk 28) — the exact branch the F9.4 image-attach encoder
+already uses; named constants `COVER_WEBP_QUALITY = 80`,
+`COVER_EXTENSION = "webp"`, `LEGACY_COVER_EXTENSION = "png"`, geometry
+360×540 (`COVER_WIDTH_PX`/`COVER_HEIGHT_PX`; the PDF path keeps the page
+aspect at 360 wide — "spec ~360x540" — while the typographic fallback
+renders exactly 360×540 through `GeneratedCover.render(width, height)`).
+RP-159's render-then-swap holds *across* the migration: the legacy
+`{id}.png` is deleted only after the WebP bytes are atomically in place
+and `setCover` committed, and only when the previous `coverPath` was
+exactly that legacy slot (deleteOwned's N3 guard + exact-path equality —
+never a broad sweep). `GeneratedCover`'s "tuned for 480×720" comment
+updated (its fractions are aspect-neutral).
+
+**Verified non-goals (PR-gate pass):** backup enumerates covers from DB
+paths (`BackupManager` L234/237), not directory globs → WebP included;
+`StorageSweeper` is `.tmp`-suffix based; book deletion uses
+`fileStore.deleteOwned(coverPath)` → extension agnostic; Coil decodes
+WebP natively; no test pinned 480×720 (`GeneratedCoverTest` exercises
+palette/contrast helpers only).
+
+**Test evidence (red first).**
+- New `app/src/test/.../CoverWebpFormatTest.kt` (Robolectric sdk 34,
+  `@GraphicsMode(NATIVE)` for real Skia encode/decode): PDF source cover
+  from a 720×1080 fake session page → `{id}.webp` exists with `RIFF`/`WEBP`
+  container magic, decodes to exactly 360×540, and no `{id}.png` is ever
+  created; DOCX generated fallback (factory `throw AssertionError` — DOCX
+  must not open an engine) lands in the same WebP slot with the same
+  geometry.
+- `CoverRegenerateTest` updated: seeds the current WebP slot (RP-159
+  failure guard unchanged) + new `legacyPngSlotIsReplacedAndRemoved`
+  (seed legacy `{id}.png` in DB+disk → regenerate → coverPath points at
+  the WebP slot, WebP exists, legacy PNG gone). One assertion originally
+  used `endsWith("/…")` — separator-sensitive on Windows — replaced with
+  exact path equality.
+- Red: `.\gradlew.bat :app:testDebugUnitTest --tests '*CoverWebpFormatTest*'
+  --tests '*CoverRegenerateTest*'` -> EXIT 1, `5 tests completed, 4 failed`
+  (rp163-red.txt): both WebP-format tests fail at the `.webp` existence
+  check, both swap tests fail (old code rewrites the PNG slot).
+- Green: same command after the fix -> EXIT 0, 5/5 (rp163-green2.txt; the
+  first green run had 4/5 with only the Windows `endsWith` assertion red —
+  test bug, not production).
+- Gates: `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` -> EXIT 0, BUILD SUCCESSFUL in 2m29s (rp163-gates.txt);
+  `:core:data:testDebugUnitTest` -> EXIT 0 (rp163-coredata.txt, the
+  GeneratedCover comment is the only core:data delta).
+- Code commit `8b829ce`.
+
+**Known gaps.** Books already imported keep their PNG cover until the next
+explicit regeneration — `generateIfMissing` only renders when
+`coverPath == null`, so no bulk migration runs (deliberate: touching every
+existing cover in an indexing pass is a scope/perf decision not in this
+row; regeneration converts on demand). Nothing globs thumbnails by
+extension, so PNG and WebP covers coexist safely meanwhile.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
