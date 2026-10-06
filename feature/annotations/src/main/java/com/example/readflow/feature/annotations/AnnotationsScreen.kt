@@ -21,8 +21,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.FormatStrikethrough
+import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -34,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -53,10 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,7 +71,9 @@ import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
+import com.example.readflow.ui.components.UndoSnackbar
 import com.example.readflow.ui.components.showUndoSnackbar
+import com.example.readflow.ui.components.AnnotationRow as SharedAnnotationRow
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -206,7 +213,9 @@ fun AnnotationsScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        // RP-173 (spec §7.1): the shared UndoSnackbar renders both the undo
+        // window and the plain export messages (no action label ⇒ no button).
+        snackbarHost = { SnackbarHost(snackbarHostState) { data -> UndoSnackbar(data) } },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -553,101 +562,82 @@ private const val MARKDOWN_SUGGESTED_NAME = "ReadFlow-annotations.md"
 private const val JSON_SUGGESTED_NAME = "ReadFlow-annotations.json"
 private const val HTML_SUGGESTED_NAME = "ReadFlow-annotations.html"
 
+/**
+ * RP-173 (spec §7.1): the row layout lives in core:ui's shared AnnotationRow —
+ * the hand-rolled duplicate is gone. This maps the domain entity onto its
+ * primitives: type icon, colour name, the capture preview (Coil stays in the
+ * feature layer) and the delete chip with its test tag.
+ */
 @Composable
 private fun AnnotationRow(
     annotation: Annotation,
     onDelete: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
+    val colour = annotation.color
+    val colourName = if (colour != null) {
+        colourNameResource(colour)?.let { stringResource(it) }
+    } else {
+        null
+    }
+    val typeLabel = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() }
+    val mediaPath = annotation.mediaPath
+    val capturePreview: (@Composable () -> Unit)? = if (
+        mediaPath != null &&
+        (annotation.type == AnnotationType.IMAGE || annotation.type == AnnotationType.CROP)
     ) {
-        Column(Modifier.weight(1f)) {
-            // F9.1: colour dot (TalkBack-named) + number badge.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val colour = annotation.color
-                if (colour != null) {
-                    val colourName = colourNameResource(colour)?.let { stringResource(it) }
-                    Box(
-                        modifier = Modifier
-                            .size(COLOUR_DOT_DP.dp)
-                            .background(Color(colour), CircleShape)
-                            .semantics { contentDescription = colourName.orEmpty() },
-                    )
-                }
-                Text(
-                    text = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            annotation.quote?.let { quote ->
-                Text(
-                    text = quote,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            annotation.noteText?.let { note ->
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // Issue #9: drawings and area screenshots captured from the reader.
-            if (annotation.type == AnnotationType.IMAGE || annotation.type == AnnotationType.CROP) {
-                annotation.mediaPath?.let { path ->
-                    AsyncImage(
-                        model = java.io.File(path),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .fillMaxWidth()
-                            .heightIn(max = CAPTURE_PREVIEW_MAX_DP.dp),
-                    )
-                }
-            }
-            // F9.1 metadata: page/chapter label + date.
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                annotation.label?.let { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = formatAnnotationDate(annotation.createdAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = annotation.type.name.lowercase().replaceFirstChar { it.uppercase() },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        {
+            AsyncImage(
+                model = java.io.File(mediaPath),
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = CAPTURE_PREVIEW_MAX_DP.dp),
             )
         }
-        AssistChip(
-            onClick = onDelete,
-            modifier = Modifier.testTag("${ANNOTATION_DELETE_TAG_PREFIX}${annotation.id}"),
-            label = { Text(stringResource(AnnotationsR.string.annotations_delete)) },
-            leadingIcon = {
-                Icon(
-                    Icons.Default.Delete,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 0.dp),
-                )
-            },
-        )
+    } else {
+        null
     }
+    SharedAnnotationRow(
+        displayNumber = annotation.displayNumber,
+        numberText = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
+        typeIcon = annotation.type.rowIcon(),
+        typeLabel = typeLabel,
+        quote = annotation.quote,
+        notePreview = annotation.noteText,
+        metaLabel = listOfNotNull(
+            annotation.label,
+            formatAnnotationDate(annotation.createdAt),
+        ).joinToString(" · "),
+        dotColor = colour?.let { Color(it) },
+        dotColorName = colourName,
+        typeText = typeLabel,
+        mediaContent = capturePreview,
+        trailing = {
+            AssistChip(
+                onClick = onDelete,
+                modifier = Modifier.testTag("${ANNOTATION_DELETE_TAG_PREFIX}${annotation.id}"),
+                label = { Text(stringResource(AnnotationsR.string.annotations_delete)) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                    )
+                },
+            )
+        },
+    )
+}
+
+/** Spec §7.1 icon per annotation type (N7: icon + text accompany the colour). */
+private fun AnnotationType.rowIcon(): ImageVector = when (this) {
+    AnnotationType.HIGHLIGHT -> Icons.Default.FormatColorFill
+    AnnotationType.UNDERLINE -> Icons.Default.FormatUnderlined
+    AnnotationType.STRIKE -> Icons.Default.FormatStrikethrough
+    AnnotationType.NOTE -> Icons.Default.EditNote
+    AnnotationType.IMAGE -> Icons.Default.Image
+    AnnotationType.CROP -> Icons.Default.Crop
+    AnnotationType.BOOKMARK -> Icons.Default.Bookmark
 }
 
 /**

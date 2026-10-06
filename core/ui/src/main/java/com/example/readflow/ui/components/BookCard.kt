@@ -28,6 +28,10 @@ import com.example.readflow.ui.theme.ReadFlowTheme
  * Book card (spec §7.1 component library; F1.5). Cover is a composable slot so
  * callers own image loading (Coil stays out of :core:ui). Progress row shows the
  * canonical `n / N pages · 42 % · 147 left` label (F6).
+ *
+ * [a11yLabel] lets a caller with a purpose-based label (e.g. "Continue reading
+ * {title}") keep it as the card's TalkBack name (N107) instead of the
+ * descriptive default built from title/author/progress.
  */
 @Composable
 fun BookCard(
@@ -38,15 +42,16 @@ fun BookCard(
     cover: @Composable () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    a11yLabel: String? = null,
 ) {
-    val a11yLabel = buildString {
+    val cardLabel = a11yLabel ?: buildString {
         append(title)
         author?.let { append(", $it") }
         progressLabel?.let { append(". $it") }
     }
     Card(
         onClick = onClick,
-        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = a11yLabel },
+        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = cardLabel },
     ) {
         Column(Modifier.padding(12.dp)) {
             cover()

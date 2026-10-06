@@ -6,6 +6,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,18 +45,25 @@ fun ConfirmDialog(
  * Undo snackbar (spec §7.1 UndoSnackbar; F9.6). Hosts show it via
  * `snackbarHostState.showSnackbar(message, actionLabel, SnackbarDuration.Long)` —
  * `SnackbarDuration.Long` is 10 s, matching `Motion.UNDO_SNACKBAR_MS`.
+ * Messages without an action label (e.g. export confirmations) render the
+ * plain body, exactly like Material's default host.
  */
 @Composable
 fun UndoSnackbar(
     data: SnackbarData,
     modifier: Modifier = Modifier,
 ) {
+    val actionLabel = data.visuals.actionLabel
     Snackbar(
         modifier = modifier,
-        action = {
-            TextButton(onClick = { data.performAction() }) {
-                Text(data.visuals.actionLabel.orEmpty())
+        action = if (actionLabel != null) {
+            {
+                TextButton(onClick = { data.performAction() }) {
+                    Text(actionLabel)
+                }
             }
+        } else {
+            null
         },
     ) { Text(data.visuals.message) }
 }
@@ -75,6 +83,26 @@ private fun ConfirmDialogPreview() {
             onConfirm = {},
             onDismiss = {},
             dismissLabel = "Cancel",
+        )
+    }
+}
+
+@Preview(name = "Undo snackbar (with action)", showBackground = true)
+@Composable
+private fun UndoSnackbarPreview() {
+    ReadFlowTheme {
+        UndoSnackbar(
+            data = object : SnackbarData {
+                override val visuals = object : SnackbarVisuals {
+                    override val message = "Book removed"
+                    override val actionLabel = "Undo"
+                    override val withDismissAction = false
+                    override val duration = SnackbarDuration.Long
+                }
+
+                override fun performAction() = Unit
+                override fun dismiss() = Unit
+            },
         )
     }
 }

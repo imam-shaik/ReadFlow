@@ -104,11 +104,13 @@ import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
+import com.example.readflow.ui.components.BookCard
 import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.ui.components.FormatChip
 import com.example.readflow.ui.components.ProgressBarWithLabel
 import com.example.readflow.ui.components.ShimmerBox
+import com.example.readflow.ui.components.UndoSnackbar
 import kotlinx.coroutines.delay
 import com.example.readflow.feature.library.R as LibraryR
 
@@ -249,7 +251,8 @@ fun LibraryScreen(
     val selectionAllFavorite = selectedBooks.isNotEmpty() && selectedBooks.all { it.favorite }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        // RP-173 (spec §7.1): the shared UndoSnackbar renders the undo window.
+        snackbarHost = { SnackbarHost(snackbarHostState) { data -> UndoSnackbar(data) } },
         topBar = {
             if (state.selectedIds.isNotEmpty()) {
                 SelectionBar(
@@ -817,6 +820,10 @@ private fun ContinueReadingSection(
  * F1.4 continue card: cover, title and resume label under a purpose-based
  * label ("Continue reading {title}" — a11y spec). Width is sp-based so the
  * card grows with font scale like every other cover (Issue #10).
+ *
+ * RP-173 (spec §7.1): renders through the shared BookCard — author, format
+ * chip and canonical progress label — with the purpose label kept as the
+ * card's a11y name.
  */
 @Composable
 private fun ContinueBookCard(
@@ -827,34 +834,16 @@ private fun ContinueBookCard(
     val density = LocalDensity.current
     val cardWidth = with(density) { CONTINUE_CARD_WIDTH_SP.sp.toDp() }
     val cardLabel = stringResource(LibraryR.string.library_continue_reading_open, book.title)
-    Column(
-        modifier = Modifier
-            .width(cardWidth)
-            .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .clickable(onClick = onClick)
-            .padding(8.dp)
-            .semantics(mergeDescendants = true) { contentDescription = cardLabel },
-    ) {
-        CoverThumb(book, fillMaxWidth = true)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = book.title,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        progressLabelFor(book, meta)?.let { label ->
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+    BookCard(
+        title = book.title,
+        author = book.author,
+        formatLabel = book.format.label,
+        progressLabel = progressLabelFor(book, meta),
+        cover = { CoverThumb(book, fillMaxWidth = true) },
+        onClick = onClick,
+        a11yLabel = cardLabel,
+        modifier = Modifier.width(cardWidth),
+    )
 }
 
 @Composable

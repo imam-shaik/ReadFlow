@@ -10,12 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.FormatColorFill
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,13 +23,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.readflow.ui.theme.ReadFlowTheme
 
-/** One annotation list row (spec §7.1 AnnotationRow; F9.1). Primitives keep the
- *  component decoupled from the data model; the feature layer maps entities. */
+/**
+ * One annotation list row (spec §7.1 AnnotationRow; F9.1). Primitives keep the
+ * component decoupled from the data model; the feature layer maps entities —
+ * including the optional colour name, capture preview and trailing action
+ * (RP-173: the annotation centre's delete chip arrives through [trailing], kept
+ * OUTSIDE the merged surface so its test tag and click action stay standalone).
+ *
+ * The merged label reads like the spec sample: "Highlight 3, yellow, page 24,
+ * {quote}, note: {note}" — colour never alone (N7).
+ */
 @Composable
 fun AnnotationRow(
     displayNumber: Int,
@@ -43,72 +46,97 @@ fun AnnotationRow(
     notePreview: String?,
     metaLabel: String,
     modifier: Modifier = Modifier,
+    numberText: String = displayNumber.toString(),
     dotColor: Color? = null,
+    dotColorName: String? = null,
+    typeText: String? = null,
+    mediaContent: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    // Colour-independent indicator (N7): icon + text always accompany the dot.
-    val a11y = "$typeLabel $displayNumber, $metaLabel" +
-        (quote?.let { ", $it" } ?: "") +
-        (notePreview?.let { ", note: $it" } ?: "")
-    Surface(
-        tonalElevation = 1.dp,
-        shape = MaterialTheme.shapes.medium,
-        onClick = onClick ?: {},
-        enabled = onClick != null,
-        modifier = modifier.semantics(mergeDescendants = true) { contentDescription = a11y },
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    // Colour-independent indicator (N7): icon + text always accompany the dot;
+    // the colour name lands in the merged label so TalkBack hears it once.
+    val a11y = buildString {
+        append("$typeLabel $displayNumber")
+        dotColorName?.let { append(", $it") }
+        append(", $metaLabel")
+        quote?.let { append(", $it") }
+        notePreview?.let { append(", note: $it") }
+    }
+    Row(modifier = modifier, verticalAlignment = Alignment.Top) {
+        Surface(
+            tonalElevation = 1.dp,
+            shape = MaterialTheme.shapes.medium,
+            onClick = onClick ?: {},
+            enabled = onClick != null,
+            modifier = Modifier
+                .weight(1f)
+                .semantics(mergeDescendants = true) { contentDescription = a11y },
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "$displayNumber",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Number badge + colour dot (dot described in the merged label).
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (dotColor != null) {
+                        Box(
+                            Modifier
+                                .size(DotSize)
+                                .background(dotColor, CircleShape),
+                        )
+                    }
+                    Text(
+                        text = numberText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Icon(
+                    imageVector = typeIcon,
+                    contentDescription = null, // type announced via a11y string above
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (dotColor != null) {
-                    Box(
-                        Modifier
-                            .padding(top = 4.dp)
-                            .size(DotSize)
-                            .background(dotColor, CircleShape),
-                    )
-                }
-            }
-            Icon(
-                imageVector = typeIcon,
-                contentDescription = null, // type announced via a11y string above
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Column(Modifier.weight(1f)) {
-                if (!quote.isNullOrBlank()) {
+                Column(Modifier.weight(1f)) {
+                    if (!quote.isNullOrBlank()) {
+                        Text(
+                            text = quote,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (!notePreview.isNullOrBlank()) {
+                        Text(
+                            text = notePreview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    mediaContent?.invoke()
                     Text(
-                        text = quote,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!notePreview.isNullOrBlank()) {
-                    Text(
-                        text = notePreview,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = metaLabel,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (typeText != null) {
+                        Text(
+                            text = typeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                Text(
-                    text = metaLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
+        // RP-173: trailing slot stays outside the merged surface so its own
+        // semantics (test tag, click) are not swallowed by the row label.
+        trailing?.invoke()
     }
 }
 
@@ -124,22 +152,27 @@ private fun AnnotationRowPreview() {
         ) {
             AnnotationRow(
                 displayNumber = 1,
+                numberText = "#1",
                 typeIcon = Icons.Default.FormatColorFill,
                 typeLabel = "Highlight",
                 quote = "You do not rise to the level of your goals.",
                 notePreview = "Great chapter opener",
                 metaLabel = "Page 24 · 12 May",
                 dotColor = Color(0xFFFFD54F),
+                dotColorName = "yellow",
+                typeText = "Highlight",
                 onClick = {},
             )
             AnnotationRow(
                 displayNumber = 2,
+                numberText = "#2",
                 typeIcon = Icons.Default.Bookmark,
                 typeLabel = "Bookmark",
                 quote = null,
                 notePreview = null,
                 metaLabel = "Chapter 4 · 13 May",
-                onClick = {},
+                typeText = "Bookmark",
+                trailing = { Box(Modifier.size(24.dp)) }, // delete-chip slot
             )
         }
     }

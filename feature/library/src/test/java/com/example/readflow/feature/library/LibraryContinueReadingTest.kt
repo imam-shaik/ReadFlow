@@ -1,6 +1,8 @@
 package com.example.readflow.feature.library
 
 import android.content.Context
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -119,6 +121,31 @@ class LibraryContinueReadingTest {
                 context.getString(LibraryR.string.library_continue_reading_open, "Newer Book"),
             )
             .assertExists()
+    }
+
+    @Test
+    fun continueCard_rendersThroughTheSharedBookCard() {
+        // RP-173: the §7.1 BookCard shipped in core:ui but the continue card
+        // hand-rolled its own layout (no author, no format chip). Assertions
+        // are scoped to the continue card's purpose label, so only content
+        // INSIDE that card counts. (Red first: author/chip text did not exist
+        // in the card — see rp173-red-lib.txt.)
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first {
+                    it.books is ResultState.Success && it.continueReading.isNotEmpty()
+                }
+            }
+        }
+        compose.setContent { LibraryScreen(onOpenBook = {}, viewModel = viewModel) }
+        compose.waitForIdle()
+
+        val newerCard = compose.onNodeWithContentDescription(
+            context.getString(LibraryR.string.library_continue_reading_open, "Newer Book"),
+        )
+        newerCard.assert(hasText("Continue Author"))
+        newerCard.assert(hasText("PDF"))
+        newerCard.assert(hasText("Newer Book"))
     }
 
     // ---- helpers ------------------------------------------------------------
