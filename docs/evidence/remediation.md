@@ -5439,6 +5439,61 @@ semantics were covered by RP-123).
 - Annotations export indicator not pinned by a test (see above).
 
 
+### RP-176 — Enum-derived labels (type/theme/colour) hardcoded — DONE 2026-10-06
+
+**Finding.** `AnnotationsScreen` derived every annotation type label from
+`AnnotationType.name.lowercase().replaceFirstChar { it.uppercase() }` —
+English-only, untranslatable, the last enum-derived *display* label in
+Wave E modules (library sort/status/filter labels were already
+resource-backed; colour names were fixed in RP-151). The row's
+`typeLabel`/`typeText` both consumed the derived string.
+
+**Fix.**
+- Seven new strings `annotations_type_{highlight,underline,strike,note,
+  image,crop,bookmark}` in `feature:annotations/strings.xml`.
+- New `AnnotationType.toLabelRes()` mapping in `AnnotationsScreen.kt`;
+  the row mapper now renders `stringResource(annotation.type.toLabelRes())`
+  for both `typeLabel` and `typeText`. Visual output is byte-identical
+  (Highlight/Underline/Strike/Note/Image/Crop/Bookmark); only the source
+  changed. Theme/colour enum labels live in `feature:reader` /
+  `feature:settings` (Wave D/F rows) — out of this row's module scope.
+- Library's `GoalsScreen.kt` `status.name == "ACTIVE"` comparison is a
+  logic check, not a display label — belongs to Wave F's RP-208 row.
+
+**Test evidence (red first).** Red (rp176-red.txt): compile errors on
+all seven `annotations_type_*` refs in the new `AnnotationsTypeLabelTest`
+— resources did not exist. First green attempt (rp176-green1.txt)
+FAILED on `everyTypeRowShowsItsResourceLabel`: row 3 (`Strike`) was
+"not displayed" — Robolectric's ~470 dp window only composes the first
+annotation row until the list scrolls (the repo documents this in
+`AnnotationsDeleteConfirmFlowTest.awaitRowDisplayed`). Not a production
+defect: fixed the *test* by scrolling each row into view via the
+`verticalList` matcher + `performScrollToNode` and scoping the label
+assertion to the row's merged node via its unique quote
+(`onNodeWithText(quote).assert(hasText(label))`). Targeted green
+(rp176-green2.txt) then combined gate (rp176-gate.txt, EXIT 0): core:ui
+**1/1**, annotations **21/21**, library **36/36**, `:app:assembleDebug`
++ `:app:lintDebug`.
+
+**PR gate.** Data safety — none (strings + label mapping only).
+Performance — one `stringResource` call per row recomposition, already
+the pattern for every other label on this screen. Document correctness
+— n/a. Lifecycle — n/a. Security — n/a. UX — labels unchanged in
+English; now translatable via the standard resources pipeline. Testing
+— red-first resource refs; green after viewport-aware scrolling; the
+test fails if any type label is removed or re-derived from `.name`.
+
+**Known gaps.**
+- Theme/colour enum labels outside Wave E modules (reader theme picker,
+  settings ORP colours) still need their own resource rows when those
+  waves' churn clears (RP-047's message-key sweep overlaps).
+- `Pickers.kt` preview hardcodes "Yellow/Blue/…" — preview-only,
+  dev-facing, not user-visible (same convention as other previews).
+- `FilterChip` labels use plural forms ("Highlights") while type labels
+  are singular ("Highlight") — intentional (facet vs row label); no
+  exact-text collisions in tests.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
