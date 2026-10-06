@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
@@ -76,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -194,7 +197,7 @@ fun LibraryScreen(
                     statusFilter = state.statusFilter,
                     onStatusFilter = viewModel::setStatusFilter,
                     formats = BookFormat.entries.toSet(),
-                    activeFormats = emptySet(),
+                    activeFormats = state.formats,
                     onToggleFormat = viewModel::toggleFormatFilter,
                     onImport = { importLauncher.launch(BookImporter.IMPORT_MIME_TYPES) },
                     collections = state.collections,
@@ -242,6 +245,8 @@ fun LibraryScreen(
             FilterRow(
                 statusFilter = state.statusFilter,
                 onStatusFilter = viewModel::setStatusFilter,
+                activeFormats = state.formats,
+                onToggleFormat = viewModel::toggleFormatFilter,
             )
 
             when (val books = state.books) {
@@ -496,11 +501,17 @@ private fun SelectionBar(
 private fun FilterRow(
     statusFilter: LibraryFilter.StatusFilter,
     onStatusFilter: (LibraryFilter.StatusFilter) -> Unit,
+    activeFormats: Set<BookFormat>,
+    onToggleFormat: (BookFormat) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // RP-153: status + active-format chips share one scrollable
+                // row so a phone-width screen never clips an active facet.
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FilterChip(
@@ -523,6 +534,14 @@ private fun FilterRow(
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.FAVORITES) },
             label = { Text(stringResource(LibraryR.string.library_filter_favorites)) },
         )
+        BookFormat.entries.filter { it in activeFormats }.forEach { format ->
+            FilterChip(
+                selected = true,
+                onClick = { onToggleFormat(format) },
+                label = { Text(format.label) },
+                modifier = Modifier.testTag(FORMAT_FILTER_CHIP_TAG_PREFIX + format.name),
+            )
+        }
     }
 }
 
@@ -1024,3 +1043,6 @@ internal val DATE_FORMATTER = java.time.format.DateTimeFormatter.ofLocalizedDate
 /** Book.importedAt (epoch ms) → localized date label. */
 private fun dateAddedLabel(book: Book): String =
     DATE_FORMATTER.format(java.time.Instant.ofEpochMilli(book.importedAt).atZone(java.time.ZoneId.systemDefault()))
+
+/** RP-153: test hook for the visible active-format chip in [FilterRow]. */
+internal const val FORMAT_FILTER_CHIP_TAG_PREFIX = "library_format_chip_"

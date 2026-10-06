@@ -1,7 +1,9 @@
 package com.example.readflow.feature.library
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
@@ -16,6 +18,7 @@ import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.worker.BookCoverRegenerator
 import com.example.readflow.data.worker.IndexScheduler
+import com.example.readflow.model.BookFormat
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.ResultState
@@ -78,7 +81,10 @@ class LibraryZeroResultsTrapTest {
             db,
             FileStore(context),
         )
-        runBlocking { db.bookDao().insert(seedBook()) }
+        runBlocking {
+            db.bookDao().insert(seedBook())
+            db.bookDao().insert(seedBook(id = "b2", title = EPUB_BOOK_TITLE, format = "EPUB"))
+        }
         viewModel = LibraryViewModel(
             bookRepository = bookRepository,
             importIntentBus = ImportIntentBus(),
@@ -128,6 +134,39 @@ class LibraryZeroResultsTrapTest {
         compose.onNodeWithText(BOOK_TITLE).assertExists()
     }
 
+    @Test
+    fun activeFormatFilterShowsAVisibleChipAndNarrowsTheList() {
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.books is ResultState.Success }
+            }
+            viewModel.toggleFormatFilter(BookFormat.PDF)
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.formats == setOf(BookFormat.PDF) }
+            }
+        }
+
+        compose.setContent { LibraryScreen(onOpenBook = {}, viewModel = viewModel) }
+        compose.waitForIdle()
+
+        // RP-153: the active facet must be visible without opening the menu.
+        compose.onNodeWithTag(FORMAT_FILTER_CHIP_TAG_PREFIX + BookFormat.PDF.name)
+            .assertIsDisplayed()
+        // The list narrowed to the selected format…
+        compose.onNodeWithText(EPUB_BOOK_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(BOOK_TITLE).assertExists()
+
+        // …and the visible chip removes the facet again.
+        compose.onNodeWithTag(FORMAT_FILTER_CHIP_TAG_PREFIX + BookFormat.PDF.name).performClick()
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.formats.isEmpty() && it.books is ResultState.Success }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(EPUB_BOOK_TITLE).assertExists()
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     private fun clearLabel(): String =
@@ -137,14 +176,18 @@ class LibraryZeroResultsTrapTest {
         override suspend fun regenerateFor(bookId: String) = Unit
     }
 
-    private fun seedBook() = com.example.readflow.data.local.BookEntity(
-        id = "b1",
-        title = BOOK_TITLE,
+    private fun seedBook(
+        id: String = "b1",
+        title: String = BOOK_TITLE,
+        format: String = "PDF",
+    ) = com.example.readflow.data.local.BookEntity(
+        id = id,
+        title = title,
         author = "Trap Author",
-        format = "PDF",
-        sha256 = "hash-trap",
+        format = format,
+        sha256 = "hash-$id",
         sizeBytes = 1L,
-        storedPath = "/trap.pdf",
+        storedPath = "/$id.${format.lowercase()}",
         readablePath = null,
         coverPath = null,
         totalPages = 10,
@@ -162,5 +205,6 @@ class LibraryZeroResultsTrapTest {
     private companion object {
         const val QUERY = "zzz-no-such-book"
         const val BOOK_TITLE = "Deep Search Book"
+        const val EPUB_BOOK_TITLE = "Epub Format Book"
     }
 }

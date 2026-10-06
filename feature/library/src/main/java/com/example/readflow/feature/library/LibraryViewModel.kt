@@ -38,6 +38,8 @@ data class LibraryUiState(
     /** F1.4 UI selection state. */
     val sort: LibraryFilter.Sort = LibraryFilter.Sort.RECENT,
     val statusFilter: LibraryFilter.StatusFilter = LibraryFilter.StatusFilter.ALL,
+    /** F1.4 format facets, surfaced so the chrome can show what is active. */
+    val formats: Set<BookFormat> = emptySet(),
     val selectedIds: Set<String> = emptySet(),
     val gridView: Boolean = false,
     /** F1.6 (Wave C): set while an undoable removal is showing. */
@@ -131,6 +133,7 @@ class LibraryViewModel @Inject constructor(
                 importSummary = values[3] as ImportSummary?,
                 sort = sel.sort,
                 statusFilter = sel.status,
+                formats = sel.formats,
                 selectedIds = selectedIds,
                 gridView = values[6] as Boolean,
                 undoPending = undo != null,
