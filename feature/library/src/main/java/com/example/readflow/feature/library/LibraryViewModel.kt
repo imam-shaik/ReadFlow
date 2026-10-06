@@ -193,8 +193,13 @@ class LibraryViewModel @Inject constructor(
     /** F1.6 (Wave C): the current undoable removal, if any. */
     private val pendingUndo = MutableStateFlow<UndoableRemoval?>(null)
 
-    /** Issue #1: import run this session saw go live, and the run last summarised. */
-    private var importRunSeenRunning: java.util.UUID? = null
+    /**
+     * Issue #1: runs this session enqueued (and/or saw go live), and the run
+     * last summarised. Enqueue-time ids are authoritative — the WorkManager
+     * Flow can coalesce away a live RUNNING emission, but the request id is
+     * known the moment [importBooks] fires.
+     */
+    private val importEnqueuedIds: MutableSet<java.util.UUID> = mutableSetOf()
     private var importSummaryShownFor: java.util.UUID? = null
 
     val uiState: StateFlow<LibraryUiState> =
@@ -212,6 +217,10 @@ class LibraryViewModel @Inject constructor(
             val sel = values[4] as LibraryFilter.Selection
             @Suppress("UNCHECKED_CAST")
             val selectedIds = values[5] as Set<String>
+            // RP-181: prune the selection DISPLAY to books that still exist.
+            // `_selectedIds` keeps the raw set (bulk ops filter stale ids at
+            // call time); the SelectionBar count must not show ghosts.
+            val selectedIdsLive = selectedIds.intersect(books.mapTo(mutableSetOf()) { it.id })
             @Suppress("UNCHECKED_CAST")
             val undo = values[7] as UndoableRemoval?
             @Suppress("UNCHECKED_CAST")
@@ -249,7 +258,7 @@ class LibraryViewModel @Inject constructor(
                 sort = sel.sort,
                 statusFilter = sel.status,
                 formats = sel.formats,
-                selectedIds = selectedIds,
+                selectedIds = selectedIdsLive,
                 gridView = values[6] as Boolean,
                 undoPending = undo != null,
                 undoRevision = undo?.revision ?: 0,
@@ -281,7 +290,9 @@ class LibraryViewModel @Inject constructor(
         // F1.2: reflect the persisted import work in the UI â€” progress comes from
         // the running worker, the summary sheet from the finished batch's output.
         viewModelScope.launch {
-            indexScheduler.observeImportInfo().collect { info ->
+            indexScheduler.observeImportInfo {
+                importEnqueuedIds - listOfNotNull(importSummaryShownFor)
+            }.collect { info ->
                 _importInFlight.value = info.running
                 // RP-174: mirror the worker's per-file progress; cleared the
                 // moment the run stops so the banner never shows stale bars.
@@ -289,16 +300,14 @@ class LibraryViewModel @Inject constructor(
                 _importTotal.value = if (info.running) info.total else null
                 val runId = info.runId
                 if (info.running) {
-                    // Remember which run this session saw go live (issue #1).
-                    if (runId != null) importRunSeenRunning = runId
                     return@collect
                 }
                 val addedCount = info.added
                 // Issue #1: WorkManager keeps finished work forever, so the first
                 // emission after app start replays an old SUCCESS and re-opened
                 // the summary sheet on every launch. Only surface a summary for a
-                // run this session observed running, and only once per run.
-                if (addedCount != null && runId != null && runId == importRunSeenRunning && runId != importSummaryShownFor) {
+                // run this session enqueued, and only once per run.
+                if (addedCount != null && runId != null && runId in importEnqueuedIds && runId != importSummaryShownFor) {
                     importSummaryShownFor = runId
                     _importSummary.value = ImportSummary(
                         added = addedCount,
@@ -399,7 +408,7 @@ class LibraryViewModel @Inject constructor(
      */
     fun importBooks(uris: List<Uri>) {
         if (_importInFlight.value) return
-        indexScheduler.enqueueImport(uris)
+        indexScheduler.enqueueImport(uris)?.let(importEnqueuedIds::add)
         _importInFlight.value = true
     }
 
@@ -425,15 +434,26 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    /** F1.4 bulk removal with the same notes choice; selection cleared after. */
+    /**
+     * F1.4 bulk removal with the same notes choice; selection cleared after.
+     *
+     * RP-181: an empty selection is a no-op (no undo window, no revision
+     * bump) — a second bulk delete after the first cleared the selection
+     * used to orphan the first snackbar's consume key. Stale ids (books
+     * gone from the library) are filtered out so only real removals join
+     * the undo window.
+     */
     fun deleteSelection(deleteNotes: Boolean) {
         val ids = _selectedIds.value.toList()
+        if (ids.isEmpty()) return
         viewModelScope.launch {
-            ids.forEach { id -> bookRepository.removeBook(id, deleteNotes) }
             clearSelection()
+            val existing = ids.filter { bookRepository.get(it) != null }
+            if (existing.isEmpty()) return@launch
+            existing.forEach { id -> bookRepository.removeBook(id, deleteNotes) }
             pendingUndo.update { current ->
                 UndoableRemoval(
-                    bookIds = (current?.bookIds.orEmpty() + ids).distinct(),
+                    bookIds = (current?.bookIds.orEmpty() + existing).distinct(),
                     deleteNotes = deleteNotes,
                     revision = (current?.revision ?: 0) + 1,
                 )
@@ -444,6 +464,11 @@ class LibraryViewModel @Inject constructor(
     /** F1.6 undo: restores every book of the open window (RP-160: all removals since the last consume). */
     fun undoRemoval() {
         val removal = pendingUndo.value ?: return
+        // RP-181: a window with no book ids is not undoable — clear it.
+        if (removal.bookIds.isEmpty()) {
+            pendingUndo.value = null
+            return
+        }
         pendingUndo.value = null
         viewModelScope.launch {
             removal.bookIds.forEach { bookRepository.restoreBook(it) }

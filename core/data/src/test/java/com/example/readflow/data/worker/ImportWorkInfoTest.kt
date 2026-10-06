@@ -1,5 +1,6 @@
 package com.example.readflow.data.worker
 
+import androidx.work.Data
 import androidx.work.WorkInfo
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -15,8 +16,22 @@ import org.junit.Test
  */
 class ImportWorkInfoTest {
 
-    private fun info(state: WorkInfo.State, id: UUID = UUID.randomUUID()): WorkInfo =
-        WorkInfo(id, state, emptySet(), androidx.work.Data.EMPTY, androidx.work.Data.EMPTY, 0, 0)
+    private fun info(
+        state: WorkInfo.State,
+        id: UUID = UUID.randomUUID(),
+        output: Map<String, Any> = emptyMap(),
+    ): WorkInfo {
+        val data = Data.Builder().apply {
+            output.forEach { (key, value) ->
+                when (value) {
+                    is Int -> putInt(key, value)
+                    is Array<*> -> putStringArray(key, value.filterIsInstance<String>().toTypedArray())
+                }
+            }
+        }.build()
+        // WorkManager 2.12 WorkInfo(Kotlin) ctor: (id, state, tags, outputData, progress, …).
+        return WorkInfo(id, state, emptySet(), data, Data.EMPTY, 0, 0)
+    }
 
     @Test
     fun `running batch reports the live run id, not a stale succeeded one`() {
@@ -69,5 +84,42 @@ class ImportWorkInfoTest {
         assertFalse(snapshot.running)
         assertNull(snapshot.added)
         assertNull(snapshot.duplicates)
+    }
+
+    @Test
+    fun `multiple succeeded entries report the session-seen live run not the first`() {
+        // RP-181 gate finding: after a second batch finishes, WorkManager can
+        // surface BOTH succeeded runs under the unique name. Picking the first
+        // one re-reports the already-shown batch (wrong numbers) and fails the
+        // runId guard, so the fresh summary is swallowed.
+        val stale = info(
+            WorkInfo.State.SUCCEEDED,
+            output = mapOf(ImportWorker.KEY_ADDED to 1, ImportWorker.KEY_DUPLICATES to 0),
+        )
+        val live = info(
+            WorkInfo.State.SUCCEEDED,
+            output = mapOf(ImportWorker.KEY_ADDED to 0, ImportWorker.KEY_DUPLICATES to 1),
+        )
+
+        val snapshot = IndexScheduler.ImportWorkInfo.from(
+            listOf(stale, live),
+            preferredRunIds = setOf(live.id),
+        )
+
+        assertFalse(snapshot.running)
+        assertEquals(live.id, snapshot.runId)
+        assertEquals(0, snapshot.added)
+        assertEquals(1, snapshot.duplicates)
+    }
+
+    @Test
+    fun `no preference falls back to the first succeeded entry`() {
+        val first = info(WorkInfo.State.SUCCEEDED, output = mapOf(ImportWorker.KEY_ADDED to 7))
+        val second = info(WorkInfo.State.SUCCEEDED, output = mapOf(ImportWorker.KEY_ADDED to 8))
+
+        val snapshot = IndexScheduler.ImportWorkInfo.from(listOf(first, second))
+
+        assertEquals(first.id, snapshot.runId)
+        assertEquals(7, snapshot.added)
     }
 }

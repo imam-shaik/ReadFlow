@@ -57,9 +57,13 @@ class IndexScheduler @Inject constructor(
     /**
      * F1.2: enqueue an import batch as unique persisted work. APPEND_OR_REPLACE
      * keeps successive picker batches ordered without stacking duplicates.
+     *
+     * Returns the WorkRequest id — the ViewModel uses it as the run identity
+     * for the one-shot summary guard (issue #1) without having to race the
+     * WorkManager Flow's live-state emissions.
      */
-    fun enqueueImport(uris: List<android.net.Uri>) {
-        if (uris.isEmpty()) return
+    fun enqueueImport(uris: List<android.net.Uri>): java.util.UUID? {
+        if (uris.isEmpty()) return null
         val request = OneTimeWorkRequestBuilder<ImportWorker>()
             .setInputData(
                 androidx.work.workDataOf(ImportWorker.KEY_URIS to uris.map { it.toString() }.toTypedArray()),
@@ -67,13 +71,23 @@ class IndexScheduler @Inject constructor(
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(IMPORT_UNIQUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        return request.id
     }
 
-    /** Observes the latest import work for progress/summary UI (WorkManager Flow API). */
-    fun observeImportInfo(): kotlinx.coroutines.flow.Flow<ImportWorkInfo> =
+    /**
+     * Observes the latest import work for progress/summary UI (WorkManager Flow API).
+     *
+     * [preferredRunIds] is evaluated per emission: WorkManager can surface BOTH
+     * a previous succeeded run and the current one under the unique name, and
+     * mapping must report the run this session enqueued/observed live — picking
+     * the first succeeded entry re-shows the old batch and swallows the fresh one.
+     */
+    fun observeImportInfo(
+        preferredRunIds: () -> Set<java.util.UUID> = { emptySet() },
+    ): kotlinx.coroutines.flow.Flow<ImportWorkInfo> =
         WorkManager.getInstance(context)
             .getWorkInfosForUniqueWorkFlow(IMPORT_UNIQUE_NAME)
-            .map { infos -> ImportWorkInfo.from(infos) }
+            .map { infos -> ImportWorkInfo.from(infos, preferredRunIds()) }
 
     /**
      * RP-019: the real cancel path for an import batch — no production code
@@ -97,7 +111,16 @@ class IndexScheduler @Inject constructor(
         val failures: List<String>,
     ) {
         companion object {
-            fun from(infos: Collection<androidx.work.WorkInfo>): ImportWorkInfo {
+            /**
+             * @param preferredRunIds run ids this session enqueued or observed
+             * live. When the chain is finished but contains several SUCCEEDED
+             * entries, the preferred one wins over list order — see
+             * [observeImportInfo].
+             */
+            fun from(
+                infos: Collection<androidx.work.WorkInfo>,
+                preferredRunIds: Set<java.util.UUID> = emptySet(),
+            ): ImportWorkInfo {
                 val running = infos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED }
                 // Audit fix (P2): while a batch is live, `latest` MUST be the live
                 // work — pre-fix it preferred an old SUCCEEDED entry, so the UI
@@ -108,7 +131,9 @@ class IndexScheduler @Inject constructor(
                     infos.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }
                         ?: infos.firstOrNull { it.state == androidx.work.WorkInfo.State.ENQUEUED }
                 } else {
-                    infos.firstOrNull { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+                    val succeeded = infos.filter { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+                    succeeded.firstOrNull { it.id in preferredRunIds }
+                        ?: succeeded.firstOrNull()
                         ?: infos.firstOrNull()
                 }
                 val progress = latest?.progress
