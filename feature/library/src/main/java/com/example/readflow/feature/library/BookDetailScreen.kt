@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -398,3 +399,39 @@ private fun NewCollectionDialog(
 /** Named layout constants (rule 13). */
 private const val DETAIL_COVER_WIDTH_DP = 96
 private const val DETAIL_COVER_HEIGHT_DP = 144
+
+// ---- RP-177 previews (Rule 8) --------------------------------------------
+
+@Preview(showBackground = true)
+@Composable
+private fun MetadataRowPreview() {
+    MaterialTheme {
+        Column(Modifier.padding(16.dp)) {
+            MetadataRow(label = "Pages", value = "320")
+            MetadataRow(label = "Words", value = "64,000")
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun CoverImagePreview() {
+    MaterialTheme {
+        CoverImage(
+            coverPath = null,
+            title = "No cover",
+            modifier = Modifier.size(
+                DETAIL_COVER_WIDTH_DP.dp,
+                DETAIL_COVER_HEIGHT_DP.dp,
+            ),
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun NewCollectionDialogPreview() {
+    MaterialTheme {
+        NewCollectionDialog(onCreate = {}, onDismiss = {})
+    }
+}

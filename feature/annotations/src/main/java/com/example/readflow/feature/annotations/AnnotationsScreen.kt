@@ -41,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -691,3 +693,58 @@ internal const val ANNOTATION_DELETE_ALL_TAG = "annotation_delete_all"
 
 /** RP-174: visible export-in-flight indicator in the top bar. */
 internal const val EXPORT_PROGRESS_TAG = "annotations_export_progress"
+
+// ---- RP-177 previews (Rule 8) --------------------------------------------
+
+@Preview(showBackground = true)
+@Composable
+private fun FacetDropdownChipPreview() {
+    MaterialTheme {
+        FacetDropdownChip(
+            currentLabel = "Highlights (2)",
+            isSelected = true,
+            options = listOf("All" to {}, "Highlights" to {}),
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ExportMenuPreview() {
+    MaterialTheme {
+        ExportMenu(
+            enabled = true,
+            onPdf = {},
+            onMarkdown = {},
+            onJson = {},
+            onHtml = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AnnotationRowPreview() {
+    MaterialTheme {
+        Column(Modifier.padding(16.dp)) {
+            AnnotationRow(
+                annotation = Annotation(
+                    id = "preview-1",
+                    bookId = "b1",
+                    type = AnnotationType.HIGHLIGHT,
+                    anchorJson = "{}",
+                    sortKey = 1.0,
+                    quote = "You do not rise to the level of your goals.",
+                    noteText = "Great chapter opener",
+                    color = 0xFFFFEB3B.toInt(),
+                    mediaPath = null,
+                    label = "Chapter 1",
+                    createdAt = 1_700_000_000_000L,
+                    updatedAt = 1_700_000_000_000L,
+                    displayNumber = 1,
+                ),
+                onDelete = {},
+            )
+        }
+    }
+}

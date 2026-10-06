@@ -103,7 +103,9 @@ import com.example.readflow.model.BookStatus
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
 import com.example.readflow.model.LibraryFilter
+import com.example.readflow.model.ProgressSnapshot
 import com.example.readflow.model.ResultState
+import androidx.compose.ui.tooling.preview.Preview
 import com.example.readflow.ui.components.BookCard
 import com.example.readflow.ui.components.ConfirmDialog
 import com.example.readflow.ui.components.EmptyState
@@ -1502,3 +1504,143 @@ internal const val SEARCH_DEBOUNCE_MS = 300L
 
 /** RP-153: test hook for the visible active-format chip in [FilterRow]. */
 internal const val FORMAT_FILTER_CHIP_TAG_PREFIX = "library_format_chip_"
+
+// ---- RP-177 previews (Rule 8) --------------------------------------------
+
+private fun previewBook(
+    id: String = "preview-1",
+    title: String = "Atomic Habits",
+    author: String? = "James Clear",
+    currentPage: Int = 42,
+): Book = Book(
+    id = id,
+    title = title,
+    author = author,
+    format = BookFormat.PDF,
+    sha256 = "0".repeat(64),
+    sizeBytes = 1_024L,
+    storedPath = "/data/user/0/preview/atomic.pdf",
+    readablePath = null,
+    coverPath = null,
+    totalPages = 320,
+    totalWords = 64_000,
+    status = BookStatus.READING,
+    favorite = true,
+    importedAt = 1_700_000_000_000L,
+    lastOpenedAt = null,
+    languageTag = "en",
+    indexState = IndexState.READY,
+    progress = ProgressSnapshot(
+        currentPage = currentPage,
+        totalPages = 320,
+        fraction = currentPage / 320f,
+    ),
+)
+
+@Preview(showBackground = true)
+@Composable
+private fun FilterRowPreview() {
+    MaterialTheme {
+        FilterRow(
+            statusFilter = LibraryFilter.StatusFilter.READING,
+            onStatusFilter = {},
+            activeFormats = setOf(BookFormat.PDF),
+            onToggleFormat = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun BookRowPreview() {
+    val book = previewBook()
+    MaterialTheme {
+        Column(Modifier.padding(16.dp)) {
+            BookRow(
+                book = book,
+                meta = BookCardMeta.of(book),
+                selected = false,
+                selectionMode = false,
+                onClick = {},
+                onLongClick = {},
+                onToggleFavorite = {},
+                onDeleteRequest = {},
+                onOpenDetail = {},
+                onSetStatus = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun GridBookCardPreview() {
+    val book = previewBook()
+    MaterialTheme {
+        Box(Modifier.padding(16.dp)) {
+            GridBookCard(
+                book = book,
+                meta = BookCardMeta.of(book),
+                selected = false,
+                selectionMode = false,
+                onClick = {},
+                onLongClick = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ContinueBookCardPreview() {
+    val book = previewBook()
+    MaterialTheme {
+        ContinueBookCard(
+            book = book,
+            meta = BookCardMeta.of(book),
+            onClick = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun CollectionNameDialogPreview() {
+    MaterialTheme {
+        CollectionNameDialog(
+            title = "Rename collection",
+            confirmLabel = "Rename",
+            initialName = "Sci-Fi",
+            onConfirm = {},
+            onDismiss = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun RemoveBookDialogPreview() {
+    MaterialTheme {
+        RemoveBookDialog(
+            title = "Atomic Habits",
+            onRemoveWithNotes = {},
+            onRemoveKeepNotes = {},
+            onDismiss = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun ImportSummaryContentPreview() {
+    MaterialTheme {
+        ImportSummaryContent(
+            summary = ImportSummary(
+                added = 3,
+                duplicates = 1,
+                failures = listOf("damaged.epub"),
+            ),
+            onDismiss = {},
+        )
+    }
+}
