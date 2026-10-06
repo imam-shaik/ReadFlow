@@ -4898,6 +4898,54 @@ layout; `GridBookCard` shares the identical branch but view mode is a
 persisted setting, so flipping it here would couple this row to settings
 state (a grid-mode assertion can ride along with a future layout test).
 
+### RP-166 — Cover `contentDescription=null` — DONE 2026-10-06
+
+**Finding.** A11y spec (BUILD_PLAN L417): "content descriptions on cover
+images (`Cover of {title}`)". `CoverThumb` — used by the book row, the grid
+tile and the continue card — passed `contentDescription = null` to both its
+`AsyncImage` and its file-icon fallback, so TalkBack skipped every cover on
+the home screen.
+
+**Fix.** `CoverThumb` now computes `coverLabel =
+stringResource(book_cover_of, book.title)` (new resource
+`<string name="book_cover_of">Cover of %1$s</string>`) and applies it to the
+`AsyncImage` and to the fallback `Surface` (via `Modifier.semantics`) — the
+icon inside stays decorative so the tile announces once. The PENDING
+shimmer branch stays **decorative by design** (RP-164): it is a placeholder
+for a cover that does not exist yet, and the row keeps announcing
+title/progress. `BookDetailScreen.CoverImage` was left alone: it is not
+null (it announces the bare title — a format deviation folded into the
+later a11y sweep, see gaps).
+
+**Test evidence (red first).** New
+`feature/library/src/test/.../LibraryCoverA11yTest.kt` (Robolectric 34, v2
+`createComposeRule`, real Room + `LibraryViewModel` harness; the image test
+writes a real 1×1 PNG to `cacheDir` so Coil loads a genuine file):
+- red: `.\gradlew.bat :feature:library:testDebugUnitTest --tests
+  '*LibraryCoverA11yTest*'` → EXIT 1, `3 tests completed, 2 failed`
+  (rp166-red.txt): `imageCoverAnnouncesCoverOfTitle` and
+  `fallbackCoverAnnouncesCoverOfTitle` failed at their `assertExists`
+  (no such node before the fix); `pendingCoverShimmerStaysDecorative`
+  passed as a day-one guard.
+- green: 3/3 (rp166-green1.txt): both branches announce
+  "Cover of {title}" in the merged (TalkBack) tree; the pending shimmer
+  announces nothing.
+- gates: `.\gradlew.bat :feature:library:testDebugUnitTest
+  :core:ui:testDebugUnitTest :app:assembleDebug :app:lintDebug` →
+  EXIT 0, BUILD SUCCESSFUL in 2m15s (rp166-gates.txt) — full library suite
+  (18 tests incl. the 3 new; LibraryContinueReadingTest's
+  "Continue reading …" card label and LibraryCardProgressTest's row label
+  still pass, so the row/continue-card semantics are preserved), full
+  core:ui suite, assemble, lint.
+- Code commit `e56b53e`.
+
+**Known gaps.** `BookDetailScreen.CoverImage` announces the bare title on
+its image and keeps the fallback icon silent — not the finding of this row
+(its `contentDescription` was never null), noted for the a11y sweep.
+Pre-existing compiler warnings in LibraryScreen (deprecated
+`Icons.Filled.ViewList/Sort/PlaylistAdd`, `File(book.coverPath)` smart-cast
+interop) go back to rp146 logs and were not introduced here.
+
 
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
