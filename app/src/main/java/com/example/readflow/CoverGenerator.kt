@@ -47,19 +47,20 @@ class CoverGenerator @Inject constructor(
     }
 
     /**
-     * F2 (Wave C): explicit regeneration — clears the stored cover first so the
-     * render is not skipped, then re-renders for the book's current state.
+     * F2 (Wave C): explicit regeneration — render-then-swap (RP-159). The
+     * stored cover (DB row and thumbnail file) is only replaced once the new
+     * bytes are written atomically in the same slot, so a failed render keeps
+     * the cover the user already sees instead of destroying it first.
      */
     override suspend fun regenerateFor(bookId: String) {
         val book = bookRepository.get(bookId) ?: return
-        bookRepository.clearCover(bookId)
         withContext(Dispatchers.IO) {
             try {
                 renderAndPersist(book)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                // Cosmetic: the book stays coverless and the next pass retries.
+                // Cosmetic: the existing cover is kept and the next pass retries.
             }
         }
     }

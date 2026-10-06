@@ -96,6 +96,10 @@ dependencies {
     // E.1: Robolectric resolves the merged manifest for the deep-link filter test.
     testImplementation(libs.robolectric)
     testImplementation(libs.test.ext.junit)
+    // RP-159: CoverRegenerateTest drives the real Room book table (same
+    // stack as the feature-module tests; core:data keeps Room internal).
+    testImplementation(libs.room.runtime)
+    testImplementation(libs.room.ktx)
     androidTestImplementation(libs.test.ext.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

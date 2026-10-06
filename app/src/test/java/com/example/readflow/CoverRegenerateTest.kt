@@ -1,0 +1,183 @@
+package com.example.readflow
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.local.BookEntity
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.document.DocumentEngineFactory
+import com.example.readflow.document.DocumentSession
+import com.example.readflow.document.HighlightStyle
+import com.example.readflow.document.SearchHit
+import com.example.readflow.document.TextWindow
+import com.example.readflow.document.TocItem
+import com.example.readflow.model.IndexState
+import com.example.readflow.model.NormRect
+import com.example.readflow.model.ProgressSnapshot
+import com.example.readflow.model.ReadingLocation
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * RP-159 (spec F2): regeneration used to `clearCover` BEFORE rendering, so
+ * any render failure left a previously covered book coverless — the old
+ * cover was destroyed by a "cosmetic" operation. Render-then-swap: the DB
+ * row and the file stay untouched until the new bytes are atomically in
+ * place.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CoverRegenerateTest {
+
+    private val bookId = "b1"
+
+    private lateinit var context: Context
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var bookRepository: BookRepository
+    private lateinit var fileStore: FileStore
+    private lateinit var oldCoverFile: File
+    private lateinit var oldCoverBytes: ByteArray
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        bookRepository = BookRepository(
+            db.bookDao(),
+            db.readingPositionDao(),
+            db.annotationDao(),
+            db.sessionDao(),
+            db.collectionDao(),
+            db,
+            FileStore(context),
+        )
+        fileStore = FileStore(context)
+        oldCoverFile = fileStore.thumbnailsDir.resolve("$bookId.png")
+        oldCoverBytes = "OLD-COVER-BYTES".toByteArray()
+        oldCoverFile.writeBytes(oldCoverBytes)
+        runBlocking {
+            db.bookDao().insert(
+                BookEntity(
+                    id = bookId,
+                    title = "Covered Book",
+                    author = "Author",
+                    format = "PDF",
+                    sha256 = "hash-b1",
+                    sizeBytes = 1L,
+                    storedPath = "/b1.pdf",
+                    readablePath = null,
+                    coverPath = oldCoverFile.absolutePath,
+                    totalPages = 10,
+                    totalWords = 1_000,
+                    status = "READING",
+                    favorite = false,
+                    importedAt = 1L,
+                    lastOpenedAt = null,
+                    languageTag = null,
+                    indexState = IndexState.READY.name,
+                    indexProgress = null,
+                    indexProgressTotal = null,
+                ),
+            )
+        }
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun failedRenderKeepsTheExistingCover() {
+        val generator = CoverGenerator(
+            bookRepository = bookRepository,
+            fileStore = fileStore,
+            engineFactory = DocumentEngineFactory { _, _ -> throw IllegalStateException("engine exploded") },
+        )
+
+        runBlocking { generator.regenerateFor(bookId) }
+
+        val stored = runBlocking { bookRepository.get(bookId) }
+        assertEquals(
+            "a failed render must not clear the stored cover",
+            oldCoverFile.absolutePath,
+            stored?.coverPath,
+        )
+        assertArrayEquals(
+            "a failed render must not touch the cover file",
+            oldCoverBytes,
+            oldCoverFile.readBytes(),
+        )
+    }
+
+    @Test
+    fun successfulRenderSwapsTheCoverInPlace() {
+        val replacement = Bitmap.createBitmap(60, 90, Bitmap.Config.ARGB_8888)
+        replacement.eraseColor(0xFF224466.toInt())
+        val generator = CoverGenerator(
+            bookRepository = bookRepository,
+            fileStore = fileStore,
+            engineFactory = DocumentEngineFactory { _, _ ->
+                Result.success(FakeCoverSession(rendered = replacement))
+            },
+        )
+
+        runBlocking { generator.regenerateFor(bookId) }
+
+        val stored = runBlocking { bookRepository.get(bookId) }
+        assertEquals(
+            "the thumbnail is a single slot — the path never moves",
+            oldCoverFile.absolutePath,
+            stored?.coverPath,
+        )
+        assertFalse(
+            "the new bytes replaced the old ones",
+            oldCoverBytes.contentEquals(oldCoverFile.readBytes()),
+        )
+    }
+
+    /** Minimal session: renders one bitmap; everything else is inert. */
+    private class FakeCoverSession(
+        private val rendered: Bitmap,
+    ) : DocumentSession {
+        override val bookId: String = "b1"
+        override val toc: List<TocItem> = emptyList()
+        override val progress: StateFlow<ProgressSnapshot> = MutableStateFlow(
+            ProgressSnapshot(currentPage = 1, totalPages = 10, fraction = 0f),
+        )
+
+        override fun currentLocation(): ReadingLocation = ReadingLocation.Pdf(page = 0)
+        override suspend fun goTo(location: ReadingLocation) = Unit
+        override suspend fun search(query: String): List<SearchHit> = emptyList()
+        override suspend fun textWindow(from: ReadingLocation, maxChars: Int): TextWindow =
+            TextWindow(text = "", from = from, next = null)
+
+        override suspend fun renderRegion(page: Int, region: NormRect, scale: Float): Bitmap = rendered
+
+        override suspend fun applyHighlight(
+            id: String,
+            location: ReadingLocation,
+            color: Int,
+            style: HighlightStyle,
+        ): Boolean = false
+
+        override suspend fun removeHighlight(id: String) = Unit
+        override fun close() = Unit
+    }
+}

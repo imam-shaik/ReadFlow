@@ -7,9 +7,11 @@ package com.example.readflow.data.worker
 interface BookCoverRegenerator {
 
     /**
-     * Clears and re-renders the cover for [bookId] (typographic generated cover
-     * for formats without a native one). Best-effort: a failed render leaves the
-     * book coverless and the next indexing pass retries.
+     * Re-renders the cover for [bookId] (typographic generated cover for
+     * formats without a native one), render-then-swap: the existing cover
+     * stays in the DB and on disk until the new bytes are atomically in
+     * place. Best-effort: a failed render keeps the previous cover and the
+     * next indexing pass retries.
      */
     suspend fun regenerateFor(bookId: String)
 }
