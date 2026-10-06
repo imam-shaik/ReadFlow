@@ -4581,6 +4581,78 @@ add affordance is hidden while `state.collections` is empty, so on a
 fresh install it appears only after the first collection exists.
 
 
+### RP-156 — F9.6: no delete-all confirm; no attachments prompt — DONE 2026-10-06
+
+**Finding.** Spec F9.6 (BUILD_PLAN L315) requires two confirmations that
+did not exist: (1) "'Delete all in tab' needs confirmation" — there was
+no delete-all affordance at all; (2) "Deleting a highlight that has a
+note/image asks whether to delete attachments (default: delete all)" —
+`AnnotationsViewModel.delete()` soft-deleted immediately, so the chip
+destroyed a highlight's note with a single tap (only the 10 s snackbar
+stood between the user and losing their writing — and nothing at all
+covered bulk deletion).
+
+**Fix.**
+- **Delete-all**: new `DeleteSweep` top-bar action (disabled on an
+  empty list) opens an AlertDialog ("…%1$d annotations will be removed.
+  You can undo for 10 seconds."), and only the confirm executes
+  `deleteAllInCurrentView()` — which soft-deletes exactly the displayed
+  rows (query + type tab + colour/date facets — the WYSIWYG rule the
+  export follows) via the same `withFacets` pipeline the uiState uses;
+- **Attachments prompt**: a row with `noteText != null || mediaPath !=
+  null` opens an AlertDialog instead of deleting directly — confirm
+  ("Delete all", the spec default) keeps the old soft-delete, "Keep
+  note" runs `deleteKeepingNote()` which detaches the writing into a
+  standalone NOTE at the same `anchorJson`/`sortKey` (F9.3), and Cancel
+  does nothing; plain rows still delete straight into the snackbar;
+- **Batched undo**: `undoFlow` became `UndoBatch(ids, createdNoteIds,
+  revision)` — `openUndoWindow` *merges* into an open window and bumps
+  the revision (RP-160's keyed-window lesson), `undoDelete` restores
+  every id and soft-deletes any notes "Keep note" detached, and the
+  screen's snackbar effect keys on `state.undoRevision` with a plural
+  message (`annotations_deleted_batch`); the combine's flow *count* is
+  unchanged (still index 4 — type change only, no rebase);
+- dialog triggers are `rememberSaveable` ids, so rotation re-shows an
+  open confirmation instead of silently dropping it.
+
+**Test evidence (red first).** New `AnnotationsDeleteFlowTest` (VM:
+tab sweep + one-window restore; query-scoped sweep; keep-note detaches
+and undo reverts both sides; empty-view sweep is a no-op) and
+`AnnotationsDeleteConfirmFlowTest` (dialog flows: cancel deletes
+nothing, default delete-all removes the row, keep-note leaves the
+writing on screen, delete-all needs confirm and undo restores all three
+rows).
+- red: 27 `Unresolved reference` errors — `deleteAllInCurrentView`,
+  `deleteKeepingNote`, `pendingUndoIds`, `undoRevision`, both tag
+  constants and all six new strings (`rp156-red.txt`, EXIT 1);
+- first green attempt: 3 failures — a List/Set assertEquals in my own
+  test, the sweep tag on the `Icon` (child tags don't merge into the
+  `IconButton`), and a row assert that raced/timed out because
+  Robolectric's ~470 dp window leaves only room for row 1 above the
+  fold (semantics dump proved rows 2-3 were never composed);
+- final: annotations **20/0** (`rp156-green4.txt`) — the row helper now
+  `performScrollToNode`s the vertical list before asserting.
+
+**Commands + results (hash).**
+- red `:feature:annotations:testDebugUnitTest` → EXIT 1, 27 errors
+  (`rp156-red.txt`).
+- green `:feature:annotations:testDebugUnitTest` → BUILD SUCCESSFUL,
+  20/0 (`rp156-green4.txt`).
+- gates `:feature:annotations:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` → BUILD SUCCESSFUL, EXIT 0 (`rp156-gates.txt`).
+- Commit `e235c2a`.
+
+**Known gaps.** "Delete all in tab" uses one confirmation for every
+tab (including All) — the spec doesn't ask for per-tab copy. The
+attachments prompt cannot offer a "keep image" branch: for IMAGE/CROP
+rows the media *is* the annotation, so keeping it while deleting the row
+would orphan the file (N-data-safety) — only "Keep note" exists.
+`feature:annotations` gained `compose.ui.test.junit4`/`ui-test-manifest`
+test deps (it had none); the compose rule is the v2
+`androidx.compose.ui.test.junit4.v2.createComposeRule` used by
+feature:library.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
