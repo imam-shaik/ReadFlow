@@ -112,6 +112,13 @@ import com.example.readflow.ui.components.ShimmerBox
 import kotlinx.coroutines.delay
 import com.example.readflow.feature.library.R as LibraryR
 
+/** RP-172: which collection-management dialog the top bar raised. */
+private sealed interface CollectionDialogRequest {
+    data object Create : CollectionDialogRequest
+    data class Rename(val collectionId: String, val currentName: String) : CollectionDialogRequest
+    data class Delete(val collectionId: String) : CollectionDialogRequest
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -168,6 +175,46 @@ fun LibraryScreen(
             },
             onDismiss = { deleteDialogFor = null },
         )
+    }
+
+    // RP-172 (F1.4): collection create/rename/delete — the ViewModel CRUD
+    // APIs existed but nothing on screen could reach them.
+    var collectionDialog by remember { mutableStateOf<CollectionDialogRequest?>(null) }
+    when (val request = collectionDialog) {
+        CollectionDialogRequest.Create -> CollectionNameDialog(
+            title = stringResource(LibraryR.string.book_detail_new_collection_title),
+            confirmLabel = stringResource(LibraryR.string.book_detail_new_collection_create),
+            onConfirm = { name ->
+                collectionDialog = null
+                viewModel.createCollection(name)
+            },
+            onDismiss = { collectionDialog = null },
+        )
+
+        is CollectionDialogRequest.Rename -> CollectionNameDialog(
+            title = stringResource(LibraryR.string.library_collection_rename_title),
+            confirmLabel = stringResource(LibraryR.string.library_collection_rename_save),
+            initialName = request.currentName,
+            onConfirm = { name ->
+                collectionDialog = null
+                viewModel.renameCollection(request.collectionId, name)
+            },
+            onDismiss = { collectionDialog = null },
+        )
+
+        is CollectionDialogRequest.Delete -> ConfirmDialog(
+            title = stringResource(LibraryR.string.library_collection_delete_title),
+            body = stringResource(LibraryR.string.library_collection_delete_body),
+            confirmLabel = stringResource(LibraryR.string.library_collection_delete),
+            onConfirm = {
+                collectionDialog = null
+                viewModel.deleteCollection(request.collectionId)
+            },
+            onDismiss = { collectionDialog = null },
+            dismissLabel = stringResource(LibraryR.string.library_remove_cancel),
+        )
+
+        null -> Unit
     }
 
     // F1.6 (Wave C): undoable removal — one snackbar with an Undo action; letting
@@ -229,6 +276,7 @@ fun LibraryScreen(
                     collections = state.collections,
                     activeCollectionId = state.collectionFilterId,
                     onCollectionFilter = viewModel::setCollectionFilter,
+                    onManageCollection = { collectionDialog = it },
                 )
             }
         },
@@ -427,6 +475,7 @@ private fun LibraryTopBar(
     collections: List<com.example.readflow.model.BookCollection>,
     activeCollectionId: String?,
     onCollectionFilter: (String?) -> Unit,
+    onManageCollection: (CollectionDialogRequest) -> Unit,
 ) {
     var sortMenuOpen by remember { mutableStateOf(false) }
     var filterMenuOpen by remember { mutableStateOf(false) }
@@ -517,41 +566,67 @@ private fun LibraryTopBar(
                 }
             }
             // C.3: collections filter — pick one collection or the whole library.
-            if (collections.isNotEmpty()) {
-                Box {
-                    IconButton(onClick = { collectionsMenuOpen = true }) {
-                        Icon(
-                            Icons.Default.Bookmarks,
-                            contentDescription = stringResource(LibraryR.string.library_collections),
-                        )
-                    }
-                    DropdownMenu(expanded = collectionsMenuOpen, onDismissRequest = { collectionsMenuOpen = false }) {
+            // RP-172: the menu is ALWAYS reachable — on a library with zero
+            // collections it is the only entry point to "New collection".
+            val activeCollection = collections.firstOrNull { it.id == activeCollectionId }
+            Box {
+                IconButton(onClick = { collectionsMenuOpen = true }) {
+                    Icon(
+                        Icons.Default.Bookmarks,
+                        contentDescription = stringResource(LibraryR.string.library_collections),
+                    )
+                }
+                DropdownMenu(expanded = collectionsMenuOpen, onDismissRequest = { collectionsMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(LibraryR.string.library_collections_all)) },
+                        trailingIcon = {
+                            if (activeCollectionId == null) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null)
+                            }
+                        },
+                        onClick = {
+                            collectionsMenuOpen = false
+                            onCollectionFilter(null)
+                        },
+                    )
+                    collections.forEach { collection ->
                         DropdownMenuItem(
-                            text = { Text(stringResource(LibraryR.string.library_collections_all)) },
+                            text = { Text(collection.name) },
                             trailingIcon = {
-                                if (activeCollectionId == null) {
+                                if (collection.id == activeCollectionId) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null)
                                 }
                             },
                             onClick = {
                                 collectionsMenuOpen = false
-                                onCollectionFilter(null)
+                                onCollectionFilter(collection.id)
                             },
                         )
-                        collections.forEach { collection ->
-                            DropdownMenuItem(
-                                text = { Text(collection.name) },
-                                trailingIcon = {
-                                    if (collection.id == activeCollectionId) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null)
-                                    }
-                                },
-                                onClick = {
-                                    collectionsMenuOpen = false
-                                    onCollectionFilter(collection.id)
-                                },
-                            )
-                        }
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(LibraryR.string.library_collection_new)) },
+                        onClick = {
+                            collectionsMenuOpen = false
+                            onManageCollection(CollectionDialogRequest.Create)
+                        },
+                    )
+                    if (activeCollection != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(LibraryR.string.library_collection_rename)) },
+                            onClick = {
+                                collectionsMenuOpen = false
+                                onManageCollection(
+                                    CollectionDialogRequest.Rename(activeCollection.id, activeCollection.name),
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(LibraryR.string.library_collection_delete)) },
+                            onClick = {
+                                collectionsMenuOpen = false
+                                onManageCollection(CollectionDialogRequest.Delete(activeCollection.id))
+                            },
+                        )
                     }
                 }
             }
@@ -1342,6 +1417,47 @@ internal fun RemoveBookDialog(
     )
 }
 
+/** RP-172 (F1.4): name entry for create/rename; the confirm button mirrors the
+ *  repository's blank-name guard, and duplicate names are rejected repo-side. */
+@Composable
+private fun CollectionNameDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String = "",
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(LibraryR.string.book_detail_new_collection_label)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(COLLECTION_NAME_FIELD_TAG),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onConfirm(name) },
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(LibraryR.string.library_remove_cancel))
+            }
+        },
+    )
+}
+
 private const val LIST_COVER_WIDTH_DP = 48
 private const val LIST_COVER_HEIGHT_DP = 64
 
@@ -1356,6 +1472,9 @@ internal const val CARD_PROGRESS_TAG = "library_card_progress"
 
 /** RP-171: test tag for the import-in-flight banner. */
 internal const val IMPORT_PROGRESS_TAG = "library_import_progress"
+
+/** RP-172: test tag for the name field in the collection create/rename dialog. */
+internal const val COLLECTION_NAME_FIELD_TAG = "library_collection_name_field"
 
 /** N7 / Design §108 (RP-167): minimum interactive touch target. */
 private const val TOUCH_TARGET_MIN_DP = 48

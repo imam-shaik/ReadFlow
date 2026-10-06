@@ -470,7 +470,16 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { bookRepository.createCollection(name.trim()) }
     }
 
+    /** F1.4 (RP-172): rename via the repo's blank/duplicate guards. */
+    fun renameCollection(collectionId: String, name: String) {
+        viewModelScope.launch { bookRepository.renameCollection(collectionId, name) }
+    }
+
+    /** F1.4 (RP-172): deleting the ACTIVE collection must release the filter —
+     *  otherwise the screen keeps scoping to a dead id (RP-170 empty-reason
+     *  authority) and the collection menu would show no selection at all. */
     fun deleteCollection(collectionId: String) {
+        if (collectionFilterId.value == collectionId) setCollectionFilter(null)
         viewModelScope.launch { bookRepository.deleteCollection(collectionId) }
     }
 

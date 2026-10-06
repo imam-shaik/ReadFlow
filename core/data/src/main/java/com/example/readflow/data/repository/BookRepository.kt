@@ -227,6 +227,21 @@ class BookRepository @Inject constructor(
 
     suspend fun deleteCollection(collectionId: String) = collectionDao.delete(collectionId)
 
+    /**
+     * F1.4 (RP-172): rename with the same guards as [createCollection] — blank
+     * rejected, case-insensitive names unique among OTHER collections (the repo
+     * is the single writer; there is no DB unique index). Returns false when
+     * the rename was refused.
+     */
+    suspend fun renameCollection(collectionId: String, name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return false
+        val others = collectionDao.observeAll().first().filter { it.id != collectionId }
+        if (others.any { it.name.equals(trimmed, ignoreCase = true) }) return false
+        collectionDao.rename(collectionId, trimmed)
+        return true
+    }
+
     suspend fun addBookToCollection(collectionId: String, bookId: String) {
         collectionDao.addBook(
             CollectionBookCrossRef(collectionId = collectionId, bookId = bookId, addedAt = System.currentTimeMillis()),

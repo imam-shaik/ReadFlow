@@ -358,6 +358,10 @@ abstract class CollectionDao {
     @Query("DELETE FROM collections WHERE id = :id")
     abstract suspend fun deleteCollectionRow(id: String)
 
+    /** F1.4 (RP-172): rename; uniqueness is guarded in the repository. */
+    @Query("UPDATE collections SET name = :name WHERE id = :id")
+    abstract suspend fun rename(id: String, name: String)
+
     @Query("SELECT bookId FROM collection_books WHERE collectionId = :collectionId")
     abstract fun observeBookIds(collectionId: String): Flow<List<String>>
 

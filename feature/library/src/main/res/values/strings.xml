@@ -93,4 +93,11 @@
     <string name="book_detail_open">Open book details</string>
     <string name="library_collections">Collections</string>
     <string name="library_collections_all">All books</string>
+    <string name="library_collection_new">New collection</string>
+    <string name="library_collection_rename">Rename</string>
+    <string name="library_collection_delete">Delete</string>
+    <string name="library_collection_rename_title">Rename collection</string>
+    <string name="library_collection_rename_save">Save</string>
+    <string name="library_collection_delete_title">Delete collection?</string>
+    <string name="library_collection_delete_body">The books will stay in your library.</string>
 </resources>
