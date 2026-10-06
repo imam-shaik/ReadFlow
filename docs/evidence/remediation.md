@@ -5494,6 +5494,73 @@ test fails if any type label is removed or re-derived from `.name`.
   exact-text collisions in tests.
 
 
+### RP-177 — Zero previews in feature modules — DONE 2026-10-06
+
+**Finding.** Rule 8 requires every component to ship a preview. The two
+Wave E screen modules — `feature:library` and `feature:annotations` —
+had neither the preview tooling dependencies nor a single `@Preview`
+(`core:ui`, `goals`, `settings`, `speedread`, and the reader's
+`SelectionToolbar` already ship previews). ViewModels are not
+composables and are out of scope.
+
+**Fix.**
+- `library/build.gradle.kts` + `annotations/build.gradle.kts`:
+  `implementation(libs.compose.ui.tooling.preview)` +
+  `debugImplementation(libs.compose.ui.tooling)` (same as goals; the
+  catalog aliases were already pinned in `libs.versions.toml`).
+- `LibraryScreen.kt`: previews for `FilterRow`, `BookRow`,
+  `GridBookCard`, `ContinueBookCard`, `CollectionNameDialog`,
+  `RemoveBookDialog`, `ImportSummaryContent`, plus a shared
+  `previewBook()` fixture (ProgressSnapshot via a new model import).
+- `BookDetailScreen.kt`: `MetadataRow`, `CoverImage` (null-cover
+  fallback), `NewCollectionDialog`.
+- `AnnotationsScreen.kt`: `FacetDropdownChip`, `ExportMenu`, and
+  `AnnotationRowPreview` for the RP-173 feature-layer mapper over the
+  shared `core:ui` row (core:ui's own `AnnotationRowPreview` already
+  covers the shared component).
+
+**Test evidence (red first).** Red (rp177-red.txt): all five contract
+assertions fail — zero `@Preview` in the three screen files, no tooling
+deps in either gradle file. The contract tests follow `document/pdf`'s
+`EngineSource` source-contract pattern (JVM tests cannot execute
+`@Preview` functions): each module must declare the tooling deps and
+each screen file must ship its pinned preview functions. Two iterations
+were needed on the contract itself — (1) the file walk first matched
+the *repo-root* `build.gradle.kts` for the bare filename, fixed by
+preferring the repo-anchored path (`feature/<module>/…`) and accepting
+the module-local path only when the walk sits inside the module; (2) the
+assertion searched for the TOML alias `compose-ui-tooling-preview`, but
+gradle files reference the accessor form `libs.compose.ui.tooling.preview`
+— a diagnostic run (`len/hasTooling/hasPreview` dump) caught that the
+correct file was read and contained the accessor. Green
+(rp177-gate3.txt, EXIT 0): core:ui **1/1**, library **39/39** (36 + 3
+contract tests), annotations **23/23** (21 + 2), `:app:assembleDebug`
++ `:app:lintDebug` — preview compilation is part of the normal compile,
+so a broken preview fails the gate.
+
+**PR gate.** Data safety — none (previews are compile-time only).
+Performance — none (previews never ship in release; tooling is
+debugImplementation). Document correctness — n/a. Lifecycle — n/a.
+Security — n/a. UX — previews give designers/devs visible coverage of
+the library rows, grid tiles, dialogs and the annotation row mapper.
+Testing — red-first source contract; gate proves previews compile;
+private composables are previewed in-file so no visibility changes were
+needed.
+
+**Known gaps.**
+- Not literally one preview per `@Composable` — follows the repo's
+  existing convention (core:ui, goals: 1–2 previews per file covering
+  the components, not every private helper). `FilterChip48`,
+  `ContinueReadingSection`, `BookList`, `BookGrid` are composition
+  wrappers around already-previewed children.
+- `feature:goals` `GoalsScreen`/`ReadingDaysPicker` and
+  `feature:settings` screens are Wave F's RP-210 row; reader/speedread
+  previews sit behind their churn blocks.
+- Screen-level previews (`LibraryScreen`, `BookDetailScreen`,
+  `AnnotationsScreen` entry points) are omitted — they need ViewModel
+  state graphs and belong with the screen tests, not static previews.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

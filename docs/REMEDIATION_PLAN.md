@@ -220,7 +220,7 @@
 | RP-174 | MED | Missing loading states (import/regenerate/export) | States for every async op | UI state tests | DONE `c4e04e4` |
 | RP-175 | MED | `HeatMap` crashes on empty input | Guard | empty-days test | DONE `e5de109` |
 | RP-176 | MED | Enum-derived labels (type/theme/colour) hardcoded | Resources | sweep | DONE `307b4af` |
-| RP-177 | MED | Zero previews in feature modules | `@Preview` for every component | preview compile | TODO |
+| RP-177 | MED | Zero previews in feature modules | `@Preview` for every component | preview compile | DONE `3e4b0da` |
 | RP-178 | MED Dep 004 | N3 AC hash test absent | Instrumented hash+existence test | `androidTest` | TODO |
 | RP-179 | MED | List covers may decode at source size | Bounded `.size(...)` | memory note | TODO |
 | RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | DONE `1278207` |
