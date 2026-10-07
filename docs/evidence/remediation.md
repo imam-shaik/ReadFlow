@@ -7381,3 +7381,26 @@ The in-app setting still works through `LocalUserReducedMotion` inside the funct
 - Consolidated gate `:core:ui:testDebugUnitTest :feature:reader:testDebugUnitTest :core:ui:lintDebug :feature:reader:lintDebug` -> BUILD SUCCESSFUL; reader 15 suites / 73 tests fresh / 0 failures, core:ui 2 suites / 4 tests fresh / 0 failures; reader lint 0 errors + the 2 baseline warnings.
 
 **Known gaps:** `EngineReaderContainer.update` only re-installs the host when the container id changes, so flipping reduced-motion mid-session does not reach an already-installed engine (pre-existing behaviour for the user setting too; runtime toggle lands on the next open). Animations outside the two gated sites (e.g. generic `animateFloatAsState` presses elsewhere) were never spec-gated on reduced motion and were left as-is - a future audit row if desired; nothing regressed.
+
+---
+## RP-138 - PDF pinch/double-tap zoom + fit modes missing (F3)
+
+**Status:** Done (2026-10-07).
+
+**Finding:** F3 asks for "fit-width / fit-height / actual; pinch + double-tap zoom (min 1x, max 5x, smooth)". The PDF page was drawn as a single Compose `Image` at fit-width only: no transformable input, no fit modes, no menu, and zone taps mapped straight to page fractions - so there was nothing to undo when zoomed.
+
+**Fix:**
+- New `PdfZoom.kt` (pure, feature/reader): `clampZoom` [1x, 5x] per spec, `clampPan` (at most half the scaled overflow per axis), `panAfterZoom` (zoom about an anchor keeps that point visually still), `zonePointToLocal` / `pageFractionAfterZoom` (zone -> visual -> local inverse; identity at fit with a full-width page, gutter clamped to >= 0), `zoneRowWidthPx`, `PdfFitMode` enum (WIDTH/HEIGHT/ACTUAL), `ZOOM_SETTLE_DIVISIONS` quarter-step bitmap re-render.
+- Page box carries the zoom: `graphicsLayer { scaleX/scaleY/translation }` (scale about centre - default `TransformOrigin.Center`, verified against the reference) + `transformable(state, canPan = { zoomScale > ZOOM_MIN }, enabled = capture off/text)`. `rememberTransformableState` holds the fingers' centroid (anchor math in `panAfterZoom`) and follows the pan in local px; pan is only allowed while zoomed so at fit the vertical scroll keeps owning drags (progress/resume unaffected at fit).
+- Fit modes size the box to the image footprint (so overlays/ink stay in page space): WIDTH `fillMaxWidth` (today's layout, default), HEIGHT `height(viewportHeight).aspectRatio`, ACTUAL `width = bitmap.width / (RENDER_QUALITY_FACTOR * settledZoom)` + aspect - the divide by settled keeps the box identical across re-renders, so strokes/overlays never shift.
+- Double-tap (centre zone) toggles fit <-> 2.5x around the tapped point via `animateZoomBy(centroid)`; under reduced motion it uses instant `zoomBy`. Centre single-tap now shares `detectTapGestures` with the double-tap, so the chrome toggle gains the standard ~300 ms disambiguation delay; page-turn zones stay tap-only/instant.
+- Bitmap sharpens on settle: `LaunchedEffect(page, settledZoom)` renders at `density * settledZoom` (quarter-steps, never mid-pinch), replacing the bitmap in place so the loading spinner only shows per page; the scroll-resume effect now keys on `page` and waits for the first bitmap, so re-renders do not re-run resume.
+- Zone taps/long-press (all three zones) map through `pageFractionAfterZoom`, keeping word/mark hit-tests page-accurate while zoomed; a fit-mode menu (3 items, `PdfFitModeItems`) sits in the overflow, PDF-only (`readerHost == null`), with checkmark + `selected` semantics for TalkBack; picking a mode or turning the page snaps zoom back to fit (`zoomResetTick` -> `stopTransformation` + reset).
+
+**Commands + results:**
+- `.\gradlew.bat :feature:reader:testDebugUnitTest --tests '*PdfZoomMathTest*'` -> 10/10 (first run red on 2 test bugs of mine: JUnit `Float.equals` sees -0.0f, and a wrong negative-pan fixture; test fixed, implementation sound).
+- Mutations (batch): drop `clampZoom` max bound, invert `localPoint`, `clampPan` no-op, `panAfterZoom` anchor term -> 5 tests FAIL (fresh 01:14:38Z), each killed by its own test; restore -> 10/10.
+- Mutation: `PdfFitModeItems` `selected = false` -> `activeMode_isSelected...` FAIL (fresh 01:15:41Z); restore -> 3/3.
+- Consolidated gate `:feature:reader:testDebugUnitTest :feature:reader:lintDebug` -> BUILD SUCCESSFUL, 17 suites / 86 tests / 0 failures (73 pre-existing + 13 new); lint 0 errors / 2 baseline warnings (PluralsCandidate, UseKtx) / 0 hints - 3 new `AutoboxingStateCreation` hints were fixed with `mutableFloatStateOf`/`mutableIntStateOf`.
+
+**Known gaps:** no automated multi-touch injection (Robolectric cannot pinch here) - the maths is unit-tested and the wiring is construction-checked, with an on-device pinch/double-tap pass still pending; while zoomed, vertical pans are consumed by the transformable so `yFraction` does not advance until back at fit (page turns and resume are unaffected); zoom is session-only (not persisted across rotation - position is); ACTUAL-mode pages wider than the viewport cannot pan horizontally at exactly 1x (pan gates on zoom > 1 to keep scroll/progress intact - double-tap reaches pan range); F3 tiled rendering when zoomed stays engine-side (`document/pdf`, off-limits - renders clamp via `RenderBudget`); TalkBack zoom controls deferred to RP-141.

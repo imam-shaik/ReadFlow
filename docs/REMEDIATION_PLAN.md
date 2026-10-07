@@ -176,7 +176,7 @@
 | RP-135 | MED | Immersive mode + cutout insets missing | Implement F7 | manual + insets | DONE 2026-10-06 |
 | RP-136 | MED | `systemGestures` deferral absent; predictive back disabled | Insets filter; manifest + `BackHandler` | gesture manual check | DONE 2026-10-07 |
 | RP-137 | MED | System `ANIMATOR_DURATION_SCALE=0` ignored | Wire `rememberReducedMotion()` | scale=0 test | DONE 2026-10-07 |
-| RP-138 | MED | PDF pinch/double-tap zoom + fit modes missing | Implement F3 zoom | zoom test | TODO |
+| RP-138 | MED | PDF pinch/double-tap zoom + fit modes missing | Implement F3 zoom | zoom test | DONE 2026-10-07 |
 | RP-139 | MED | Paged-mode swipe missing | Swipe page turn | gesture test | TODO |
 | RP-140 | MED | TOC flat/no active; ⋮ lacks "Appearance" | Nested TOC + active chapter + menu item | TOC test | TODO |
 | RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | TODO |
