@@ -7448,3 +7448,58 @@ shorter than 48 dp does not turn, deliberate swipes clear it easily.
 Reflowable (EPUB/DOCX) paginated swipe handling lives in the Readium
 toolkit's fragment inside `document/reflow` (off-limits per N6) and was
 not audited here.
+
+---
+
+## RP-140 - nested TOC with active chapter, and the Appearance menu item (F7)
+
+**Status:** DONE 2026-10-07 (row 181)
+
+**Finding.** F7 wants the TOC as a "nested list, current chapter
+highlighted"; the sheet rendered only top-level entries (`items(toc)`) -
+PDF outlines nest by construction (the engine walks an ancestor stack) -
+and nothing marked where the reader actually was (the chapter index the
+bottom bar already shows never reached the sheet). The F7 top bar also
+promises a "? menu incl. Speed read, Appearance, Crop" - Speed read and
+Crop existed; Appearance did not.
+
+**Fix.**
+- *Nested + active* (feature:reader): new pure `TocList.kt` - `tocRows`
+  flattens parent-before-children carrying each row's depth (the same
+  document order the engine's `chapterProgressOf` counts its titled-entry
+  index in) and `activeTocRowIndex` maps that index back to exactly one
+  row by identity, so blank titles around it cannot shift the marking.
+  `TocSheet` now delegates to an internal `TocSheetContent` (the
+  `SearchSheetContent` test pattern) that renders the rows indented
+  `TOC_ROW_INDENT_DP = 16` per level and gives the active row
+  `semantics { selected }` plus bold + primary colour - never colour
+  alone. The call site passes `chapterIndex` gated on
+  `chapterTitle != null`, because the index defaults to 0 before any
+  chapter resolves.
+- *Appearance item* (feature:reader -> app -> feature:settings): a
+  `reader_appearance` DropdownMenuItem sits between Speed read and the
+  surface items and calls the new `onOpenAppearance` callback; AppNavHost
+  navigates to `settings?pane=appearance`, an OPTIONAL query argument on
+  the single settings destination (plain `navigate("settings")` still
+  opens the hub; the tab bar strips the query suffix before matching, so
+  the Settings tab stays selected and the bar visible on the pane);
+  `SettingsScreen(initialPane)` resolves it through `settingsPaneNamed`
+  (case-insensitive; unknown or absent -> ROOT, so a stale link can never
+  strand the user).
+
+**Commands + results.**
+- `gradlew :feature:reader:testDebugUnitTest :feature:settings:testDebugUnitTest
+  :app:assembleDebug :feature:reader:lintDebug :feature:settings:lintDebug`
+  -> BUILD SUCCESSFUL; reader 104 tests / 0 failures (10 new: TocListTest x5,
+  TocSheetUiTest x5), settings 27 / 0 (3 new: SettingsInitialPaneTest);
+  lint 0 errors, 2 baseline warnings each module.
+- Mutations (batch of 3, then restored): flat `tocRows` (children dropped),
+  `activeTocRowIndex` -> -1, `settingsPaneNamed` -> ROOT -> 9 tests FAILED
+  with fresh timestamps (TocListTest x3, TocSheetUiTest x4,
+  SettingsInitialPaneTest x2); restore -> all green again.
+
+**Known gaps.** Reflow TOCs (headings) arrive flat from the engine, so
+nested indentation only appears where the engine provides it (PDF
+outline). The active-row match mirrors `chapterProgressOf`'s titled,
+parent-before-children order by construction; if that engine ordering
+ever changes, `activeTocRowIndex`'s tests are the tripwire.
