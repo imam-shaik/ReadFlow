@@ -5816,6 +5816,91 @@ value tests prove the 4-vs-5 divergence and the fallback; gate green.
   precedent — no emulator; value tests cover the computation path).
 
 
+### RP-183 — ktlint: dup/unused imports, mojibake, glued braces — DONE 2026-10-07
+
+**Finding.** (1) Duplicate import: `fillMaxWidth` twice in
+`AnnotationsScreen.kt`. (2) Nine unused imports: `Refresh`,
+`FilterChip` (BookDetailScreen); `width` (core:ui BookCard);
+`MaterialTheme` (Pickers); `background`, `CircleShape`,
+`RoundedCornerShape` (ProgressComponents); `staticCompositionLocalOf`
+(theme Motion); `heightIn` (LibraryScreen — deleted concurrently after
+RP-179, folded in). (3) Mojibake: two LibraryViewModel comment lines
+encoded `â€”` (bytes E2 80 9D) instead of `—` (U+2014). (4) Glued
+braces: regex scan of library/annotations/core:ui found none. (5)
+Deprecated non-auto-mirrored material icons in LibraryScreen (`Sort`,
+`ViewList`, `PlaylistAdd`). (6) `File(book.coverPath)` platform-type
+`String?` warning.
+
+**Fix.** Removed the duplicate and nine unused imports; repaired both
+comment lines byte-safely to U+2014 (verified codepoints, no remaining
+E2-80-9D/`â€”` sequences); migrated the three icons to
+`Icons.AutoMirrored.Filled.*` (behaviour-identical one-way migration);
+hoisted `val coverPath = book.coverPath` so `File(coverPath)` takes the
+non-null local. Motion.kt's apparent `Spring` duplicate was a
+case-insensitive group (`Spring`/`spring` — both used) and the
+`…R as LibraryR` aliases are consumed; left alone.
+
+**Test evidence.** Red: import/mojibake scans before (findings above);
+`AnnotationsDeleteConfirmFlowTest` failed 1-in-23 under full-module
+load (line 136 `performClick` — seeded row could miss the
+`waitForIdle()` gate); 3 isolated reruns passed, root-caused as load
+flake. Fix: `awaitTag` helper (`compose.waitUntil` on
+`onAllNodesWithTag`) before each initial row click. Green: 2 forced
+full-module reruns green (`23/23`); final combined gate
+(`:feature:library:testDebugUnitTest :feature:annotations:testDebugUnitTest
+:core:ui:testDebugUnitTest :core:model:testDebugUnitTest
+:core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+:app:lintDebug`) EXIT 0, **0 compiler warnings**; lint findings after:
+`onboarding_route` UnusedResources (→ RP-184) + churned-manifest
+UnusedAttribute only. Scans after: 0 dup imports, 0 unused imports
+(detector, see caveats), 0 mojibake bytes, 0 glued braces.
+
+**PR gate.** Data safety — style-only; no data paths touched.
+Performance — no runtime code. Document correctness — n/a. Lifecycle —
+n/a. Security — comment text only. UX — AutoMirrored icons render the
+same glyphs on both locales. Testing — scans + green gate above.
+
+**Known gaps.** Hilt/Dagger Kotlin annotation-target warnings
+(`@ApplicationContext` on ctor params — ~10 sites incl.
+AnnotationsViewModel.kt:109, core:data) are a repo-wide pattern out of
+this row's module scope. No ktlint plugin is applied (ADR-less; scans
+are regex-based — case-pair and alias false positives documented
+above). `heightIn` removal was detected only post-hoc by the
+concurrent session; the scanner treats comment mentions as use.
+
+
+### RP-184 — 7 unused string resources — DONE 2026-10-07
+
+**Finding.** Fresh lint across every module reports exactly **one**
+`UnusedResources` string: `onboarding_route` (app
+`values/strings.xml:8`) — referenced nowhere (grep across
+`*.kt`/`*.xml`/`*.kts`: declaration only). The row's audit-time count
+of 7 = RP-124's six reader strings (`reader_page_range`,
+`reader_open_book`, `reader_password_hint`, `reader_volume_keys_hint`,
+`reader_ink_clear_page`, `reader_page_centred` — removed 2026-10-03,
+whose own evidence documents the same 8→6 drift) + this one: 6 + 1 = 7,
+fully accounted.
+
+**Fix.** Deleted the `onboarding_route` declaration; `app_name` and
+the four `nav_*` strings are referenced (lint silent) and were left.
+
+**Test evidence.** Red: lint report before showed the finding;
+grep after: 0 hits. Green: combined gate EXIT 0 (library 47/0,
+annotations 23/0, core:ui 4/0, core:model 274/0, core:data 152/0,
+app 19/0; `:app:assembleDebug` + `:app:lintDebug`), and
+`UnusedResources` findings after = 0.
+
+**PR gate.** Data safety — an unreferenced string cannot hold or lose
+data. Performance — none. Document correctness — n/a. Lifecycle —
+n/a. Security — string was a literal route label, never logged.
+UX — no UI references the resource; nav labels unchanged. Testing —
+grep 0 + lint 0 above.
+
+**Known gaps.** `docs/evidence/remediation.md` still mentions the name
+(documentation, not a resource reference). Row-count drift (7 → 1) is
+provenance-resolved above rather than re-hunted.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
@@ -7576,3 +7661,82 @@ chips were clickable boxes of 28 dp (below the 48 dp minimum of N7).
 `feature/speedread` (blocked, RP-131). The centre zone (word tap) stays
 pointer-only by design - it is a precision gesture on a page TalkBack
 cannot read as text (documented F9 limitation).
+
+---
+
+## RP-143 - gesture constants/polish fix batch
+
+**Status:** DONE 2026-10-07 (row 184)
+
+**Finding.** Seven polish defects around the gesture surface: magic numbers
+duplicating named constants, draw strokes in raw px (density-blind), an
+unbounded status label that grows the bottom bar at 200 % font scale, `when`
+branches hiding behind `else`, a search field that never takes focus, a
+blind `as FragmentActivity` cast, and volume-key auto-repeat turning pages
+as fast as the OS repeats.
+
+**Fix (per sub-item).**
+- *zone base*: the centre weight now computes from `ZONE_PERCENT_BASE`
+  (the literal `100` duplicated it three lines from its own definition),
+  and both zone-weight floors share `MIN_ZONE_SPAN` from `PdfZoom.kt`
+  instead of raw `0.01f`.
+- *px threshold*: `MARK_RULE_WIDTH_PX`/`AREA_BORDER_WIDTH` renamed to
+  `*_DP` and converted with `.dp.toPx()` inside the DrawScope, so underline
+  rules and the area border scale with density. The eraser hit radius was
+  reviewed and left: it is deliberately viewport-relative (a fraction of
+  the page width), not a px constant.
+- *heightIn*: the bottom-bar status label is capped
+  (`heightIn(max = SCRUB_LABEL_MIN_HEIGHT.dp)`, `maxLines = 1`, ellipsis)
+  so it can never grow the bar; the dead `heightIn` import left in
+  `LibraryScreen.kt` after RP-179 is removed.
+- *exhaustive when*: `CoverGenerator.renderSourceCover` lists
+  `BookFormat.DOCX, BookFormat.DOC` explicitly (a future format now fails
+  the compiler instead of silently getting the generated cover); both
+  capture-mode `when`s list `NONE, TEXT, AREA` instead of `else`; the
+  settings ORP-colour label shows `GREEN` explicitly with unknown keys
+  falling to the TEXT label (what `orpColorKey()` normalises them to, the
+  old `else -> green` disagreed), and the font-weight label names
+  `SPEED_FONT_WEIGHT_NORMAL` explicitly.
+- *focus order*: `SearchSheetContent` requests focus for the query field
+  on open (TalkBack/IME users start with focus in the field).
+- *cast*: new `Context.findFragmentActivity()` unwraps the wrapper chain;
+  the Readium install uses it instead of `as FragmentActivity`
+  (ClassCastException at install time is gone; a context with no activity
+  host simply does not install - Readium requires one).
+- *key debounce*: `onKeyEvent` ignores `repeatCount > 0`, so a held volume
+  key turns once per physical press.
+
+**Commands + results.**
+- Consolidated gate
+  `gradlew :feature:reader:testDebugUnitTest :feature:settings:testDebugUnitTest
+  :feature:library:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+  :feature:reader:lintDebug :feature:settings:lintDebug :feature:library:lintDebug`
+  -> BUILD SUCCESSFUL; reader 116/0 (+7: Rp143ContractTest 5,
+  SearchSheetUiTest autofocus 1, ReaderSettingsLiveTest repeat 1),
+  settings 28/0 (+1 SettingsSourceContractTest), library 47/0, app 19/0
+  (+1 CoverFormatContractTest); lint 0 errors (reader/settings 2 baseline
+  warnings, library 8 pre-existing).
+- Mutations (batch of 5, then restored): dropped the repeatCount guard,
+  dropped the search autofocus, dropped the status-label heightIn,
+  reverted CoverGenerator to `else -> null`, reverted the ORP label to
+  `else -> green` -> exactly the expected 5+ tests FAILED with fresh
+  timestamps (volumeKeyAutoRepeat, autofocus, statusLabel + readiumHost
+  contract, SettingsSourceContract, CoverFormatContract); restore -> all
+  green.
+- One transient `UnsatisfiedLinkError` (Robolectric native SQLite, shared
+  machine) failed an app run; `--stop` + rerun -> 19/19 green.
+
+- **Byte repair in this commit.** My RP-141 commit (`9a5534d`) had introduced
+  49 CP1252-mangled segments into `ReaderScreen.kt` (UTF-8 written, ANSI read
+  during a verification step): 39 em dashes, 2 ellipses, 2 arrows, 2 >= signs,
+  2 x signs, 2 middle dots - decoded through an anchored CP1252 roundtrip
+  (E2 80 94-style byte triples restored to their original code points).
+  Post-repair: repo-wide scan of tracked files reports **0** CP1252 mojibake
+  markers; all non-ASCII chars verified by codepoint (U+2014 x39, U+2026 x2,
+  U+2192 x2, U+2265 x2, U+00D7 x2, U+00B7 x2).
+
+**Known gaps.** `SettingsViewModel.setTapZones` still has no caller (the
+gestures pane shows the percentages read-only) - addressed under RP-144's
+gesture-hint scope or to be removed as dead API. `bringIntoView`
+keyboard-visibility handling was not added (out of this batch); the search
+sheet sits above the IME by construction.

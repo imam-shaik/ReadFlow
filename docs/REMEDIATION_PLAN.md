@@ -181,7 +181,7 @@
 | RP-140 | MED | TOC flat/no active; ⋮ lacks "Appearance" | Nested TOC + active chapter + menu item | TOC test | DONE 2026-10-07 |
 | RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | TODO |
 | RP-142 | MED | Speed default location format-blind; entry race | Format-correct default; ordered entry | EPUB speed test | DONE 2026-10-02 |
-| RP-143 | LOW | Gesture constants/polish (zone base, px threshold, `heightIn`, exhaustive `when`, focus order, cast, key debounce) | Fix batch | unit/UI tests | TODO |
+| RP-143 | LOW | Gesture constants/polish (zone base, px threshold, `heightIn`, exhaustive `when`, focus order, cast, key debounce) | Fix batch | unit/UI tests | DONE 2026-10-07 |
 | RP-144 | LOW | Feedback polish (export snackbar, resume toast, "estimate" label, preset values, gesture hint) | Fix batch | string/UI checks | TODO |
 
 ## WAVE E — `feature:library`, `feature:annotations`, `core:ui`, covers (RP-145…188)
@@ -226,8 +226,8 @@
 | RP-180 | MED | `annotations` gradle: unused `:document:api`; missing `activity-compose` | Fix deps | dependency check | DONE `1278207` |
 | RP-181 | MED | Selection edge cases (stale ids, empty undo, sequential bulk) | Fix | selection tests | DONE `57ad726` |
 | RP-182 | MED | Library card time-left uses hardcoded 230 WPM | Rolling-WPM inject | value test | DONE `7e92e43` |
-| RP-183 | LOW | ktlint: dup/unused imports, mojibake, glued braces | Fix | lint clean | TODO |
-| RP-184 | LOW | 7 unused string resources | Remove | lint | TODO |
+| RP-183 | LOW | ktlint: dup/unused imports, mojibake, glued braces | Fix | lint clean | DONE `2c1799a` |
+| RP-184 | LOW | 7 unused string resources | Remove | lint | DONE `94a5b6d` |
 | RP-185 | LOW | ⋮ label mismatch; `FilterRow` omits `NOT_STARTED` | Fix | UI test | TODO |
 | RP-186 | LOW | `EmptyState` double-read; pickers no `Role` | Fix + previews | TalkBack | TODO |
 | RP-187 | LOW | Ellipsis strips trailing period; export failures swallow cause | Fix + staged cleanup | export failure test | TODO |
