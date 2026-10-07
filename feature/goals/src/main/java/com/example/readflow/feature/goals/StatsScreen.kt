@@ -45,14 +45,14 @@ import com.example.readflow.feature.goals.R as GoalsR
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(
-    viewModel: GoalsViewModel = hiltViewModel(),
+    viewModel: StatsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     Scaffold(
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         topBar = { TopAppBar(title = { Text(stringResource(GoalsR.string.stats_title)) }) },
     ) { padding ->
-        StatsContent(state.stats, Modifier.padding(padding))
+        StatsContent(state, Modifier.padding(padding))
     }
 }
 
@@ -129,8 +129,8 @@ internal fun StatsContent(
                 Text(
                     text = pluralStringResource(
                         GoalsR.plurals.stats_heat_title,
-                        GoalsViewModel.HEAT_WEEKS,
-                        GoalsViewModel.HEAT_WEEKS,
+                        StatsViewModel.HEAT_WEEKS,
+                        StatsViewModel.HEAT_WEEKS,
                     ),
                     style = MaterialTheme.typography.titleMedium,
                 )
@@ -138,8 +138,8 @@ internal fun StatsContent(
                     days = stats.heatCells.map { HeatMapDay(label = it.localDate, intensity = it.intensity) },
                     contentDescriptionText = pluralStringResource(
                         GoalsR.plurals.stats_heat_description,
-                        GoalsViewModel.HEAT_WEEKS,
-                        GoalsViewModel.HEAT_WEEKS,
+                        StatsViewModel.HEAT_WEEKS,
+                        StatsViewModel.HEAT_WEEKS,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )

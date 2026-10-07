@@ -21,12 +21,31 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
+ * RP-204 (imp eng §80): load lifecycle of the goal detail route, one sealed
+ * verdict the screen matches exhaustively. Before, the UI only had a `missing`
+ * flag plus `goal == null` (spinner), which every screen had to reconcile into
+ * a state of its own — the same shape RP-161 removed from `BookDetailUiState`.
+ */
+sealed interface GoalDetailStatus {
+    /** No goal emission yet — spinner. */
+    data object Loading : GoalDetailStatus
+
+    /** The goals loaded and this id is not in them (stale link or delete). */
+    data object NotFound : GoalDetailStatus
+
+    /** The goal is on screen. */
+    data object Ready : GoalDetailStatus
+}
+
+/**
  * F12.2: one detail value per goal — days since start, pages read since start,
  * reading days left, pages/day target, minutes/day estimate, ahead/behind —
  * plus the action surface (pause/resume/extend/edit/mark done).
  */
 data class GoalDetailUiState(
     val goal: Goal? = null,
+    /** RP-204: the route's verdict; [goal] and everything below are its payload. */
+    val status: GoalDetailStatus = GoalDetailStatus.Loading,
     val bookTitle: String = "",
     val totalPages: Int = 0,
     val currentPage: Int = 0,
@@ -45,7 +64,6 @@ data class GoalDetailUiState(
      * sheet when the goal is next opened, and it survives process death.
      */
     val completedSummary: CompletedGoalSummary? = null,
-    val missing: Boolean = false,
 )
 
 @HiltViewModel
@@ -65,9 +83,9 @@ class GoalDetailViewModel @Inject constructor(
     ) { goals, books, history ->
         val goal = goals.firstOrNull { it.id == goalId }
         if (goal == null) {
-            // A goal that is gone has no snapshot to replay — there would be no
-            // row left to clear it against (RP-197 / B.4).
-            return@combine GoalDetailUiState(missing = true)
+            // RP-197 / B.4: a goal that is gone has no snapshot to replay —
+            // there would be no row left to clear it against.
+            return@combine GoalDetailUiState(status = GoalDetailStatus.NotFound)
         }
         val book = books.firstOrNull { it.id == goal.bookId }
         // RP-031: this goal's own minutes set the qualifying bar (min(goal, 5)).
@@ -122,7 +140,7 @@ class GoalDetailViewModel @Inject constructor(
             targetDays = effectiveDays,
             minutesPerPage = minutesPerPage,
             completedSummary = goal.completedSummary,
-            missing = false,
+            status = GoalDetailStatus.Ready,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_TIMEOUT_MS), GoalDetailUiState())
 

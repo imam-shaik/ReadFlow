@@ -97,8 +97,17 @@ fun GoalDetailScreen(
             )
         },
     ) { padding ->
-        when {
-            state.missing -> Column(
+        when (state.status) {
+            GoalDetailStatus.Loading -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(Modifier.padding(32.dp))
+            }
+
+            GoalDetailStatus.NotFound -> Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -111,18 +120,8 @@ fun GoalDetailScreen(
                 )
             }
 
-            state.goal == null -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(Modifier.padding(32.dp))
-            }
-
-            else -> {
-                val goal = state.goal
-                if (goal != null) {
+            GoalDetailStatus.Ready -> {
+                val goal = state.goal ?: return@Scaffold
                 val calc = state.calculation
                 GoalDetailContent(
                     modifier = Modifier
@@ -189,7 +188,6 @@ fun GoalDetailScreen(
                         pausedDays = summary.pausedDays,
                         onDismiss = viewModel::dismissSummary,
                     )
-                }
                 }
             }
         }

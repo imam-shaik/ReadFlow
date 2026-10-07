@@ -14,6 +14,8 @@ import com.example.readflow.model.IndexState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -130,15 +132,18 @@ class GoalDetailViewModelTest {
             // to be able to complete the goal.
             goalRepository = goalRepository,
         )
-        viewModel = GoalDetailViewModel(
-            savedStateHandle = androidx.lifecycle.SavedStateHandle(
-                mapOf(GoalDetailViewModel.ARG_GOAL_ID to goalId),
-            ),
-            goalRepository = goalRepository,
-            bookRepository = bookRepository,
-            dailyStatDao = db.dailyStatDao(),
-        )
+        viewModel = detailViewModel(goalId)
     }
+
+    /** RP-204: the route's state machine is exercised for any id, hit or miss. */
+    private fun detailViewModel(id: String): GoalDetailViewModel = GoalDetailViewModel(
+        savedStateHandle = androidx.lifecycle.SavedStateHandle(
+            mapOf(GoalDetailViewModel.ARG_GOAL_ID to id),
+        ),
+        goalRepository = goalRepository,
+        bookRepository = bookRepository,
+        dailyStatDao = db.dailyStatDao(),
+    )
 
     @Test
     fun calculation_isExposedForGoalAndBook() = runTest {
@@ -279,5 +284,31 @@ class GoalDetailViewModelTest {
             .first { goals -> goals.any { it.id == goalId && it.minutesPerDay == null } }
             .first { it.id == goalId }
         assertNull(cleared.minutesPerDay)
+    }
+
+    /**
+     * RP-204 (imp eng §80): the route's lifecycle is one sealed verdict —
+     * spinner, not-found or ready — instead of a `missing` flag plus a nullable
+     * goal the screen had to reconcile into a state itself.
+     */
+    @Test
+    fun status_coversSpinnerNotFoundAndReady() = runTest {
+        seedGoal()
+
+        // Nothing has collected yet, so the state is still stateIn's initial
+        // value: the spinner.
+        assertEquals(GoalDetailStatus.Loading, viewModel.uiState.value.status)
+
+        // The first emission is stateIn's initial spinner; the second is the
+        // first verdict the route actually computes. Taking the next emission
+        // (rather than filtering for one) keeps a wrong verdict a fast failure
+        // instead of a test that waits forever for a state that never comes.
+        val ready = viewModel.uiState.take(2).toList()
+        assertEquals(GoalDetailStatus.Loading, ready.first().status)
+        assertEquals(GoalDetailStatus.Ready, ready.last().status)
+        assertEquals(goalId, ready.last().goal?.id)
+
+        val missing = detailViewModel("no-such-goal").uiState.take(2).toList()
+        assertEquals(GoalDetailStatus.NotFound, missing.last().status)
     }
 }
