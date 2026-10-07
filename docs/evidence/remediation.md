@@ -6348,6 +6348,79 @@ load/error branch (it is always computable). No UI test asserts the screen's
 arms — exhaustiveness is a compile-time guarantee, and `GoalDetailContentTest`
 still covers the `Ready` payload. Commit `d918654`.
 
+### RP-211 - indexer swallows cancellation and clamps coverage wrong - DONE 2026-10-07
+
+**Finding.** Two defects in one row, both in `DocumentBookIndexer`:
+
+1. `runCatching { … }.getOrDefault(false)` around the per-book pass — and the
+   `runCatching` in `generateCovers()` — catch `Throwable`, so a cancelled pass
+   was read as a *failed book*: the loop did `failed++`, wrote `FAILED` over
+   `PENDING` and returned `Outcome(failed = 1)` instead of aborting. Same
+   "never swallow cancellation" contract RP-019 (`ImportWorker`) and RP-158
+   (library flow) already enforce elsewhere.
+2. `fractionCovered` clamped the reflow progression delta to `[0.01, 1.0]`:
+   a walk that moved nothing still reported 1% coverage, `estimateTotalWords`
+   divided by it (500 sampled words → 50 000, a 100× over-count) instead of
+   returning `null` for the default words-per-page fallback; the PDF branch had
+   no upper bound at all (pages 0→9 of a 5-page document = 1.8, i.e. "180%
+   covered").
+
+**Fix.**
+
+- `.onFailure { if (e is CancellationException) throw e }` on both
+  `runCatching` sites (index loop + cover sweep); every *other* failure keeps
+  its existing meaning (index loop → `FAILED`, cover sweep → cosmetic).
+- `fractionCovered` clamps the result of the whole `when` to
+  `[MIN_COVERAGE, MAX_COVERAGE]` = `[0.0, 1.0]` (named constants, rule 13) and
+  `estimateTotalWords` compares against `MIN_COVERAGE`.
+
+**Test evidence (red first).** New `DocumentBookIndexerTest` (5, Robolectric +
+real in-memory Room, `DocumentEngineFactory` SAM that throws
+`CancellationException`):
+
+- `indexPending_rethrowsCancellation_andLeavesTheBookPending` — CE out of the
+  pass **and** the row still `PENDING`;
+- `indexPending_rethrowsCancellationFromTheCoverSweep` — CE through
+  `generateCovers()`;
+- `aWalkThatDoesNotMoveCoversNothing` — coverage `0.0` and a `null` estimate;
+- `coverageNeverExceedsTheWholeDocument`;
+- `theEstimateScalesByTheMeasuredCoverage` (guard, green from the start).
+
+Red: `5 tests completed, 4 failed` (`EXIT=1`); green: `5/0`.
+
+**Mutation.** M1 index-loop rethrow removed → 1 failure; M2 cover-sweep rethrow
+removed → 1 failure; M3 clamp reverted to `coerceIn(0.01, 1.0)` →
+`aWalkThatDoesNotMoveCoversNothing`; M4 clamp lowered-only
+(`coerceAtLeast(MIN_COVERAGE)`) → `coverageNeverExceedsTheWholeDocument`. All
+four restored; restoration run `5/0`.
+
+**Commands + results.**
+
+- `cmd /c ".\gradlew.bat :app:testDebugUnitTest --tests
+  com.example.readflow.DocumentBookIndexerTest"` → `EXIT=1` (red, 4 failures),
+  then `EXIT=0` (green).
+- gate `gate.ps1 -LogName rp211a -Tasks 'assembleDebug
+  :app:testDebugUnitTest --tests
+  com.example.readflow.DocumentBookIndexerTest :app:lintDebug
+  checkModuleDependencies'` → **`EXIT=0 ATTEMPT=1`**; indexer test 5/0;
+  `:app:lintDebug` **0 errors, 3 warnings**, all pre-existing
+  (`UnusedAttribute` on the manifest, `GradleDependency` for fragment-ktx,
+  `UseKtx` at `CoverGenerator.kt:140`).
+- commits: `7402e69` (code), this one (docs); the concurrent session's five
+  staged files verified untouched after each commit.
+
+**Known gaps / deviations.**
+
+- **`:app:testDebugUnitTest` is red at baseline on this machine** — not caused
+  by this row: with the new test file *removed*, the unfiltered task reports
+  `19 tests completed, 5 failed` (`CoverRegenerateTest` ×3,
+  `CoverWebpFormatTest` ×2, each `java.lang.UnsatisfiedLinkError at
+  SQLiteConnectionNatives`), and the same 5 reproduce on a 6-class subset;
+  every pair and 5-class subset tried passes, so the trigger is a
+  class-combination native-SQLite load. RP-211 therefore gates with
+  `--tests …DocumentBookIndexerTest`. Worth its own investigation — the
+  concurrent session owns the cover tests.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make
