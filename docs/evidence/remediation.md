@@ -6266,6 +6266,88 @@ restoration re-run was 281 / 160 / 16, 0 failures. Commit `3c23440`.
   complete its goals — the trigger is the *transition*, and re-running it on
   every position save would cost a query per write.
 
+### RP-204 - sealed goal-detail state and a dedicated StatsViewModel - DONE 2026-10-07
+
+**Finding.** Two half-screens. `GoalDetailUiState` was a bag of independent
+fields — `missing: Boolean` *plus* `goal: Goal?` — so `GoalDetailScreen` had to
+reconcile two signals into a state itself:
+
+```kotlin
+when {
+    state.missing -> …
+    state.goal == null -> …
+    else -> { val goal = state.goal; if (goal != null) { … } }
+}
+```
+
+That is the exact shape RP-161 removed from `BookDetailUiState`, and it has no
+compile-time exhaustiveness: a new branch is silently missed by the compiler.
+The dashboard was worse — `StatsScreen` collected `GoalsViewModel` (so it also
+re-collected the goals list and reminder scheduler it never renders), while
+`GoalsUiState.stats` carried a panel `GoalsScreen` never reads (grep:
+`state.goals` / `state.books` only, zero `state.stats`).
+
+**Fix.**
+
+1. `sealed interface GoalDetailStatus { data object Loading / NotFound / Ready }`
+   plus one `status` field on `GoalDetailUiState`; the `missing` field is gone.
+   The ViewModel's `combine` now emits `Loading` (stateIn initial), `NotFound`
+   (id not in the goal list — the same "goal is gone" branch RP-197 kept
+   summary-free) or `Ready`. `GoalDetailScreen` matches `when (state.status)`
+   with no `else` and no `goal == null` arm, mirroring `BookDetailStatus`
+   (`BookDetailScreen.kt:113`, `:122`, `:135`).
+2. New Hilt `StatsViewModel` owns `StatsUiState`, `BookStatsUi`, the dashboard
+   `combine` (`statsFlow`), `SessionDao` and `STATS_WINDOW_DAYS` / `HEAT_WEEKS`
+   / `ALL_HISTORY_FROM`; `StatsScreen` collects it and hands `state` straight to
+   `StatsContent`. `GoalsViewModel` keeps `GOAL_HISTORY_DAYS` only and
+   `GoalsUiState` is now `{ goals, books }`. Same package, so `StatsContent`,
+   `StatsContentTest` and the `StatsScreen` preview needed no rename.
+
+**Test evidence.** RED-first: `GoalDetailViewModelTest
+status_coversSpinnerNotFoundAndReady` → 6 × `Unresolved reference
+'GoalDetailStatus'` (`GoalDetailViewModelTest.kt:298–306`), then GREEN.
+New `StatsViewModelTest` (3): `uiState_startsAsAnEmptyDashboard`,
+`dashboard_derivesStreakWindowsHeatAndPerBookFromOneHistory` (streak 1, today
+10 min, one `perBook` row with title/minutes/pages/WPM, today's heat cell >
+0) and `perBook_dropsBooksThatLeftTheLibrary`. The route-state test takes
+`uiState.take(2)` — first emission is `stateIn`'s initial spinner, second the
+computed verdict — so a *wrong* verdict fails fast instead of suspending on a
+state that never arrives (a `first { … }` filter cannot fail, only hang).
+
+**Mutation.** M1: not-found branch returns `Ready` →
+`status_coversSpinnerNotFoundAndReady` (1 failure). M2: `StatsViewModel` drops
+the `?: return@mapNotNull null` guard → `perBook_dropsBooksThatLeftTheLibrary`
+(1 failure). M3: `streakDays = 0` →
+`dashboard_derivesStreakWindowsHeatAndPerBookFromOneHistory` (1 failure).
+All three reverted; restoration run 20 tests / 0 failures.
+
+**Commands + results.**
+
+- `cmd /c ".\gradlew.bat :feature:goals:testDebugUnitTest"` → `EXIT=1` (RED,
+  6 unresolved references) then `EXIT=0` after the fix; three mutation runs
+  each `EXIT=1`, `20 tests completed, 1 failed`.
+- `gate.ps1 -LogName rp204a -Tasks 'assembleDebug
+  :feature:goals:testDebugUnitTest :feature:goals:lintDebug
+  :core:model:testDebugUnitTest :core:model:lintDebug
+  :core:data:testDebugUnitTest :core:data:lintDebug
+  checkModuleDependencies'` → **`EXIT=0 ATTEMPT=1`**: 461 tests, 0 failures
+  (goals 20, model 281, data 160); lint `0 errors, 2 warnings, 3 hints` on
+  `feature:goals` (both warnings the pre-existing `PluralsCandidate` on
+  `strings.xml:13`/`:96`), `0 errors` on `core:model`; one Kotlin warning
+  repo-wide, pre-existing (`Icons.Filled.LibraryBooks`, `AppNavHost.kt:53`).
+- `git status --porcelain` verified after the commit: the concurrent session's
+  five staged files (`CoverFormatContractTest`, `ReaderSettingsLiveTest`,
+  `Rp143ContractTest`, `SearchSheetUiTest`, `SettingsSourceContractTest`)
+  untouched.
+
+**Known gaps / deviations.** `:feature:library:testDebugUnitTest` excluded from
+the gate — that session's `LibraryZeroResultsTrapTest.kt` is still mid-edit.
+Only the goal-detail route needed a new sealed verdict: `GoalsUiState.goals`
+was already a sealed `ResultState` handled by `when`, and `StatsUiState` has no
+load/error branch (it is always computable). No UI test asserts the screen's
+arms — exhaustiveness is a compile-time guarantee, and `GoalDetailContentTest`
+still covers the `Ready` payload. Commit `d918654`.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make

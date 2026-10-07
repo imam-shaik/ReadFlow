@@ -252,7 +252,7 @@
 | RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | TODO |
 | RP-202 | MED | Unlabelled switches/sliders for TalkBack | `toggleable(role)` + labels | a11y test | TODO |
 | RP-203 | MED | Single-letter day chips; hardcoded contentDescriptions | Full names + resources | a11y test | TODO |
-| RP-204 | MED | Goal UiStates not sealed; Stats reuses Goals VM | Sealed + dedicated `StatsViewModel` | state tests | TODO |
+| RP-204 | MED | Goal UiStates not sealed; Stats reuses Goals VM | Sealed + dedicated `StatsViewModel` | state tests | DONE `d918654` |
 | RP-205 | MED | Nav: string routes, settings not routes, 1/3 deep links, inert `navDeepLink` | Type-safe routes; 3 links; wire deep link | nav tests | TODO |
 | RP-206 | MED | F13 gaps: no diagnostics; incomplete panes; dead `setTapZones`/`setFlag` | Implement or wire/delete | pane checklist | TODO |
 | RP-207 | MED | Wizard accepts mask=0, invalid reminder, past dates | Guards | validation tests | TODO |
