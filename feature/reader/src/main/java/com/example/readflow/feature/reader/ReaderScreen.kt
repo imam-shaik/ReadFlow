@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -128,8 +129,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,6 +196,9 @@ private const val INK_CHIP_SIZE_DP = 28
 
 /** Issue #9: width-preview dot diameter scale inside its chip. */
 private const val INK_CHIP_WIDTH_SCALE_DP = 2
+
+/** RP-140 (F7): each nesting level indents its TOC row by this much. */
+private const val TOC_ROW_INDENT_DP = 16
 
 /**
  * Issue #9: normalizes a display-space stroke to page space, running it through
@@ -290,6 +296,7 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onOpenAnnotations: (String) -> Unit,
     onSpeedRead: (String) -> Unit,
+    onOpenAppearance: () -> Unit,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -359,6 +366,7 @@ fun ReaderScreen(
                     onSpeedRead(viewModel.bookId)
                 }
             },
+            onOpenAppearance = onOpenAppearance,
             onKeyEvent = viewModel::onKeyEvent,
             onUserActivity = viewModel::onUserActivity,
             renderPage = viewModel::renderPage,
@@ -546,6 +554,8 @@ private fun ReadyReader(
     onGoToPage: (Int) -> Unit,
     onOpenAnnotations: () -> Unit,
     onSpeedRead: () -> Unit,
+    // RP-140 (F7): the ? menu's "Appearance" - the settings appearance pane.
+    onOpenAppearance: () -> Unit,
     onKeyEvent: (KeyEvent) -> Boolean,
     onUserActivity: () -> Unit,
     renderPage: suspend (Int, Float) -> android.graphics.Bitmap?,
@@ -916,6 +926,16 @@ private fun ReadyReader(
                                     onClick = {
                                         overflowOpen = false
                                         onSpeedRead()
+                                    },
+                                )
+                                // RP-140 (F7): the ? menu carries Appearance
+                                // between Speed read and the surface items -
+                                // it lands on the settings appearance pane.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(ReaderR.string.reader_appearance)) },
+                                    onClick = {
+                                        overflowOpen = false
+                                        onOpenAppearance()
                                     },
                                 )
                                 // RP-138 (F3): fit modes are a PDF surface
@@ -1961,6 +1981,9 @@ private fun ReadyReader(
     if (tocOpen) {
         TocSheet(
             toc = toc.collectAsStateWithLifecycle().value,
+            // RP-140 (F7): the chapter only counts while one is known -
+            // chapterIndex defaults to 0 before the first chapter resolves.
+            chapterIndex = progress.chapterTitle?.let { progress.chapterIndex },
             background = background,
             content = content,
             onJump = { location ->
@@ -2135,11 +2158,17 @@ private fun BookmarksSheet(
     }
 }
 
-/** F7: TOC bottom sheet — flat list of the engine's TOC entries, tap to jump. */
+/**
+ * F7: TOC bottom sheet — the engine's nested entries, the current chapter
+ * marked, tap to jump. The body lives in [TocSheetContent] so the nested
+ * rows and the active chapter can be rendered directly in tests (this
+ * wrapper is a separate dialog window, like [SearchSheet]'s split).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TocSheet(
     toc: List<com.example.readflow.document.TocItem>,
+    chapterIndex: Int?,
     background: Color,
     content: Color,
     onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
@@ -2150,29 +2179,63 @@ private fun TocSheet(
         containerColor = background,
         contentColor = content,
     ) {
-        if (toc.isEmpty()) {
-            Text(
-                text = stringResource(ReaderR.string.reader_toc_empty),
-                modifier = Modifier.padding(24.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        } else {
-            LazyColumn(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+        TocSheetContent(
+            toc = toc,
+            chapterIndex = chapterIndex,
+            content = content,
+            onJump = onJump,
+        )
+    }
+}
+
+/**
+ * RP-140 (F7): the sheet's body. Entries flatten parent-before-children
+ * (PDF outlines nest; each level indents), and the row the engine's
+ * [chapterIndex] points at carries the selected state TalkBack announces
+ * plus a bolder, primary-coloured label — never colour alone. [chapterIndex]
+ * is null while no chapter is known, which marks nothing.
+ */
+@Composable
+internal fun TocSheetContent(
+    toc: List<com.example.readflow.document.TocItem>,
+    chapterIndex: Int?,
+    content: Color,
+    onJump: (com.example.readflow.model.ReadingLocation) -> Unit,
+) {
+    if (toc.isEmpty()) {
+        Text(
+            text = stringResource(ReaderR.string.reader_toc_empty),
+            modifier = Modifier.padding(24.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
+    val rows = tocRows(toc)
+    val activeIndex = chapterIndex?.let { activeTocRowIndex(rows, it) } ?: -1
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 32.dp),
+    ) {
+        itemsIndexed(
+            rows,
+            key = { _, row -> row.item.title + row.item.location.hashCode() },
+        ) { index, row ->
+            val isActive = index == activeIndex
+            TextButton(
+                onClick = { onJump(row.item.location) },
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (isActive) MaterialTheme.colorScheme.primary else content,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = (row.depth * TOC_ROW_INDENT_DP).dp)
+                    .semantics { selected = isActive },
             ) {
-                items(toc, key = { it.title + it.location.hashCode() }) { entry ->
-                    TextButton(
-                        onClick = { onJump(entry.location) },
-                        colors = ButtonDefaults.textButtonColors(contentColor = content),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = entry.title.ifBlank { stringResource(ReaderR.string.reader_toc_entry_blank) },
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Start,
-                        )
-                    }
-                }
+                Text(
+                    text = row.item.title.ifBlank { stringResource(ReaderR.string.reader_toc_entry_blank) },
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start,
+                    fontWeight = if (isActive) FontWeight.Bold else null,
+                )
             }
         }
     }

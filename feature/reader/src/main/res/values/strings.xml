@@ -8,6 +8,7 @@
     <string name="reader_resumed_at_page">Resumed at page %1$d</string>
     <string name="reader_open_annotations">All annotations</string>
     <string name="reader_speed_reading">Speed reading</string>
+    <string name="reader_appearance">Appearance</string>
     <string name="reader_previous_page">Previous page</string>
     <string name="reader_next_page">Next page</string>
     <string name="reader_open_menu">More options</string>

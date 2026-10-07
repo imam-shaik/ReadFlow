@@ -61,6 +61,10 @@ private object Routes {
     const val GOALS = "goals"
     const val STATS = "stats"
     const val SETTINGS = "settings"
+    // RP-140 (F7): the settings destination with its optional pane query arg -
+    // navigate("settings") still matches it (pane defaults to null = hub).
+    const val SETTINGS_DEST = "settings?pane={pane}"
+    const val SETTINGS_APPEARANCE = "settings?pane=appearance"
     const val ONBOARDING = "onboarding"
     const val READER = "reader/{bookId}"
     const val ANNOTATIONS = "annotations/{bookId}"
@@ -91,7 +95,10 @@ fun AppNavHost(
         mutableStateOf(if (settings.onboardingDone) Routes.LIBRARY else Routes.ONBOARDING)
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+    // The settings destination carries an optional pane query arg, so the back
+    // stack reports its PATTERN ("settings?pane={pane}"); the tab bar matches
+    // bare routes, so the query suffix is stripped before comparing.
+    val currentRoute = backStackEntry?.destination?.route?.substringBefore('?')
     val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
 
     // E.1/F12.4: a pending `readflow://book/{id}` (notification tap) opens the
@@ -168,6 +175,9 @@ fun AppNavHost(
                     onBack = { navController.popBackStack() },
                     onOpenAnnotations = { bookId -> navController.navigate(Routes.annotations(bookId)) },
                     onSpeedRead = { bookId -> navController.navigate(Routes.speed(bookId)) },
+                    // RP-140 (F7): the reader's Appearance menu item lands on
+                    // the settings appearance pane, not the hub.
+                    onOpenAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
                 )
             }
             composable(
@@ -194,7 +204,18 @@ fun AppNavHost(
                 GoalDetailScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.STATS) { StatsScreen() }
-            composable(Routes.SETTINGS) { SettingsScreen() }
+            composable(
+                route = Routes.SETTINGS_DEST,
+                arguments = listOf(
+                    navArgument("pane") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                ),
+            ) { entry ->
+                SettingsScreen(initialPane = entry.arguments?.getString("pane"))
+            }
             composable(Routes.ONBOARDING) {
                 OnboardingScreen(
                     onDone = {

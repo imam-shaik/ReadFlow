@@ -66,10 +66,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Settings IA (F13 / detail §64): hub + named panes instead of one long list. */
-private enum class SettingsPane {
+internal enum class SettingsPane {
     ROOT, APPEARANCE, TYPOGRAPHY, READING, GESTURES, SPEED, ANNOTATIONS,
     NOTIFICATIONS, PRIVACY, STORAGE, ACCESSIBILITY, LICENCES, ABOUT,
 }
+
+/**
+ * RP-140 (F7): the pane a deep link asks for - the reader's Appearance menu
+ * passes "appearance" (matched case-insensitively); anything unknown or
+ * absent opens the hub, so a stale link can never strand the user.
+ */
+internal fun settingsPaneNamed(name: String?): SettingsPane =
+    SettingsPane.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        ?: SettingsPane.ROOT
 
 /** Named layout constants (rule 13) — no magic numbers in the composables. */
 private object SettingsLayout {
@@ -142,11 +151,14 @@ private object LicenceAssets {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    // RP-140 (F7): optional deep-link pane (nav arg), e.g. the reader's
+    // Appearance menu item opens this screen straight on APPEARANCE.
+    initialPane: String? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val backupState by viewModel.backupState.collectAsStateWithLifecycle()
-    var pane by remember { mutableStateOf(SettingsPane.ROOT) }
+    var pane by remember { mutableStateOf(settingsPaneNamed(initialPane)) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val paneTitle = when (pane) {
