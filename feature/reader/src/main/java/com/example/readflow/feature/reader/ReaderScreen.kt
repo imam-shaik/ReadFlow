@@ -1614,11 +1614,27 @@ private fun ReadyReader(
                             // strips - back-swipe and predictive back keep priority
                             // over our edge tap zones (spec: "system gestures &
                             // predictive back unaffected").
+                            // RP-139 (F8): the same row carries the swipe - a
+                            // horizontal drag turns the page (after the inset, so
+                            // the system strips stay out of it), while a vertical
+                            // drag bubbles up to the page's own scroll; it steps
+                            // aside while the page is magnified, where horizontal
+                            // drags pan the zoom.
                             if (captureModeNow == CaptureMode.NONE || captureModeNow == CaptureMode.TEXT) Row(
                                 modifier = Modifier
                                     .matchParentSize()
                                     .windowInsetsPadding(
                                         WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal),
+                                    )
+                                    .pdfSwipeTurn(
+                                        enabled = zoomScale <= ZOOM_MIN,
+                                        minDistancePx = with(LocalDensity.current) {
+                                            SWIPE_TURN_MIN_DISTANCE_DP.dp.toPx()
+                                        },
+                                        onTurn = { turn ->
+                                            if (turn == SwipeTurn.PREVIOUS) onPreviousPage()
+                                            else onNextPage()
+                                        },
                                     ),
                             ) {
                                 Box(
