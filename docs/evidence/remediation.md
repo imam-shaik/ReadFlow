@@ -6151,6 +6151,121 @@ commit accidentally swept in five files the concurrent session had staged; it
 was undone with `git reset --soft` and recommitted by pathspec as `5528d60`,
 restoring their index entries unchanged.
 
+### RP-197 — goals never auto-complete on book finish — DONE 2026-10-07
+
+**Finding.** F12.2 ends its calculation paragraph with *"Finishing the book
+completes the goal with a summary sheet."* Two things were missing. Nothing
+linked a book's completion to its goal: `BookRepository.savePosition` flipped
+the book to `COMPLETED` (Issue #11) and the library's "mark as finished"
+wrote the status directly, while `GoalRepository.markDone` was only ever
+reachable from the detail screen's confirm dialog — a reader who reached the
+last page still had an ACTIVE goal forever. And the sheet's numbers were
+captured in `GoalDetailViewModel.markDone` into a VM-local `MutableStateFlow`,
+so even a completion that did happen could never surface from the reader: B.4
+requires the snapshot at the done transition, but the transition was only
+ever performed by a screen that is not on the shelf when a book finishes.
+
+**Fix.**
+- **Pure layer (`core/model`)**: `GoalEngine.completionSummary(startDay,
+  doneOn, startPage, currentPage, pausedDays)` builds the B.4 snapshot out of
+  the two primitives that already define its arithmetic — `targetDaysBetween`
+  (start day counts) and `deltaPages` (never negative). `CompletedGoalSummary`
+  now lives nested in `GoalEngine` beside `Pace`; the duplicate feature-local
+  class in `feature/goals` is gone, so repository, VM and screen share one type.
+- **Schema (`core/data`)**: v5 → v6 adds three nullable columns to `goals`
+  (`completedDaysTaken`, `completedPagesRead`, `completedPausedDays`), written
+  together and read back only when all three are present — a partial row reads
+  as "no sheet" rather than inventing 0s. `MIGRATION_5_6` follows the additive
+  pattern of `MIGRATION_2_3` (SQL `DEFAULT NULL`, no data moves, no back-fill),
+  is registered in `DatabaseModule`, and `SCHEMA_VERSION` tracks
+  `@Database(version)` as `DowngradeTest` requires. Backup is unaffected:
+  `Json { ignoreUnknownKeys = true }` plus property defaults decode old files,
+  and `encodeDefaults = false` writes no new keys for a null snapshot.
+- **Repository**: `markDone` captures the snapshot *inside* the transaction
+  that flips the status, from repository state only — the goal's own start page
+  plus the stored `reading_position.currentPage`, with `doneOn` derived from the
+  `now` the caller passes. It now returns early on an already-DONE goal, so the
+  first snapshot is the one kept. `completeGoalsForBook` closes every goal on
+  the book that is still live (ACTIVE *and* PAUSED — a paused goal whose book is
+  finished has nothing left to pace; DONE and CANCELLED are never resurrected),
+  and `clearCompletedSummary` deletes the snapshot.
+- **Wiring**: `BookRepository.savePosition` calls `completeGoalsForBook` in the
+  same branch that writes `COMPLETED`, after the position upsert, so the
+  snapshot records the page the book actually finished on; `setStatus` calls it
+  on the way *into* `COMPLETED` only, so "mark as finished" completes the goal
+  while "mark as unread" never reopens one. `GoalRepository` is an optional
+  constructor collaborator (`= null`) purely so the ~55 hand-built test
+  repositories do not all have to construct a goal stack they never touch;
+  Dagger always injects the real one.
+- **Sheet**: `GoalDetailUiState.completedSummary` is now read from the goal row
+  instead of a VM-local flow, so a goal the *book* finished offers the sheet the
+  next time it is opened, across process death. `dismissSummary()` clears the
+  stored snapshot — "shown once" (B.4) is now a property of the row rather than
+  of one screen instance. A goal that is gone no longer carries a sheet (there
+  would be no row left to clear it against).
+
+**Test evidence.** Red first: 3 new `GoalEngineTest` cases failed to compile
+(`Unresolved reference 'completionSummary'`) before `GoalEngine` was touched;
+they went green with the module at 281 tests. New
+`core/data/.../GoalAutoCompleteTest` (8 cases, Robolectric + in-memory Room +
+fake scheduler) drives both writers: last page → book `COMPLETED`, goal `DONE`,
+snapshot `4/10/0`, reminder disabled and its scheduler work cancelled; an
+intermediate position leaves the goal open with no snapshot; manual
+"mark as finished" completes it; marking the book unread afterwards leaves the
+goal `DONE`; a PAUSED goal closes and drops `pausedAt`; a CANCELLED goal is
+never resurrected; the snapshot is still gone after a later finish (B.4: shown
+once); and a second `markDone` keeps the first snapshot.
+`GoalDetailViewModelTest` gained `bookFinish_closesTheGoalAndOffersTheSheet`
+(finish → sheet through the VM: 4 days / 61 pages) and
+`dismissedSheet_isClearedOnTheGoalAndNotOfferedAgain`. `MigrationTest` gained
+`migrate5To6_keepsGoalRows_andAddsTheSnapshotAsNull`.
+
+**Mutation.**
+- M1 — the `completeGoalsForBook` call removed from `savePosition` →
+  `GoalAutoCompleteTest` **4 failures** (last page, paused goal, taken-once,
+  kept-first-snapshot). Restored.
+- M2 — the hook removed from `setStatus` → **3 failures** across two modules:
+  `markingTheBookFinishedManually_completesTheGoal`,
+  `markingTheBookUnread_afterAFinish_neverReopensTheGoal` (core:data) and
+  `GoalDetailViewModelTest.bookFinish_closesTheGoalAndOffersTheSheet`
+  (feature:goals). Restored.
+- M3 — `markDone` writes status only, no snapshot columns → **6 failures**: 3 in
+  `GoalAutoCompleteTest`, 3 in `GoalDetailViewModelTest` (including the
+  pre-existing `markDone_capturesSummary_andClosesGoal`). Restored.
+
+**Commands + results.** `rp197a` → **EXIT=0 ATTEMPT=1**:
+`assembleDebug lint checkModuleDependencies`, `:core:data:assembleDebugAndroidTest`
+(compiles the new instrumented migration case), and `testDebugUnitTest` for
+`app`, `core:model`, `core:data`, `core:ui`, `document:{api,reflow,pdf}` and
+`feature:{annotations,goals,reader,settings,speedread}` — **915 tests, 0
+failures** (core:model 281, core:data 160, feature:goals 16). Lint: **0
+errors**; 21 warnings/hints repo-wide, all pre-existing — the touched modules
+contribute `core:data` 0, `core:model` 0, `feature:goals` 2 `PluralsCandidate`
++ 3 `AutoboxingStateCreation` hints. Each mutation ran against
+`:core:data:testDebugUnitTest [:feature:goals:testDebugUnitTest]`; the
+restoration re-run was 281 / 160 / 16, 0 failures. Commit `3c23440`.
+
+**Known gaps / deviations.**
+- The gate deliberately excludes `:feature:library:testDebugUnitTest`: that
+  module's test sources are mid-edit in the concurrent session's working tree
+  (`LibraryZeroResultsTrapTest` references `library_open_menu` and
+  `STATUS_FILTER_CHIP_TAG_PREFIX`, neither of which exists yet). Nothing in
+  this change touches `feature:library`; its main sources compile and lint
+  clean (`assembleDebug` + `lint` are in the gate). Its tests must be run once
+  that work lands.
+- The instrumented `migrate5To6` case **compiles** (`assembleDebugAndroidTest`)
+  but cannot execute here — the same device/CI dependency as every other
+  `MigrationTest` case (RP-178). The migration is additive-only and mirrors
+  `MIGRATION_2_3`, which that suite already validates.
+- The sheet appears when the goal is next **opened**, not overlaid on the
+  reader at the instant of the finish: no goals surface exists in the reader,
+  and adding one would mean editing `feature/reader` files the concurrent
+  session has in flight. The snapshot was persisted precisely so nothing is
+  lost by that delay.
+- A book that was already `COMPLETED` before this build does not retroactively
+  complete its goals — the trigger is the *transition*, and re-running it on
+  every position save would cost a query per write.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make

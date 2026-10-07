@@ -245,7 +245,7 @@
 | RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | TODO |
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | DONE `5528d60` |
 | RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | TODO |
-| RP-197 | MED | Goals never auto-complete on book finish | Wire + summary sheet | finish-flow test | TODO |
+| RP-197 | MED | Goals never auto-complete on book finish | Wire + summary sheet | finish-flow test | DONE `3c23440` |
 | RP-198 | MED | Permission flow: every toggle, no explain, no wizard banner, free-text time | Explain→first-reminder only; banner; time picker | permission test | TODO |
 | RP-199 | MED Dep 006/021/048 | One reminder/goal; no every-N-days UI; channel created 3× | Multiple + UI + single creation point | CRUD tests | TODO |
 | RP-200 | MED | Settings pane + goal wizard lost on rotation | `rememberSaveable`/VM-held | rotation tests | TODO |
