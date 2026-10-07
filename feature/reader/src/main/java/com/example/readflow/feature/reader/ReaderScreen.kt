@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -631,6 +632,21 @@ private fun ReadyReader(
     val exportFailedNow by exportFailed.collectAsStateWithLifecycle()
     val bookmarkOn = isBookmarked(bookmarkList)
     val progress = state.progress
+    // RP-136 (predictive back): while a local overlay or tool owns the screen,
+    // back dismisses it (top layer first) instead of popping the reader; with
+    // nothing open the handler stays disabled for navigation's own callback.
+    ReaderBackHandler(
+        markMenuOpen = selectedMarkNow != null,
+        wordSelectionOpen = wordSelection != null,
+        actionBarOpen = highlightBarOpen,
+        captureToolActive = captureModeNow == CaptureMode.DRAW ||
+            captureModeNow == CaptureMode.ERASER ||
+            captureModeNow == CaptureMode.AREA,
+        onDismissMarkMenu = onDismissMarkMenu,
+        onDismissWordSelection = onClearPdfWordSelection,
+        onDismissActionBar = { highlightBarOpen = false },
+        onDismissCaptureTool = { onSetCaptureMode(CaptureMode.NONE) },
+    )
     val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
     // F13: the reader theme decides the chrome colours for every surface below —
@@ -1466,9 +1482,19 @@ private fun ReadyReader(
                             // drag anywhere scrolls, a tap still turns the page.
                             // Issue #8: a long press selects the word under the point
                             // (zone-local offset → page-space via the zone fractions).
-                            // Issue #6: TEXT mode is the explicit default — while a draw
+                            // Issue #6: TEXT mode is the explicit default - while a draw
                             // tool is active the zones step aside so drags draw ink.
-                            if (captureModeNow == CaptureMode.NONE || captureModeNow == CaptureMode.TEXT) Row(modifier = Modifier.matchParentSize()) {
+                            // RP-136 (F7): the zone row defers to the system-gesture
+                            // strips - back-swipe and predictive back keep priority
+                            // over our edge tap zones (spec: "system gestures &
+                            // predictive back unaffected").
+                            if (captureModeNow == CaptureMode.NONE || captureModeNow == CaptureMode.TEXT) Row(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .windowInsetsPadding(
+                                        WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal),
+                                    ),
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
