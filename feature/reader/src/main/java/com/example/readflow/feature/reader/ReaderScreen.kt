@@ -146,6 +146,7 @@ import com.example.readflow.ui.theme.Motion
 import com.example.readflow.ui.theme.ReaderTheme
 import com.example.readflow.ui.theme.StatusBarAppearance
 import com.example.readflow.ui.theme.readerColors
+import com.example.readflow.ui.theme.rememberReducedMotion
 import com.example.readflow.feature.reader.R as ReaderR
 
 /** Extra render resolution beyond density — keeps text crisp on high-DPI screens. */
@@ -352,7 +353,7 @@ fun ReaderScreen(
             onUserActivity = viewModel::onUserActivity,
             renderPage = viewModel::renderPage,
             readerHost = viewModel.readerHost,
-            animatedPageTurns = !current.settings.reduceMotion,
+            animatedPageTurns = !rememberReducedMotion(),
             onExternalLink = { url -> externalLinkToConfirm = url },
             bookmarks = viewModel.bookmarks,
             isBookmarked = viewModel::bookmarkedAtCurrentLocation,
@@ -1001,10 +1002,11 @@ private fun ReadyReader(
                         )
                     }
                     // F8: progress animates on the standard token; reduced-motion
-                    // snaps instantly instead.
+                    // snaps instantly instead - the user setting OR the system
+                    // ANIMATOR_DURATION_SCALE=0 (RP-137 wires rememberReducedMotion).
                     val animatedFraction by animateFloatAsState(
                         targetValue = progress.fraction,
-                        animationSpec = if (settings.reduceMotion) {
+                        animationSpec = if (rememberReducedMotion()) {
                             snap()
                         } else {
                             tween(durationMillis = Motion.STANDARD_MS)
