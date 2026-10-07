@@ -7404,3 +7404,47 @@ The in-app setting still works through `LocalUserReducedMotion` inside the funct
 - Consolidated gate `:feature:reader:testDebugUnitTest :feature:reader:lintDebug` -> BUILD SUCCESSFUL, 17 suites / 86 tests / 0 failures (73 pre-existing + 13 new); lint 0 errors / 2 baseline warnings (PluralsCandidate, UseKtx) / 0 hints - 3 new `AutoboxingStateCreation` hints were fixed with `mutableFloatStateOf`/`mutableIntStateOf`.
 
 **Known gaps:** no automated multi-touch injection (Robolectric cannot pinch here) - the maths is unit-tested and the wiring is construction-checked, with an on-device pinch/double-tap pass still pending; while zoomed, vertical pans are consumed by the transformable so `yFraction` does not advance until back at fit (page turns and resume are unaffected); zoom is session-only (not persisted across rotation - position is); ACTUAL-mode pages wider than the viewport cannot pan horizontally at exactly 1x (pan gates on zoom > 1 to keep scroll/progress intact - double-tap reaches pan range); F3 tiled rendering when zoomed stays engine-side (`document/pdf`, off-limits - renders clamp via `RenderBudget`); TalkBack zoom controls deferred to RP-141.
+---
+
+## RP-139 - paged-mode swipe (F8)
+
+**Status:** DONE 2026-10-07 (row 180)
+
+**Finding.** F8 pairs "swipe left/right in paged mode" with "vertical scroll
+in continuous mode". The PDF reading surface is the paged one - one page at a
+time, scrolled within the page - but a horizontal drag did nothing: the page
+box only carried `verticalScroll` plus the tap zones, so swiping never
+turned a page (vertical scroll and taps kept working). Reflowable content is
+toolkit-owned (N6, `document/reflow` off-limits) and was never in scope.
+
+**Fix.** `PdfSwipe.kt` (feature:reader): pure `swipeTurn(totalDragPx,
+minDistancePx)` - finger left = NEXT, finger right = PREVIOUS once the
+accumulated drag reaches the named `SWIPE_TURN_MIN_DISTANCE_DP = 48f`
+threshold, otherwise null (scroll noise) - and `Modifier.pdfSwipeTurn`, a
+`detectHorizontalDragGestures` detector keyed on (enabled, threshold). The
+detector hangs on the existing zone row (ReaderScreen.kt), which already sits
+after the `systemGestures` inset padding, so back-swipe strips stay out of
+it for free, and it only composes in NONE/TEXT capture modes (exactly when
+the zones do - drawing/area drags keep the surface). It is disabled while the
+page is magnified (`zoomScale <= ZOOM_MIN`), where horizontal drags pan the
+zoom instead. Arbitration comes from event consumption: vertical drags bubble
+to the page's `verticalScroll`, taps/long-press fire without horizontal
+movement, a pinch is claimed by the page's `transformable` first.
+
+**Commands + results.**
+- `gradlew :feature:reader:testDebugUnitTest :feature:reader:lintDebug` ->
+  BUILD SUCCESSFUL; 94 tests, 0 failures (86 prior + 8 new: PdfSwipeTest x3
+  pure + PdfSwipeTurnTest x5 Robolectric gesture harness mirroring the
+  zone-row geometry - swipe next/prev, vertical scroll coexistence, tap
+  coexistence, disabled); lint 0 errors / 2 baseline warnings / 0 hints.
+- Mutations (batch of 3, then restored): swapped swipe directions, strict
+  threshold (`>` instead of `>=`), dropped `enabled` gate -> 6 tests
+  FAILED with fresh timestamps (PdfSwipeTest x2: direction + exact
+  threshold; PdfSwipeTurnTest x4: swipeLeft, swipeRight, tap-not-swipe,
+  disabled); restore -> all 94 green again.
+
+**Known gaps.** Threshold is distance-only (no velocity term) - a flick
+shorter than 48 dp does not turn, deliberate swipes clear it easily.
+Reflowable (EPUB/DOCX) paginated swipe handling lives in the Readium
+toolkit's fragment inside `document/reflow` (off-limits per N6) and was
+not audited here.
