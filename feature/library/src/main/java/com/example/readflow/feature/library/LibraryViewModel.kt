@@ -1,4 +1,4 @@
-﻿package com.example.readflow.feature.library
+package com.example.readflow.feature.library
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -309,7 +309,7 @@ class LibraryViewModel @Inject constructor(
                 }
             }
         }
-        // F1.2: reflect the persisted import work in the UI â€” progress comes from
+        // F1.2: reflect the persisted import work in the UI — progress comes from
         // the running worker, the summary sheet from the finished batch's output.
         viewModelScope.launch {
             indexScheduler.observeImportInfo {
@@ -434,7 +434,7 @@ class LibraryViewModel @Inject constructor(
     fun importBook(uri: Uri) = importBooks(listOf(uri))
 
     /**
-     * F1.2: imports enqueue persisted WorkManager work â€” process death mid-batch
+     * F1.2: imports enqueue persisted WorkManager work — process death mid-batch
      * loses nothing, and the work resumes when the app returns. Progress and the
      * result summary are observed from the unique work chain below.
      */

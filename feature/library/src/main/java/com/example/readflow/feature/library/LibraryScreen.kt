@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +30,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,13 +43,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -507,13 +506,13 @@ private fun LibraryTopBar(
         actions = {
             IconButton(onClick = onToggleGrid) {
                 Icon(
-                    if (gridView) Icons.Default.ViewList else Icons.Default.GridView,
+                    if (gridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
                     contentDescription = stringResource(LibraryR.string.library_view_toggle),
                 )
             }
             Box {
                 IconButton(onClick = { sortMenuOpen = true }) {
-                    Icon(Icons.Default.Sort, contentDescription = stringResource(LibraryR.string.library_sort))
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(LibraryR.string.library_sort))
                 }
                 DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
                     LibraryFilter.Sort.entries.forEach { option ->
@@ -697,7 +696,7 @@ private fun SelectionBar(
                 Box {
                     IconButton(onClick = { addMenuOpen = true }) {
                         Icon(
-                            Icons.Default.PlaylistAdd,
+                            Icons.AutoMirrored.Filled.PlaylistAdd,
                             contentDescription = stringResource(LibraryR.string.library_selection_add_to_collection),
                         )
                     }
@@ -1263,9 +1262,12 @@ private fun CoverThumb(book: Book, fillMaxWidth: Boolean = false) {
     // shimmer branch below stays decorative because it is a placeholder, not
     // a cover yet (RP-164 decision, guarded by LibraryCoverA11yTest).
     val coverLabel = stringResource(LibraryR.string.book_cover_of, book.title)
-    if (book.coverPath != null) {
+    // Local capture: Book lives in another module, so book.coverPath cannot be
+    // smart-cast and File(String) saw String? (Java platform-type warning).
+    val coverPath = book.coverPath
+    if (coverPath != null) {
         AsyncImage(
-            model = java.io.File(book.coverPath),
+            model = java.io.File(coverPath),
             contentDescription = coverLabel,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = size.then(Modifier.clip(MaterialTheme.shapes.small)),

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -120,6 +121,7 @@ class AnnotationsDeleteConfirmFlowTest {
 
     @Test
     fun rowWithAttachmentsAsksFirstAndCancelDeletesNothing() {
+        awaitTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note")
         compose.onNodeWithTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note").performClick()
 
         compose.onNodeWithText(context.getString(AnnotationsR.string.annotations_delete_attachments_title))
@@ -133,6 +135,7 @@ class AnnotationsDeleteConfirmFlowTest {
 
     @Test
     fun defaultDeleteAllRemovesTheAttachmentBearingRow() {
+        awaitTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note")
         compose.onNodeWithTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note").performClick()
         compose.onNodeWithText(context.getString(AnnotationsR.string.annotations_delete_attachments_title))
             .assertIsDisplayed()
@@ -149,6 +152,7 @@ class AnnotationsDeleteConfirmFlowTest {
 
     @Test
     fun keepNoteDetachesTheWritingInsteadOfDestroyingIt() {
+        awaitTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note")
         compose.onNodeWithTag("${ANNOTATION_DELETE_TAG_PREFIX}h_note").performClick()
         compose.onNodeWithText(context.getString(AnnotationsR.string.annotations_delete_attachments_title))
             .assertIsDisplayed()
@@ -222,6 +226,19 @@ class AnnotationsDeleteConfirmFlowTest {
     }
 
     // ---- helpers ------------------------------------------------------------
+
+    /**
+     * The seeded rows reach the list via Room → VM → combine → compose; under
+     * full-suite load the first row can miss `waitForIdle()` in setUp, so the
+     * initial delete click raced a not-yet-composed control (failed once in a
+     * 23-test module run, passed every isolated repeat). Poll until the exact
+     * node exists before clicking — same await convention as RP-171.
+     */
+    private fun awaitTag(tag: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     /**
      * Robolectric's window is ~470 dp tall and this screen's chrome eats
