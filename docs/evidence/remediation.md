@@ -7336,3 +7336,28 @@ open blocker.
 **Manual checklist (for the evidence of the "manual" verify):** on a gesture-nav phone - open a book, tap centre away -> status+nav bars hide, page fills the screen, edge swipe shows transient bars that auto-hide; tap centre -> bars return with the overlay; landscape with a corner cutout -> title/icons clear the cutout, scrubber labels clear both side cutouts and the gesture pill; back out of the reader -> bars fully visible on the next screen.
 
 **Known gaps:** `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` behavior itself cannot be exercised under Robolectric (the seam test proves the call sequence only); two-pane/cover-cutoff foldables were not exercised. Sibling session's speedread immersive (if any) untouched.
+
+---
+## RP-136 - systemGestures deferral absent; predictive back disabled
+
+**Status:** Done (2026-10-07) with the row's "gesture manual check" documented below.
+
+**Finding:** Three concrete gaps against F7/F8 ("system gestures & predictive back unaffected", BUILD_PLAN L558):
+1. The reader's tap-zone row spanned the full viewport, so the edge zones sat on top of the system-gesture strips - our page-turn taps claimed the very strip reserved for back-swipe/predictive back.
+2. The manifest had no `android:enableOnBackInvokedCallback`, so predictive back was off at the platform level (phase-7.md assigns this to RP-136).
+3. No `BackHandler` existed anywhere in the codebase: back while any of the reader's plain floating overlays was open (persisted-mark mini-menu, PDF word toolbar, selection action bar) or while an ink/capture tool was active popped the whole reader instead of closing the layer.
+
+**Fix:**
+- Tap zones: the zone `Row` now applies `windowInsetsPadding(WindowInsets.systemGestures.only(WindowInsetsSides.Horizontal))` - the zones are laid out outside the strips, so taps there fall through to the system (verified `systemGestures` semantics against the foundation-layout reference: "area where system gestures have priority").
+- `app/AndroidManifest.xml`: `android:enableOnBackInvokedCallback="true"` on `<application>` (navigation-compose 2.10.2 already registers predictive-back-aware callbacks; activity-compose 1.13.0 for `BackHandler`).
+- New `ReaderBackHandler` (feature/reader): enabled only while a local layer reads as open; dismisses mark menu > word toolbar > action bar > capture tool (the top-to-bottom draw order). Dialogs (`AlertDialog`) and sheets (`ModalBottomSheet`) already register their own later (LIFO) callbacks and stay above it; with no layer open the handler disables itself so navigation's predictive back animates the pop. Wired in `ReadyReader` next to the collected state.
+
+**Commands + results:**
+- `.\gradlew.bat :feature:reader:testDebugUnitTest --tests '*ReaderBackHandlerTest*'` -> BUILD SUCCESSFUL 3/3 (first attempt failed: `composeRule.activity` is not on `createComposeRule()` - rewritten to capture `LocalOnBackPressedDispatcherOwner` from the composition). Tests: no layer = nothing swallowed; four layers dismiss in priority order; only the active layer is touched and the handler then disables itself.
+- Mutation: `BackHandler(enabled = false)` -> 2 tests FAIL (fresh 00:27:31Z); restore -> green.
+- Consolidated gate `:feature:reader:testDebugUnitTest :feature:reader:lintDebug :app:processDebugManifest` -> BUILD SUCCESSFUL, 15 suites / 73 tests / 0 failures / 0 errors, all fresh; lint 0 errors + the same 2 baseline warnings; manifest task validates the new attribute.
+- Two runs were lost to shared-machine interference (sibling's mid-edit `ImportWorker.kt` broke `:core:data:compileDebugKotlin`, then a build lock on reader's `classes` dir) - `--stop` + retry; both were environment, not this change.
+
+**Manual gesture check (the row's verify):** on a gesture-nav device - with a book open, a swipe-in from the left/right edge performs system back (predictive-back preview animates) and does NOT turn the page; a tap just inboard of the strip turns the page; with the mini-menu/toolbar/tool active, back closes that layer first and only a back with no layer open leaves the reader; with the note dialog or bookmarks sheet open, those dismiss first as before.
+
+**Known gaps:** exclusion-strip width comes from the OS (0 under Robolectric), so the inset filter is verified by construction + the manual check, not by an automated layout test. No back-callback audit of non-reader screens beyond the dialogs/sheets already registering their own.
