@@ -47,6 +47,11 @@
     <string name="reader_attach_image">Attach image</string>
     <string name="reader_toc_entry_blank">Untitled section</string>
 
+    <!-- RP-138 (F3): PDF fit modes -->
+    <string name="reader_fit_width">Fit width</string>
+    <string name="reader_fit_height">Fit height</string>
+    <string name="reader_fit_actual">Actual size</string>
+
     <!-- Issue #6: explicit draw/text tool modes with a shared eraser -->
     <string name="reader_text_mode">Text mode</string>
     <string name="reader_ink_undo">Undo last stroke</string>

@@ -8,11 +8,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.animateZoomBy
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.stopTransformation
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.zoomBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -84,10 +90,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +109,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -706,6 +716,11 @@ private fun ReadyReader(
         stringResource(ReaderR.string.reader_chapter_percent, ProgressMath.percent(fraction))
     }
     var goToOpen by remember { mutableStateOf(false) }
+    // RP-138 (F3): the PDF fit mode lives with the chrome so the overflow
+    // menu can offer it; the tick lets a mode change ask the page surface
+    // (which owns the zoom) to snap back to fit.
+    var pdfFitMode by rememberSaveable { mutableStateOf(PdfFitMode.WIDTH) }
+    var zoomResetTick by remember { mutableIntStateOf(0) }
 
     val snackbarExportFailed = stringResource(ReaderR.string.reader_export_failed)
     val context = LocalContext.current
@@ -903,6 +918,19 @@ private fun ReadyReader(
                                         onSpeedRead()
                                     },
                                 )
+                                // RP-138 (F3): fit modes are a PDF surface
+                                // control - the engine-owned EPUB view lays
+                                // itself out, there is no mode to pick.
+                                if (readerHost == null) {
+                                    PdfFitModeItems(
+                                        fitMode = pdfFitMode,
+                                        onSelect = { mode ->
+                                            overflowOpen = false
+                                            pdfFitMode = mode
+                                            zoomResetTick++
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(ReaderR.string.reader_export_annotated)) },
                                     // RP-123: the export's own flag disables the
@@ -1086,16 +1114,28 @@ private fun ReadyReader(
                 val rightPercent = if (settings.leftHanded) settings.tapZoneLeftPercent else settings.tapZoneRightPercent
                 val centreWeight = (100 - leftPercent - rightPercent).coerceAtLeast(0).coerceAtLeast(1)
                 val page = progress.currentPage - 1
-                val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = page) {
-                    value = if (page in 0 until progress.totalPages) {
-                        renderPage(page, density)
-                    } else {
-                        null
+                // RP-138 (F3): the bitmap re-renders at the settled zoom (a
+                // quarter-step of the visual scale) once a gesture ends; a
+                // page change drops back to fit. The current bitmap stays on
+                // screen until the sharper one lands, so settling never
+                // flashes the loading spinner.
+                var settledZoom by remember(page) { mutableFloatStateOf(ZOOM_MIN) }
+                var bitmap by remember(page) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                LaunchedEffect(page, settledZoom) {
+                    if (page in 0 until progress.totalPages) {
+                        renderPage(page, density * settledZoom)?.let { bitmap = it }
                     }
                 }
+                val reducedMotion = rememberReducedMotion()
+                val zoomScope = rememberCoroutineScope()
                 val scrollState = rememberScrollState()
-                LaunchedEffect(page, bitmap) {
-                    if (bitmap == null) return@LaunchedEffect
+                LaunchedEffect(page) {
+                    // The page's scroll range only exists once its bitmap has
+                    // been laid out; settling re-renders a sharper bitmap at
+                    // the same size, so this waits once per page and the
+                    // resume/progress collectors below keep running across
+                    // those re-renders.
+                    snapshotFlow { bitmap }.first { it != null }
                     // Resume: land where the saved position said this page was read
                     // to; a freshly turned page always starts at its top.
                     val resumeAt = progress.yFraction
@@ -1134,6 +1174,53 @@ private fun ReadyReader(
                     val rightStartFraction = leftFraction + centreFraction
                     // Issue #9: on-screen page box (px) for tool coordinate mapping.
                     var displaySize by remember { mutableStateOf(IntSize.Zero) }
+                    // RP-138 (F3): pinch zoom state - visual scale about the
+                    // box centre plus a bounded pan. The transform state owns
+                    // the gesture maths (zoom holds the fingers' centroid,
+                    // pan follows them) and drives double-tap animations too.
+                    var zoomScale by remember(page) { mutableFloatStateOf(ZOOM_MIN) }
+                    var zoomPan by remember(page) { mutableStateOf(Offset.Zero) }
+                    val transformState = rememberTransformableState { centroid, zoomChange, panChange, _ ->
+                        val boxW = displaySize.width.toFloat()
+                        val boxH = displaySize.height.toFloat()
+                        if (boxW > 0f && boxH > 0f) {
+                            val oldZoom = zoomScale
+                            val newZoom = clampZoom(oldZoom * zoomChange)
+                            val anchor = if (centroid != Offset.Unspecified) {
+                                centroid
+                            } else {
+                                Offset(boxW / 2f, boxH / 2f)
+                            }
+                            val followed = zoomPan + panChange * oldZoom
+                            zoomPan = clampPan(
+                                pan = panAfterZoom(followed, anchor, boxW, boxH, oldZoom, newZoom),
+                                zoom = newZoom,
+                                boxWidthPx = boxW,
+                                boxHeightPx = boxH,
+                                viewportWidthPx = constraints.maxWidth.toFloat(),
+                                viewportHeightPx = constraints.maxHeight.toFloat(),
+                            )
+                            zoomScale = newZoom
+                        }
+                    }
+                    // The bitmap sharpens when a gesture settles - never
+                    // mid-pinch - and fit-mode/page resets land here too.
+                    LaunchedEffect(page, transformState) {
+                        snapshotFlow { transformState.isTransformInProgress to zoomScale }
+                            .collect { (inProgress, scale) ->
+                                if (!inProgress) {
+                                    settledZoom =
+                                        (scale * ZOOM_SETTLE_DIVISIONS).roundToInt() /
+                                            ZOOM_SETTLE_DIVISIONS.toFloat()
+                                }
+                            }
+                    }
+                    // A fit-mode change or a new page snaps back to fit.
+                    LaunchedEffect(page, zoomResetTick) {
+                        transformState.stopTransformation()
+                        zoomScale = ZOOM_MIN
+                        zoomPan = Offset.Zero
+                    }
                     // Issue #9: ink captured in the active draw session (display px).
                     var strokes by remember(page) {
                         mutableStateOf(listOf<List<Offset>>(emptyList()))
@@ -1158,12 +1245,49 @@ private fun ReadyReader(
                                 .heightIn(min = viewportHeight),
                             contentAlignment = Alignment.Center,
                         ) {
+                            // RP-138 (F3): the box takes the image footprint in
+                            // every fit mode (overlays and ink map off this
+                            // size, so they stay in page space) and carries the
+                            // pinch zoom as a graphics layer - scale about the
+                            // centre with a bounded pan.
+                            val pageAspect =
+                                bitmap!!.width.toFloat() / bitmap!!.height.toFloat()
+                            val fitModifier = when (pdfFitMode) {
+                                PdfFitMode.WIDTH -> Modifier.fillMaxWidth()
+                                PdfFitMode.HEIGHT -> Modifier
+                                    .height(viewportHeight)
+                                    .aspectRatio(pageAspect)
+                                PdfFitMode.ACTUAL -> Modifier
+                                    .width(
+                                        with(LocalDensity.current) {
+                                            (
+                                                bitmap!!.width /
+                                                    (RENDER_QUALITY_FACTOR * settledZoom)
+                                                ).toDp()
+                                        },
+                                    )
+                                    .aspectRatio(pageAspect)
+                            }
                             Box(
                                 Modifier
-                                    .fillMaxWidth()
+                                    .then(fitModifier)
                                     // Issue #9: tools map drag coords to page space via
                                     // this on-screen box.
-                                    .onSizeChanged { displaySize = it },
+                                    .onSizeChanged { displaySize = it }
+                                    .graphicsLayer {
+                                        scaleX = zoomScale
+                                        scaleY = zoomScale
+                                        translationX = zoomPan.x
+                                        translationY = zoomPan.y
+                                    }
+                                    .transformable(
+                                        state = transformState,
+                                        canPan = { zoomScale > ZOOM_MIN },
+                                        // While a draw tool is live its drags
+                                        // draw ink - zoom steps aside.
+                                        enabled = captureModeNow == CaptureMode.NONE ||
+                                            captureModeNow == CaptureMode.TEXT,
+                                    ),
                             ) {
                                 Image(
                                     bitmap = bitmap!!.asImageBitmap(),
@@ -1507,13 +1631,21 @@ private fun ReadyReader(
                                                     // RP-109 (F9.2): a tap that hits
                                                     // an existing mark opens its
                                                     // mini-menu instead of turning.
+                                                    // RP-138 (F3): the visual point is
+                                                    // mapped back through the zoom
+                                                    // transform first.
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    val hit = onPageMarkTap(
-                                                        page,
-                                                        offset.x / w * leftFraction,
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = offset.x / w * leftFraction,
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, leftFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    val hit = onPageMarkTap(page, point.x, point.y)
                                                     if (!hit) onPreviousPage()
                                                 },
                                                 onLongPress = { offset ->
@@ -1523,11 +1655,16 @@ private fun ReadyReader(
                                                     // zones extend below the image and the raw
                                                     // fraction compressed the coordinate.
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    onPdfWordTap(
-                                                        page,
-                                                        offset.x / w * leftFraction,
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = offset.x / w * leftFraction,
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, leftFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    onPdfWordTap(page, point.x, point.y)
                                                 },
                                             )
                                         }
@@ -1542,21 +1679,63 @@ private fun ReadyReader(
                                                 onTap = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    val hit = onPageMarkTap(
-                                                        page,
-                                                        leftFraction + offset.x / w * centreFraction,
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = leftFraction + offset.x / w * centreFraction,
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, centreFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    val hit = onPageMarkTap(page, point.x, point.y)
                                                     if (!hit) onToggleChrome()
                                                 },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    onPdfWordTap(
-                                                        page,
-                                                        leftFraction + offset.x / w * centreFraction,
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = leftFraction + offset.x / w * centreFraction,
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, centreFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    onPdfWordTap(page, point.x, point.y)
+                                                },
+                                                // RP-138 (F3): double-tap in the
+                                                // reading area toggles fit <-> zoom
+                                                // around the tapped point (instant
+                                                // under reduced motion).
+                                                onDoubleTap = { offset ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val imgH = displaySize.height.coerceAtLeast(1).toFloat()
+                                                    val anchor = zonePointToLocal(
+                                                        fx = leftFraction + offset.x / w * centreFraction,
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, centreFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
+                                                    )
+                                                    val target =
+                                                        if (zoomScale > ZOOM_MIN) ZOOM_MIN else ZOOM_DOUBLE_TAP
+                                                    val factor = target / zoomScale
+                                                    if (reducedMotion) {
+                                                        zoomScope.launch {
+                                                            transformState.zoomBy(factor, anchor)
+                                                        }
+                                                    } else {
+                                                        zoomScope.launch {
+                                                            transformState.animateZoomBy(
+                                                                zoomFactor = factor,
+                                                                centroid = anchor,
+                                                            )
+                                                        }
+                                                    }
                                                 },
                                             )
                                         },
@@ -1570,21 +1749,31 @@ private fun ReadyReader(
                                                 onTap = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    val hit = onPageMarkTap(
-                                                        page,
-                                                        rightStartFraction + offset.x / w * (1f - rightStartFraction),
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = rightStartFraction + offset.x / w * (1f - rightStartFraction),
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, 1f - rightStartFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    val hit = onPageMarkTap(page, point.x, point.y)
                                                     if (!hit) onNextPage()
                                                 },
                                                 onLongPress = { offset ->
                                                     val w = size.width.coerceAtLeast(1).toFloat()
                                                     val imgH = displaySize.height.coerceAtLeast(1).toFloat()
-                                                    onPdfWordTap(
-                                                        page,
-                                                        rightStartFraction + offset.x / w * (1f - rightStartFraction),
-                                                        (offset.y / imgH).coerceIn(0f, 1f),
+                                                    val point = pageFractionAfterZoom(
+                                                        fx = rightStartFraction + offset.x / w * (1f - rightStartFraction),
+                                                        fy = offset.y / imgH,
+                                                        rowWidthPx = zoneRowWidthPx(w, 1f - rightStartFraction),
+                                                        boxWidthPx = displaySize.width.coerceAtLeast(1).toFloat(),
+                                                        boxHeightPx = imgH,
+                                                        zoom = zoomScale,
+                                                        pan = zoomPan,
                                                     )
+                                                    onPdfWordTap(page, point.x, point.y)
                                                 },
                                             )
                                         }
