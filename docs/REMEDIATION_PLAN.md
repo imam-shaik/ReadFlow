@@ -169,7 +169,7 @@
 | RP-128 | MED | 14 inline collectors → full-screen recomposition | Hoist to VM; stable params | recomposition note | DONE 2026-10-03 |
 | RP-129 | MED | Eraser write storm (per-point deletes) | One delete per stroke per gesture | write-count test | DONE 2026-10-03 |
 | RP-130 | MED | Chapter progress/COMPLETED/mark-finished missing | Implement F6 remainder | tests | DONE 2026-10-04 |
-| RP-131 | MED | `SpeedUiState` boolean soup; chrome state not saveable | Sealed state; `rememberSaveable` | rotation test | TODO |
+| RP-131 | MED | `SpeedUiState` boolean soup; chrome state not saveable | Sealed state; `rememberSaveable` | rotation test | DONE 2026-10-07 |
 | RP-132 | MED | VM hardcoded messages (Dep 047) | Resources | sweep | DONE 2026-10-04 |
 | RP-133 | MED | Export temp file orphan on failure | Delete on failure | failure test | DONE 2026-10-06 |
 | RP-134 | MED | 1 000 highlights serial restore at open | Batch/limit | timed open test | DONE 2026-10-06 |

@@ -7259,7 +7259,35 @@ open blocker.
 - `.\gradlew.bat :core:data:testDebugUnitTest --tests '*BookStatusTest*'` -> exit=0, 3/3 @ 2026-10-04T15:24:23Z. One earlier attempt died with `OutOfMemoryError` inside Gradle's previous-test-result deserializer; clearing `core/data/build/test-results/testDebugUnitTest/binary` fixed it.
 - Mutations (all caught by the new tests, then restored): (1) drop the `?: totalUnits.takeIf { it > startPage }` guard -> `pdf without a page total keeps index and count but has no fraction` FAIL; (2) record the last scan index instead of the first in `firstPositionsByHref` -> `firstPositionsByHref records the first scan index per resource and skips non reflow` FAIL; (3) drop the bounds argument in the VM's `chapterProgressOf` call -> `reflowChapter_boundsComeFromThePositionScan` FAIL (NPE on `chapterFraction!!`).
 
-**Known gaps:** chapter segments stay hidden for a TOC with no titled entries (by design); the reflow fraction needs the position scan (O(positions), once per session, off the main thread); manual finish/reset lives on the library card menu only (book detail screen untouched); `:app:assembleDebug` remains red only on the other session's `document/reflow/DocxEngineFactory.kt` (recorded in RP-127/128).
+**Known gaps:** chapter segments stay hidden for a TOC with no titled entries (by design); the reflow fraction needs the position scan (O(positions), once per session, off the main thread); manual finish/reset lives on the library card menu only (book detail screen untouched); `:app:assembleDebug` was red on `document/reflow/DocxEngineFactory.kt` at the time this entry was written - since cleared and recorded in the RP-127/128 blocker notes (`assembleDebug` -> BUILD SUCCESSFUL).
+
+---
+## RP-131 - SpeedUiState boolean soup; chrome state not saveable
+
+**Status:** Done (2026-10-07).
+
+**Finding:** `SpeedUiState` carries five booleans (`loading`, `playing`, `warmup`, `done`, `revealedContext`) plus a nullable `message`, and several of the combinations it allows cannot occur in a session that behaves - `loading && done`, a `message` once words are on screen, `done && playing`. `SpeedReadingScreen`'s top-level `when` was an *unordered* `when { state.loading -> ...; state.message != null && state.words.isEmpty() -> ...; else -> ... }`, so which branch won depended on source order rather than on a written rule: inserting a branch above the spinner would silently change what a failing open renders. The row's `rememberSaveable` half was already in place (it landed with RP-120, `2b8a33f`), but nothing would have caught a regression back to `remember`.
+
+**Fix:**
+- Sealed state: a new `sealed interface SpeedPhase` (`Loading`, `Unavailable(message)`, `Ready`) next to `SpeedUiState` in `SpeedViewModel.kt`, derived by a `SpeedUiState.phase` getter that writes the precedence down once - `loading` first (a message raised while the spinner is up must not become an undismissable error), then `message != null && words.isEmpty()`, otherwise ready. `SpeedReadingScreen` now does `when (val phase = state.phase)` over exactly those three branches: exhaustive, no `else`, no re-derived ordering, and `Unavailable` hands the screen its text as a property instead of the screen re-reading `state.message.orEmpty()`.
+- Deliberately *not* folded in: `playing`, `warmup`, `countdown`, `done`, `revealedContext`. They are independent overlays on the ready screen (a countdown can run while paused, warm-up only while playing), so they are axes rather than phases and sealing them would invent states that cannot occur. No field of `SpeedUiState` was added, removed or renamed, so the public contract every other test reads is unchanged.
+- `rememberSaveable` + rotation test: `showComprehensionDialog` and the slider `draft` were already saveable; what was missing is the test. `SpeedChromeRestorationTest` drives the real screen (real Room + fake `DocumentSession` + `ViewModelProvider`) through `StateRestorationTester`, which saves the instance state, disposes the composition and composes it again the way an activity recreation does.
+
+**Test evidence:**
+- `SpeedPhaseTest` - 7 plain JUnit tests over `SpeedUiState` (pure data, no Compose): a fresh state is `Loading`; `loading` wins over a concurrent `message`; a `message` with nothing to play is `Unavailable` and carries the text verbatim; a `message` once words are on screen is `Ready`; words without a message are `Ready`; an empty window with no message is `Ready`, not an error; and the playback chrome never changes the phase.
+- `SpeedChromeRestorationTest` - 2 Robolectric tests: (a) open the comprehension dialog, drag the draft off its default, recreate -> the dialog is still open *and* the half-rated draft is the one that comes back, not the default; (b) cancel the dialog, recreate -> it stays closed. Test (a) asserts the drag actually left the default before it asserts survival, so it cannot pass vacuously.
+
+**Mutation:**
+- M1 - swap the `loading` and `message != null && words.isEmpty()` arms of `SpeedUiState.phase` -> `SpeedPhaseTest` RED, `failures=1`, failing case `loadingWinsOverAConcurrentMessage`. Restored.
+- M2 - `showComprehensionDialog` from `rememberSaveable` back to `remember` -> `SpeedChromeRestorationTest` RED, `failures=1`, failing case `anOpenComprehensionDialog_keepsItsHalfRatedDraftAcrossARotation`. Restored.
+
+**Commands + results:**
+- RED before the type existed: `.\gradlew.bat :feature:speedread:testDebugUnitTest --tests *SpeedPhaseTest*` -> compile `Unresolved reference 'SpeedPhase'` / `'phase'` (the test was written first).
+- GREEN: same command after the sealed type + `phase` landed -> 7/7, exit=0.
+- `SpeedChromeRestorationTest` first three compile rounds failed on API shape - `onAllNodes` and `hasContentDescription` need importing, `SemanticsConfiguration` has `getOrElseNullable` (not `getOrNull`), `TouchInjectionScope` exposes `moveTo(Offset)` with no `durationMillis: Int` overload, and `SemanticsNodeInteraction` has no `size`. Each was checked against the 1.12.1 artifacts with `javap` (`$env:TEMP\opencode\cmpui\classes.jar`, `$env:TEMP\opencode\uittest\classes.jar`) rather than guessed.
+- Full gate `gate.ps1 -LogName rp131a` -> **EXIT=0 ATTEMPT=2** (attempt 1 hit the sibling session's `classes.jar` lock; `--stop` + retry cleared it): `assembleDebug`, `:document:api|reflow|pdf:testDebugUnitTest` + `lintDebug`, `:feature:speedread:testDebugUnitTest` + `lintDebug`, `checkModuleDependencies`. Tests: api 31/0, reflow 101/0, pdf 74/0, speedread 62/0 = 268 tests, 0 failures/errors. Lint: 0 errors in all four modules; the only warnings are the two pre-existing `UseKtx` (`ReflowWebViewHardening.kt:64`, `PdfEngine.kt:903`).
+
+**Known gaps:** `SpeedViewModel.GENERIC_OPEN_FAILURE = "Couldn't open this book."` is the last hardcoded English string inside a ViewModel; RP-132 skipped it deliberately because this file was uncommitted at the time and recorded it as its own known gap, so it is RP-132's remainder and is untouched here. The rotation test covers `rememberSaveable` through `StateRestorationTester`, not full process death (a `SavedStateHandle` round-trip is outside this row's fix column). `SpeedChromeRestorationTest` follows the module's existing `createComposeRule` harness, which carries that API's deprecation warning.
 
 ---
 ## RP-132 - VM hardcoded messages (Dep 047)
