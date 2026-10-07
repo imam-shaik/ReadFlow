@@ -1,0 +1,141 @@
+package com.example.readflow.feature.goals
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import com.example.readflow.model.GoalProgress
+import com.example.readflow.ui.theme.ReadFlowTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * RP-195 (F12.2): the calculation card has to show what the spec lists —
+ * *start date, target date, days since start, pages read since start, days
+ * left (calendar + reading days), pages/day today, ahead/behind* — and, when
+ * the reader is behind, the new daily target **in neutral language**.
+ *
+ * Also the regression it replaces: the old card mapped an enum name through an
+ * `else` branch, so a state with no verdict at all rendered as "On track".
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GoalDetailContentTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun setContent(
+        calendarDaysLeft: Int = 12,
+        readingDaysLeft: Int = 8,
+        dailyTargetPages: Int = 13,
+        progressState: GoalProgress? = GoalProgress.ON_TRACK,
+    ) {
+        compose.setContent {
+            ReadFlowTheme {
+                GoalDetailContent(
+                    bookTitle = "Atomic Habits",
+                    paused = false,
+                    status = "ACTIVE",
+                    startDate = "2026-09-01",
+                    targetDate = "2026-11-30",
+                    daysSince = 30,
+                    pagesSince = 120,
+                    calendarDaysLeft = calendarDaysLeft,
+                    readingDaysLeft = readingDaysLeft,
+                    dailyTargetPages = dailyTargetPages,
+                    dailyMinutes = 26,
+                    progressState = progressState,
+                    totalPages = 352,
+                    currentPage = 120,
+                    onEdit = {},
+                    onPause = {},
+                    onResume = {},
+                    onExtend = {},
+                    onMarkDone = {},
+                )
+            }
+        }
+    }
+
+    /** The card lives in a LazyColumn — reach the row before asserting it. */
+    private fun assertShown(text: String) {
+        compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun assertAbsent(text: String) {
+        assertTrue(compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun calcCard_showsBothDatesAndBothDayBudgets() {
+        setContent()
+
+        assertShown("Start date")
+        assertShown("Target date")
+        assertShown("Days since start")
+        assertShown("30")
+        assertShown("Pages read since start")
+        assertShown("Calendar days left")
+        assertShown("12")
+        assertShown("Reading days left")
+        assertShown("8")
+
+        // D17: the stored yyyy-MM-dd key never reaches the screen — it is
+        // rendered through the module's locale-aware formatter.
+        assertAbsent("2026-11-30")
+        assertAbsent("2026-09-01")
+    }
+
+    @Test
+    fun behindPace_statesThePaceThenTheNeutralDailyTarget() {
+        setContent(progressState = GoalProgress.BEHIND, dailyTargetPages = 13)
+
+        assertShown("Behind pace")
+        assertShown("13 pages/day keeps you on track")
+    }
+
+    @Test
+    fun behindPace_atOnePageASaysPageNotPages() {
+        setContent(progressState = GoalProgress.BEHIND, dailyTargetPages = 1)
+
+        assertShown("1 page/day keeps you on track")
+    }
+
+    @Test
+    fun onTrack_showsNoBehindReframe() {
+        setContent(progressState = GoalProgress.ON_TRACK)
+
+        assertShown("On track")
+        assertAbsent("keeps you on track")
+    }
+
+    /** RP-195: a missing verdict is not a verdict of "On track". */
+    @Test
+    fun noCalculation_claimsWithoutAPace() {
+        setContent(progressState = null)
+
+        assertShown("Pages per day")
+        assertAbsent("On track")
+        assertAbsent("Behind pace")
+        assertAbsent("keeps you on track")
+    }
+
+    /** D17: goal dates are formatted for the locale, never shown as a key. */
+    @Test
+    fun formatGoalDay_isLocaleFormatted_andPassesBadKeysThrough() {
+        assertNotEquals("2026-09-27", formatGoalDay("2026-09-27"))
+        assertNotEquals("", formatGoalDay("2026-09-27"))
+        assertNotEquals("", formatGoalDay("2026-11-30"))
+        // An empty target (no calculation yet) stays empty rather than
+        // throwing in the middle of layout.
+        assertEquals("", formatGoalDay(""))
+    }
+}

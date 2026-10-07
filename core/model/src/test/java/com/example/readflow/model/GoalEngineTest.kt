@@ -365,6 +365,93 @@ class GoalEngineTest {
         assertEquals(40, calc.pagesSinceStart)
     }
 
+    /**
+     * RP-195 (F12.2): the calculation card shows *start date, target date and
+     * days left (calendar + reading days)*. `readingDaysLeft` alone cannot tell
+     * the reader how long the window really is — a weekends-only goal has 8
+     * calendar days left while only 2 of them are reading days — so both the
+     * calendar budget and the date it ends on have to come out of the engine.
+     */
+    @Test
+    fun calculation_reportsCalendarDaysLeftAndTargetDate() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 13,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+        )
+        // "Finish in 7 days" is start-inclusive: Mon → Sun is 7 calendar days.
+        assertEquals(7, calc.calendarDaysLeft)
+        assertEquals("2026-09-27", calc.targetDate)
+    }
+
+    @Test
+    fun calculation_calendarDaysLeft_countsFromTodayOnceTheGoalHasStarted() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase.plusDays(2),
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 13,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+        )
+        // Wed → Sun, both the calendar and the reading-day budgets.
+        assertEquals(5, calc.calendarDaysLeft)
+        assertEquals(5, calc.readingDaysLeft)
+    }
+
+    @Test
+    fun calculation_calendarDaysLeft_dropsATodayThatIsAlreadyMet() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 13,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+            todayTargetMet = true,
+        )
+        // RP-036: a banked day stops consuming budget — calendar follows the
+        // same rule the reading-day count already follows.
+        assertEquals(6, calc.calendarDaysLeft)
+        assertEquals(6, calc.readingDaysLeft)
+    }
+
+    /** RP-195: the card must show the date the goal actually finishes on. */
+    @Test
+    fun calculation_targetDate_isThePauseShiftedFinishLine() {
+        val calc = GoalEngine.calculation(
+            today = mondayBase,
+            startDay = mondayBase,
+            targetDays = 7,
+            targetDate = null,
+            readingDaysMask = GoalEngine.MASK_EVERY_DAY,
+            currentPage = 0,
+            startPage = 0,
+            totalPages = 13,
+            pagesReadSinceStart = 0,
+            minutesPerPage = 2.0,
+            pausedDays = 3,
+        )
+        // RP-042 (ADR-003): a settled pause moves the finish line out day-for-day.
+        assertEquals("2026-09-30", calc.targetDate)
+        assertEquals(10, calc.calendarDaysLeft)
+    }
+
     @Test
     fun calculation_doneWhenNoPagesRemain() {
         val calc = GoalEngine.calculation(

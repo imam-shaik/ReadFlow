@@ -71,8 +71,11 @@
     <string name="goal_missing">This goal no longer exists.</string>
     <string name="goal_paused">Paused</string>
     <string name="goal_status_active">Active</string>
+    <string name="goal_start_date">Start date</string>
+    <string name="goal_target_date">Target date</string>
     <string name="goal_days_since">Days since start</string>
     <string name="goal_pages_since">Pages read since start</string>
+    <string name="goal_calendar_days_left">Calendar days left</string>
     <string name="goal_reading_days_left">Reading days left</string>
     <string name="goal_daily_pages">Pages per day</string>
     <string name="goal_daily_minutes">Minutes per day</string>
@@ -81,6 +84,13 @@
     <string name="goal_state_behind">Behind pace</string>
     <string name="goal_state_done">Finished</string>
     <string name="goal_state_on_track">On track</string>
+    <!-- RP-195 (F12.2): the behind-pace reframe in neutral language - the new
+         daily target, phrased as what keeps the goal on track rather than as a
+         second telling-off under "Behind pace". -->
+    <plurals name="goal_pace_neutral">
+        <item quantity="one">%1$d page/day keeps you on track</item>
+        <item quantity="other">%1$d pages/day keeps you on track</item>
+    </plurals>
     <string name="goal_pause">Pause goal</string>
     <string name="goal_resume">Resume goal</string>
     <string name="goal_extend">Extend by %1$d days</string>

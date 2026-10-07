@@ -147,6 +147,11 @@ class GoalDetailViewModelTest {
         assertEquals(61, calc.pagesSinceStart)
         // 10-day window, 3 days elapsed → 7 reading days left.
         assertEquals(7, calc.readingDaysLeft)
+        // RP-195: the card also needs the calendar half of that window and the
+        // date it now ends on — start is today−3, so the inclusive 10-day
+        // window closes 6 days out from today.
+        assertEquals(7, calc.calendarDaysLeft)
+        assertEquals(GoalEngine.dayKey(GoalEngine.today().plusDays(6)), calc.targetDate)
         // 291 pages over 7 reading days → ceil = 42/day.
         assertEquals(42, calc.dailyTargetPages)
         // Reader at 61 of the planned 4×42 → behind pace (threshold 0).

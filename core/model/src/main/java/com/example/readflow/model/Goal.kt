@@ -43,6 +43,24 @@ data class Goal(
 
 data class GoalCalculation(
     val readingDaysLeft: Int,
+    /**
+     * RP-195 (F12.2): calendar days still inside the window — the counterpart
+     * to [readingDaysLeft], which only counts dates whose weekday is selected.
+     * A weekends-only goal can be at "2 reading days left" while 8 calendar
+     * days remain, and the card has to be able to say both. Counted from
+     * today once the goal has started, and a today whose share is already met
+     * stops consuming it (RP-036), exactly like the reading-day count.
+     */
+    val calendarDaysLeft: Int,
+    /**
+     * RP-195 (F12.2): the date this goal now finishes on, `yyyy-MM-dd` —
+     * the stored [Goal.targetDate] when there is one, otherwise the day
+     * `startDate + targetDays` lands on, shifted out by settled pauses
+     * (RP-042 / ADR-003). Non-null because a date-target goal and a
+     * days-target goal both end on a concrete day; the card shows it next to
+     * [daysSinceStart] so the window reads as dates, not only as counts.
+     */
+    val targetDate: String,
     val daysSinceStart: Int,
     val pagesSinceStart: Int,
     val remainingPages: Int,

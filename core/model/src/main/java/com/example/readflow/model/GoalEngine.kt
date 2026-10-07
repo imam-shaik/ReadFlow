@@ -250,6 +250,10 @@ object GoalEngine {
      * [pace] — settled pauses shift the finish line out day-for-day and leave
      * the elapsed plan, an active pause freezes the plan horizon at
      * `pausedOn − 1`.
+     *
+     * RP-195: also reports the two things the calculation card shows but the
+     * reading-day count cannot carry — [GoalCalculation.calendarDaysLeft] and
+     * [GoalCalculation.targetDate] (the pause-shifted finish line).
      */
     fun calculation(
         today: LocalDate,
@@ -320,6 +324,15 @@ object GoalEngine {
 
         val daysSinceStart = ChronoUnit.DAYS.between(startDay, today).toInt().coerceAtLeast(0)
 
+        // RP-195 (F12.2): the calendar half of "days left (calendar + reading
+        // days)". Direct arithmetic, not the walk below — the walk is bounded
+        // by MAX_CALENDAR_SCAN_DAYS only because it inspects each date, and a
+        // date span is O(1). It shares [budgetFromDay] with the reading-day
+        // count so a banked today leaves both budgets at once.
+        val calendarDaysLeft =
+            (ChronoUnit.DAYS.between(budgetFromDay, effectiveTargetDate).toInt() + 1)
+                .coerceAtLeast(0)
+
         // Linear plan over selected days since start vs pages actually read.
         // RP-042 (ADR-003): an active pause freezes the horizon at `pausedOn − 1`
         // (the same rule as pace), and settled paused days leave the budget
@@ -343,6 +356,8 @@ object GoalEngine {
 
         return GoalCalculation(
             readingDaysLeft = readingDaysLeft,
+            calendarDaysLeft = calendarDaysLeft,
+            targetDate = dayKey(effectiveTargetDate),
             daysSinceStart = daysSinceStart,
             pagesSinceStart = pagesReadSinceStart,
             remainingPages = remainingPages,

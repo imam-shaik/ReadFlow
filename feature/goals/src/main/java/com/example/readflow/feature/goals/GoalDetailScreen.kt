@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,13 +42,33 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.feature.goals.R as GoalsR
+import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.GoalProgress
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** Named constant (rule 13): one Extend +7 days step per action. */
 private const val EXTEND_DAYS_STEP = 7
 
 /**
- * F12.2 goal detail: calculation card (days since, pages since, days left,
- * pages/day, minutes/day, ahead/behind) + the lifecycle actions and the
+ * RP-195 (D17): goal days are stored `yyyy-MM-dd`, and D17 requires
+ * locale-aware date formatting. The same `ofLocalizedDate(FormatStyle.MEDIUM)`
+ * contract `LibraryScreen` and `AnnotationsScreen` already use — one formatter,
+ * never a hardcoded pattern, so a non-English locale gets its own order.
+ */
+private val GOAL_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+
+/**
+ * ISO day key → the string the calc card shows; an unparsable key is passed
+ * through untouched rather than rendering an empty cell or throwing mid-layout.
+ */
+internal fun formatGoalDay(iso: String): String =
+    runCatching { GOAL_DAY_FORMATTER.format(GoalEngine.parseDay(iso)) }.getOrDefault(iso)
+
+/**
+ * F12.2 goal detail: calculation card (start/target dates, days since, pages
+ * since, calendar + reading days left, pages/day, minutes/day, ahead/behind
+ * with the neutral behind-pace reframe) + the lifecycle actions and the
  * completion summary sheet (B.4).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,12 +131,15 @@ fun GoalDetailScreen(
                     bookTitle = state.bookTitle,
                     paused = goal.pausedAt != null,
                     status = goal.status.name,
+                    startDate = goal.startDate,
+                    targetDate = calc?.targetDate.orEmpty(),
                     daysSince = calc?.daysSinceStart ?: 0,
                     pagesSince = calc?.pagesSinceStart ?: 0,
+                    calendarDaysLeft = calc?.calendarDaysLeft ?: 0,
                     readingDaysLeft = calc?.readingDaysLeft ?: 0,
                     dailyTargetPages = calc?.dailyTargetPages ?: 0,
                     dailyMinutes = calc?.dailyMinutes,
-                    progressState = calc?.progressState?.name ?: "",
+                    progressState = calc?.progressState,
                     totalPages = state.totalPages,
                     currentPage = state.currentPage,
                     onEdit = { showEdit = true },
@@ -173,17 +197,20 @@ fun GoalDetailScreen(
 }
 
 @Composable
-private fun GoalDetailContent(
+internal fun GoalDetailContent(
     modifier: Modifier = Modifier,
     bookTitle: String,
     paused: Boolean,
     status: String,
+    startDate: String,
+    targetDate: String,
     daysSince: Int,
     pagesSince: Int,
+    calendarDaysLeft: Int,
     readingDaysLeft: Int,
     dailyTargetPages: Int,
     dailyMinutes: Int?,
-    progressState: String,
+    progressState: GoalProgress?,
     totalPages: Int,
     currentPage: Int,
     onEdit: () -> Unit,
@@ -233,8 +260,16 @@ private fun GoalDetailContent(
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // RP-195 (F12.2): the window reads as dates first, so the
+                    // counts below have something to be counted between.
+                    DetailRow(stringResource(GoalsR.string.goal_start_date), formatGoalDay(startDate))
+                    DetailRow(stringResource(GoalsR.string.goal_target_date), formatGoalDay(targetDate))
                     DetailRow(stringResource(GoalsR.string.goal_days_since), daysSince.toString())
                     DetailRow(stringResource(GoalsR.string.goal_pages_since), pagesSince.toString())
+                    DetailRow(
+                        stringResource(GoalsR.string.goal_calendar_days_left),
+                        calendarDaysLeft.toString(),
+                    )
                     DetailRow(stringResource(GoalsR.string.goal_reading_days_left), readingDaysLeft.toString())
                     DetailRow(stringResource(GoalsR.string.goal_daily_pages), dailyTargetPages.toString())
                     DetailRow(
@@ -243,20 +278,43 @@ private fun GoalDetailContent(
                         dailyMinutes?.toString()
                             ?: stringResource(GoalsR.string.goal_daily_minutes_unknown),
                     )
-                    Text(
-                        text = when (progressState) {
-                            "AHEAD" -> stringResource(GoalsR.string.goal_state_ahead)
-                            "BEHIND" -> stringResource(GoalsR.string.goal_state_behind)
-                            "DONE" -> stringResource(GoalsR.string.goal_state_done)
-                            else -> stringResource(GoalsR.string.goal_state_on_track)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (progressState == "BEHIND") {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
+                    // RP-195: one exhaustive mapping instead of a `when` over
+                    // enum names with an `else` that silently turned "no
+                    // calculation yet" into "On track". A null verdict shows
+                    // nothing — the card claims a pace only when the engine
+                    // produced one.
+                    val paceText: String? = when (progressState) {
+                        GoalProgress.AHEAD -> stringResource(GoalsR.string.goal_state_ahead)
+                        GoalProgress.BEHIND -> stringResource(GoalsR.string.goal_state_behind)
+                        GoalProgress.DONE -> stringResource(GoalsR.string.goal_state_done)
+                        GoalProgress.ON_TRACK -> stringResource(GoalsR.string.goal_state_on_track)
+                        null -> null
+                    }
+                    if (paceText != null) {
+                        Text(
+                            text = paceText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (progressState == GoalProgress.BEHIND) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                        if (progressState == GoalProgress.BEHIND) {
+                            // F12.2: "when behind, show the new daily target in
+                            // neutral language" — the reframe, not a second
+                            // telling-off under "Behind pace".
+                            Text(
+                                text = pluralStringResource(
+                                    GoalsR.plurals.goal_pace_neutral,
+                                    dailyTargetPages,
+                                    dailyTargetPages,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -416,12 +474,15 @@ private fun GoalDetailContentPreview() {
             bookTitle = "The Pragmatic Programmer",
             paused = false,
             status = "ACTIVE",
+            startDate = "2026-09-27",
+            targetDate = "2026-11-12",
             daysSince = 4,
             pagesSince = 61,
+            calendarDaysLeft = 46,
             readingDaysLeft = 6,
             dailyTargetPages = 15,
             dailyMinutes = 30,
-            progressState = "AHEAD",
+            progressState = GoalProgress.AHEAD,
             totalPages = 352,
             currentPage = 61,
             onEdit = {},
@@ -441,12 +502,15 @@ private fun GoalDetailContentPausedPreview() {
             bookTitle = "A Book With A Rather Long Title That Wraps",
             paused = true,
             status = "PAUSED",
+            startDate = "2026-09-27",
+            targetDate = "2026-10-31",
             daysSince = 9,
             pagesSince = 40,
+            calendarDaysLeft = 24,
             readingDaysLeft = 3,
             dailyTargetPages = 22,
             dailyMinutes = 44,
-            progressState = "BEHIND",
+            progressState = GoalProgress.BEHIND,
             totalPages = 352,
             currentPage = 101,
             onEdit = {},
