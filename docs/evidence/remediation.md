@@ -6071,6 +6071,86 @@ ellipsis polish rides along in this commit). `feature/reader/build.gradle.kts`
 still carries my uncommitted preview/tooling dependencies unblocking the other
 session's `SelectionToolbar` `@Preview` — theirs to commit.
 
+### RP-195 — calc card missing dates, calendar days and the neutral behind-pace copy — DONE 2026-10-07
+
+**Finding.** F12.2 says the card shows "*start date, target date, days since
+you started, pages read since start, days left (calendar + reading days),
+pages/day today, ahead/behind*" and, when behind, "*the new daily target in
+neutral language*". The shipped card had none of the date or calendar-day
+half: no dates at all, only `readingDaysLeft` (so a weekends-only goal could
+read "2 reading days left" while 8 calendar days remained), and no neutral
+sentence — `goal_state_behind` ("Behind pace") in `colorScheme.error` was all a
+behind reader got. The pace line also ran an enum *name* through
+`when (progressState) { … else -> goal_state_on_track }`, so `calc == null`
+was rendered to the reader as a confident "On track".
+
+**Fix.**
+- Pure layer (`core/model`): `GoalCalculation` gains `calendarDaysLeft` and
+  `targetDate`. `GoalEngine.calculation` derives both from inputs it already
+  had — `calendarDaysLeft = DAYS.between(budgetFromDay, effectiveTargetDate) + 1`
+  coerced to ≥ 0, by direct date arithmetic rather than the bounded
+  `MAX_CALENDAR_SCAN_DAYS` walk (that bound exists only because the walk
+  inspects each date), and it shares `budgetFromDay` with the reading-day
+  count so a banked today leaves both budgets at once (RP-036).
+  `targetDate = dayKey(effectiveTargetDate)` — the stored finish-by date or
+  `startDate + targetDays`, shifted out by settled pauses (RP-042 / ADR-003).
+- UI (`feature/goals`): rows now follow F12.2's order — start date, target
+  date, days since start, pages since start, calendar days left, reading days
+  left, pages/day, minutes/day — and both dates go through `formatGoalDay`,
+  `DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)` (D17: the same
+  formatter `LibraryScreen` and `AnnotationsScreen` already use; never a
+  hardcoded pattern, and the raw `yyyy-MM-dd` key never reaches the screen).
+- The pace line became one exhaustive `when (progressState: GoalProgress?)`
+  with four branches plus `null -> null` and no `else`. A missing verdict
+  renders nothing instead of claiming "On track".
+- Neutral copy: under a BEHIND verdict the card adds `goal_pace_neutral`
+  (a `<plurals>`, so it reads "1 page/day keeps you on track" at one) in
+  `colorScheme.tertiary` — a reframe of the new daily target rather than a
+  second telling-off under "Behind pace".
+- `GoalDetailContent` is `internal` now, matching the `StatsContent`
+  precedent, so the card renders Hilt-free in a Compose test.
+
+**Test evidence.** Red first: 4 new `GoalEngineTest` cases failed to compile
+(`Unresolved reference 'calendarDaysLeft'` / `'targetDate'`) before
+`Goal.kt`/`GoalEngine.kt` existed. `GoalDetailViewModelTest.
+calculation_isExposedForGoalAndBook` extended with the two new fields (start is
+today−3 over an inclusive 10-day window → both budgets 7; finish day = today+6).
+New `GoalDetailContentTest` (6 cases, Robolectric + `createComposeRule`):
+both dates and both budgets shown with the ISO keys asserted *absent* (D17);
+BEHIND shows the pace line and then the neutral sentence; singular grammar at
+1 page/day; ON_TRACK shows no reframe; `null` claims no pace at all; and
+`formatGoalDay` is locale-formatted while passing a bad key through.
+
+**Mutation.**
+- M1 — `calendarDaysLeft = 0` in `GoalEngine.calculation` → `GoalEngineTest`
+  **4 failures** (exactly the new cases; not one pre-existing test noticed).
+  Restored.
+- M2 — the neutral-line guard changed `BEHIND` → `AHEAD` →
+  `GoalDetailContentTest` **2 failures** (`behindPace_statesThePaceThenTheNeutralDailyTarget`,
+  `behindPace_atOnePageASaysPageNotPages`). Restored.
+- M3 — `null -> null` changed to `null -> …goal_state_on_track` →
+  **1 failure** (`noCalculation_claimsWithoutAPace`). Restored.
+
+**Commands + results.** `gate.ps1 -LogName rp195a` → **EXIT=0 ATTEMPT=1**:
+`assembleDebug`, `:core:model:testDebugUnitTest` + `lintDebug`,
+`:feature:goals:testDebugUnitTest` + `lintDebug`, `checkModuleDependencies`.
+Tests: `core:model` **278/0**, `feature:goals` **14/0** (6 content + 6 VM + 2
+stats). Lint: `core:model` "No issues found"; `feature:goals` 0 errors / 2
+warnings — both pre-existing `PluralsCandidate` (`goals_progress_format`,
+`goal_extend`), nothing introduced. Commit `5528d60`.
+
+**Known gaps / deviations.** Dates are displayed but not editable — RP-196 owns
+the editable start date. The neutral line is BEHIND-only, as the spec words it;
+AHEAD/ON_TRACK keep the single state line. `status` is still compared as a
+`String` (`"DONE"`/`"ACTIVE"`/`"PAUSED"`) and `GoalDetailUiState` is still a
+data class with `missing` / `goal == null` branches — both are RP-204's sealed
+state scope and were deliberately left alone. The screen shows a spinner while
+`goal == null`, so the new `null` pace branch is defensive rather than a state
+a reader can reach today. Housekeeping note: the first attempt at this row's
+commit accidentally swept in five files the concurrent session had staged; it
+was undone with `git reset --soft` and recommitted by pathspec as `5528d60`,
+restoring their index entries unchanged.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make
