@@ -7,6 +7,7 @@ import com.example.readflow.model.IndexState
 import com.example.readflow.model.ReadingLocation
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,6 +71,10 @@ class DocumentBookIndexer @Inject constructor(
                     )
                     true
                 }
+            }.onFailure { e ->
+                // RP-211: a cancelled pass must abort, not book a FAILED row —
+                // `runCatching` catches the CancellationException too.
+                if (e is CancellationException) throw e
             }.getOrDefault(false)
             if (ok) {
                 indexed++
@@ -93,6 +98,11 @@ class DocumentBookIndexer @Inject constructor(
     private suspend fun generateCovers() {
         bookRepository.coverlessBooks().forEach { book ->
             runCatching { coverGenerator.generateIfMissing(book) }
+                .onFailure { e ->
+                    // RP-211: same rule as the index loop — never swallow
+                    // cancellation; every other failure stays cosmetic.
+                    if (e is CancellationException) throw e
+                }
         }
     }
 
@@ -106,26 +116,38 @@ class DocumentBookIndexer @Inject constructor(
         /**
          * Fraction of the document covered by the sampled window: PDF by pages,
          * reflow by the progression carried in the walk's end location.
+         *
+         * RP-211: the fraction is clamped to `[MIN_COVERAGE, MAX_COVERAGE]` —
+         * a walk that did not move reports *nothing* (so the estimate falls
+         * back to the default words-per-page) instead of a floor of 1% that
+         * would multiply the word count by 100, and a window that runs past
+         * the last page can never report more than the whole document.
          */
         fun fractionCovered(start: ReadingLocation, next: ReadingLocation?, totalPages: Int?): Double {
-            val end = next ?: return 1.0 // walk reached the document end
+            val end = next ?: return MAX_COVERAGE // walk reached the document end
             return when {
                 start is ReadingLocation.Pdf && end is ReadingLocation.Pdf -> {
-                    val pages = totalPages?.takeIf { it > 0 } ?: return 0.0
+                    val pages = totalPages?.takeIf { it > 0 } ?: return MIN_COVERAGE
                     ((end.page - start.page).coerceAtLeast(1)).toDouble() / pages
                 }
                 start is ReadingLocation.Reflow && end is ReadingLocation.Reflow ->
-                    (end.totalProgression - start.totalProgression).toDouble().coerceIn(0.01, 1.0)
-                else -> 0.0
-            }
+                    (end.totalProgression - start.totalProgression).toDouble()
+                else -> MIN_COVERAGE
+            }.coerceIn(MIN_COVERAGE, MAX_COVERAGE)
         }
 
         /** Scaled estimate; null unless the coverage is measurable. */
         fun estimateTotalWords(sampledWords: Int, coveredFraction: Double): Int? =
-            if (coveredFraction > 0.0) {
+            if (coveredFraction > MIN_COVERAGE) {
                 (sampledWords / coveredFraction).toInt().coerceAtLeast(0)
             } else {
                 null
             }
+
+        /** RP-211: a document covered from a point onward reports nothing. */
+        const val MIN_COVERAGE = 0.0
+
+        /** RP-211: a window can never cover more than the whole document. */
+        const val MAX_COVERAGE = 1.0
     }
 }
