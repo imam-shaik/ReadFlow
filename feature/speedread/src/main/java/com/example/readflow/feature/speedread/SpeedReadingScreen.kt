@@ -252,8 +252,8 @@ fun SpeedReadingScreen(
             )
         },
     ) { padding ->
-        when {
-            state.loading -> Box(
+        when (val phase = state.phase) {
+            SpeedPhase.Loading -> Box(
                 Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -262,16 +262,16 @@ fun SpeedReadingScreen(
                 CircularProgressIndicator()
             }
 
-            state.message != null && state.words.isEmpty() -> EmptyState(
+            is SpeedPhase.Unavailable -> EmptyState(
                 title = stringResource(SpeedR.string.speed_title),
-                description = state.message.orEmpty(),
+                description = phase.message,
                 icon = Icons.Default.PlayArrow,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
             )
 
-            else -> {
+            SpeedPhase.Ready -> {
                 // RP-122 (F11 appearance): the reading page takes the
                 // reader's own theme - the same pairs the reader paints its
                 // page with - and the whole content area is re-tinted from

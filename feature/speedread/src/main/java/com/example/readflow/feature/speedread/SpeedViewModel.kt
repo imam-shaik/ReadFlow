@@ -74,6 +74,38 @@ private fun SettingsRepository.AppSettings.toSpeedAppearance() = SpeedAppearance
     chunkWidthPercent = speedChunkWidthPercent,
 )
 
+/**
+ * RP-131 (F11): the one thing the speed screen renders.
+ *
+ * [SpeedUiState] carries five booleans and a nullable message, and several of
+ * the combinations they allow cannot happen in a session that behaves
+ * (`loading && done`, a `message` once words are on screen, `done && playing`).
+ * The screen used to pick between them with an order-dependent `when`, so which
+ * branch won depended on where a future reader happened to insert it. This
+ * sealed set is where that choice is made once, in [SpeedUiState.phase], and
+ * the screen's top-level `when` is exhaustive over it.
+ *
+ * The playback chrome — [SpeedUiState.playing], [SpeedUiState.warmup],
+ * [SpeedUiState.countdown], [SpeedUiState.done] — deliberately stays out: they
+ * are independent overlays *on* the ready screen (a countdown can run while
+ * paused, warm-up only while playing), so they are axes rather than phases and
+ * folding them in would invent states that cannot occur.
+ */
+sealed interface SpeedPhase {
+    /** Text has not resolved yet: the spinner, whatever else is known. */
+    data object Loading : SpeedPhase
+
+    /**
+     * Nothing to play and [message] is what the reader is told — an open that
+     * failed or a book with no readable text. Only reachable with no words on
+     * screen, so it can never cover text the reader could have used.
+     */
+    data class Unavailable(val message: String) : SpeedPhase
+
+    /** Words are on screen; the playback chrome drives what happens next. */
+    data object Ready : SpeedPhase
+}
+
 data class SpeedUiState(
     val loading: Boolean = true,
     val words: List<String> = emptyList(),
@@ -122,6 +154,20 @@ data class SpeedUiState(
      */
     val appearance: SpeedAppearance = SpeedAppearance(),
 ) {
+    /**
+     * RP-131: which single screen this state is, and the precedence that
+     * decides it — `loading` first (a message raised while the spinner is up
+     * must not become an error the reader cannot dismiss), then a message with
+     * nothing to play, otherwise ready. The screen reads this instead of
+     * re-deriving the same order from the raw booleans.
+     */
+    val phase: SpeedPhase
+        get() = when {
+            loading -> SpeedPhase.Loading
+            message != null && words.isEmpty() -> SpeedPhase.Unavailable(message)
+            else -> SpeedPhase.Ready
+        }
+
     val currentWord: String get() = words.getOrNull(index).orEmpty()
     val fraction: Float
         get() = if (words.isEmpty()) 0f else (index + 1f) / words.size
