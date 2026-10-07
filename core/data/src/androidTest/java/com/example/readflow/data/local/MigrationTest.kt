@@ -11,9 +11,10 @@ import org.junit.Test
 
 /**
  * WS-5.2 migration harness (instrumented — device/emulator or CI). Every step
- * (1→2, 2→3, 3→4) plus the full 1→4 chain is exercised against the exported
- * schema JSONs; [MigrationTestHelper.runMigrationsAndValidate] checks the
- * migrated DDL exactly, and each case asserts the data-side defaults the
+ * with data-side assertions (1→2, 2→3, 3→4, 5→6) plus the full 1→4 chain is
+ * exercised against the exported schema JSONs;
+ * [MigrationTestHelper.runMigrationsAndValidate] checks the migrated DDL
+ * exactly, and each case asserts the data-side defaults the
  * `ALTER TABLE ... DEFAULT` clauses hand to pre-existing rows.
  */
 class MigrationTest {
@@ -109,6 +110,39 @@ class MigrationTest {
             assertEquals(5, c.getInt(1))
             assertTrue("deletedAt defaults to NULL (live book)", c.isNull(2))
             assertEquals("purgeNotes defaults to true", 1, c.getInt(3))
+        }
+    }
+
+    @Test
+    fun migrate5To6_keepsGoalRows_andAddsTheSnapshotAsNull() = runTest {
+        val dbName = "migration-test-5-6.db"
+        freshDatabase(dbName, 5).use { v5 ->
+            v5.execSQL(
+                """
+                INSERT INTO goals (
+                    id, bookId, startDate, targetDate, targetDays, readingDaysMask,
+                    startPage, minutesPerDay, status, createdAt, pausedAt, pausedDays
+                ) VALUES (
+                    'g1', 'b1', '2026-01-01', NULL, 10, 127,
+                    0, 30, 'DONE', 1000, NULL, 2
+                )
+                """.trimIndent(),
+            )
+        }
+        val v6 = helper.runMigrationsAndValidate(dbName, 6, true, ReadFlowDatabase.MIGRATION_5_6)
+        v6.query(
+            "SELECT status, pausedDays, completedDaysTaken, completedPagesRead, completedPausedDays " +
+                "FROM goals WHERE id = 'g1'",
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("DONE", c.getString(0))
+            assertEquals("pausedDays survives", 2, c.getInt(1))
+            assertTrue(
+                "no snapshot is invented for a goal that closed before this build (RP-197)",
+                c.isNull(2),
+            )
+            assertTrue(c.isNull(3))
+            assertTrue(c.isNull(4))
         }
     }
 

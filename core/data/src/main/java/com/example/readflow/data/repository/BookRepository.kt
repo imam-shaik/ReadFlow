@@ -45,6 +45,13 @@ class BookRepository @Inject constructor(
     private val collectionDao: CollectionDao,
     private val database: ReadFlowDatabase,
     private val fileStore: FileStore,
+    /**
+     * RP-197 (F12.2): finishing a book completes its goals. Nullable so a
+     * hand-built repository in a test that has no goals in scope need not
+     * build a goal stack it never touches — Dagger always supplies the real
+     * one, and the finish-flow tests pass theirs explicitly.
+     */
+    private val goalRepository: GoalRepository? = null,
 ) {
     fun observeLibrary(): Flow<List<Book>> =
         combine(bookDao.observeAll(), positionDao.observeProgress()) { books, positions ->
@@ -101,8 +108,19 @@ class BookRepository @Inject constructor(
      * only ever upgrades to COMPLETED, so a manual COMPLETED sticks; a manual
      * reset to NOT_STARTED yields to real progress the next time a completed
      * position is persisted.
+     *
+     * RP-197 (F12.2): marking the book finished is finishing the book, so it
+     * closes the book's goals exactly like reaching the last page does — but
+     * only on the way in. Marking it unread never re-opens a goal: closed
+     * goals are closed forever (F12.2).
      */
-    suspend fun setStatus(id: String, status: BookStatus) = bookDao.updateStatus(id, status.name)
+    suspend fun setStatus(id: String, status: BookStatus) {
+        val wasCompleted = bookDao.getById(id)?.let { Mappers.statusOf(it.status) } == BookStatus.COMPLETED
+        bookDao.updateStatus(id, status.name)
+        if (status == BookStatus.COMPLETED && !wasCompleted) {
+            goalRepository?.completeGoalsForBook(id)
+        }
+    }
 
     suspend fun updateIndex(id: String, totalPages: Int?, totalWords: Int?, state: String) =
         bookDao.updateIndex(id, totalPages, totalWords, state)
@@ -284,6 +302,10 @@ class BookRepository @Inject constructor(
             ProgressMath.isCompleted(currentPage = currentPage, totalPages = total, fraction = fraction)
         ) {
             bookDao.updateStatus(bookId, BookStatus.COMPLETED.name)
+            // RP-197 (F12.2): "finishing the book completes the goal" — the
+            // snapshot is taken from the position written just above, so it
+            // records the page the book actually finished on.
+            goalRepository?.completeGoalsForBook(bookId, now)
         }
     }
 

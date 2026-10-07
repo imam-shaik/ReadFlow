@@ -10,10 +10,10 @@ import com.example.readflow.data.repository.SessionRecorder
 import com.example.readflow.model.Goal
 import com.example.readflow.model.GoalCalculation
 import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.GoalEngine.CompletedGoalSummary
 import com.example.readflow.model.ReadingPace
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -38,19 +38,14 @@ data class GoalDetailUiState(
      */
     val targetDays: Int = 0,
     val minutesPerPage: Double = 0.0,
-    /** Settled summary captured the moment the goal is marked done (B.4). */
+    /**
+     * RP-197 / B.4: the completion sheet's snapshot, read straight off the goal
+     * row. The repository captures it in the transaction that closes the goal —
+     * so a goal the *book* finished while the reader was open shows the same
+     * sheet when the goal is next opened, and it survives process death.
+     */
     val completedSummary: CompletedGoalSummary? = null,
     val missing: Boolean = false,
-)
-
-/**
- * B.4: snapshot shown on the completion sheet. Captured in the same call that
- * flips the status, so the numbers can never drift from the done transition.
- */
-data class CompletedGoalSummary(
-    val daysTaken: Int,
-    val pagesRead: Int,
-    val pausedDays: Int,
 )
 
 @HiltViewModel
@@ -63,17 +58,16 @@ class GoalDetailViewModel @Inject constructor(
 
     private val goalId: String = checkNotNull(savedStateHandle[ARG_GOAL_ID])
 
-    private val summary = MutableStateFlow<CompletedGoalSummary?>(null)
-
     val uiState: StateFlow<GoalDetailUiState> = combine(
         goalRepository.observeAll(),
         bookRepository.observeLibrary(),
         dailyStatDao.observeRecent(HISTORY_DAYS),
-        summary,
-    ) { goals, books, history, completedSummary ->
+    ) { goals, books, history ->
         val goal = goals.firstOrNull { it.id == goalId }
         if (goal == null) {
-            return@combine GoalDetailUiState(missing = true, completedSummary = completedSummary)
+            // A goal that is gone has no snapshot to replay — there would be no
+            // row left to clear it against (RP-197 / B.4).
+            return@combine GoalDetailUiState(missing = true)
         }
         val book = books.firstOrNull { it.id == goal.bookId }
         // RP-031: this goal's own minutes set the qualifying bar (min(goal, 5)).
@@ -127,7 +121,7 @@ class GoalDetailViewModel @Inject constructor(
             calculation = calculation,
             targetDays = effectiveDays,
             minutesPerPage = minutesPerPage,
-            completedSummary = completedSummary,
+            completedSummary = goal.completedSummary,
             missing = false,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_TIMEOUT_MS), GoalDetailUiState())
@@ -143,24 +137,19 @@ class GoalDetailViewModel @Inject constructor(
         runCatching { goalRepository.extend(goalId, days) }
     }
 
+    /**
+     * F12.2: close the goal. The completion sheet's numbers are snapshotted by
+     * the repository in the same transaction (RP-197 / B.4) and read back off
+     * the goal row, so this only has to ask for the close — a book that
+     * finished under the reader takes the identical repository path.
+     */
     fun markDone() = viewModelScope.launch {
-        val goal = goalRepository.get(goalId) ?: return@launch
-        // Read from the repositories (not the UI state) so the summary is
-        // correct even when no collector has warmed the state flow yet.
-        val book = bookRepository.get(goal.bookId)
-        summary.value = CompletedGoalSummary(
-            daysTaken = GoalEngine.targetDaysBetween(
-                GoalEngine.parseDay(goal.startDate),
-                GoalEngine.today(),
-            ),
-            pagesRead = GoalEngine.deltaPages(book?.progress?.currentPage ?: 0, goal.startPage),
-            pausedDays = goal.pausedDays,
-        )
         goalRepository.markDone(goalId)
     }
 
+    /** B.4: the sheet is shown once — dismissing clears the stored snapshot. */
     fun dismissSummary() {
-        summary.value = null
+        viewModelScope.launch { goalRepository.clearCompletedSummary(goalId) }
     }
 
     /**

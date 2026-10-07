@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.readflow.data.local.GoalDao
 import com.example.readflow.data.local.GoalEntity
 import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.local.ReadingPositionDao
 import com.example.readflow.data.local.ReminderDao
 import com.example.readflow.data.local.ReminderEntity
 import com.example.readflow.model.Goal
@@ -54,6 +55,8 @@ class GoalRepository @Inject constructor(
     private val reminderDao: ReminderDao,
     private val scheduler: GoalReminderScheduler,
     private val database: ReadFlowDatabase,
+    /** RP-197: closing a goal snapshots the reading position it closed on. */
+    private val positionDao: ReadingPositionDao,
 ) {
     fun observeAll(): Flow<List<Goal>> = goalDao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -93,15 +96,79 @@ class GoalRepository @Inject constructor(
      * reminders are unscheduled and disabled so nothing fires for it again.
      * RP-020: both writes commit together; scheduler side effects run only
      * after the commit (a failed reminder write rolls the close back entirely).
+     *
+     * RP-197 / B.4: the close also snapshots the completion sheet
+     * ([GoalEngine.completionSummary]) from repository state — the stored
+     * position and the transition's clock — inside the same transaction, so the
+     * figures can never drift from the done transition. Re-closing an already
+     * done goal is a no-op: the first snapshot is the one that is shown.
      */
     suspend fun markDone(id: String, now: Long = System.currentTimeMillis()) {
         val goal = goalDao.getById(id) ?: return
+        if (goal.status == GoalStatus.DONE.name) return
         val reminders = remindersFor(id)
+        val summary = GoalEngine.completionSummary(
+            startDay = GoalEngine.parseDay(goal.startDate),
+            doneOn = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate(),
+            startPage = goal.startPage,
+            currentPage = positionDao.get(goal.bookId)?.currentPage ?: 0,
+            pausedDays = goal.pausedDays,
+        )
         database.withTransaction {
-            goalDao.upsert(goal.copy(status = GoalStatus.DONE.name, pausedAt = null))
+            goalDao.upsert(
+                goal.copy(
+                    status = GoalStatus.DONE.name,
+                    pausedAt = null,
+                    completedDaysTaken = summary.daysTaken,
+                    completedPagesRead = summary.pagesRead,
+                    completedPausedDays = summary.pausedDays,
+                ),
+            )
             reminders.forEach { reminder -> reminderDao.upsert(reminder.copy(enabled = false)) }
         }
         reminders.forEach { scheduler.cancel(it.id) }
+    }
+
+    /**
+     * RP-197 (F12.2): "finishing the book completes the goal" — every goal on
+     * [bookId] that is still open is closed with exactly the snapshot a manual
+     * mark-done would have taken. ACTIVE and PAUSED both close (a paused goal
+     * whose book is finished has nothing left to pace); DONE and CANCELLED are
+     * already closed forever and are left untouched.
+     *
+     * [now] is the book's completion clock so the day count reflects when the
+     * book finished, not when this coroutine happens to run.
+     */
+    suspend fun completeGoalsForBook(bookId: String, now: Long = System.currentTimeMillis()) {
+        goalDao.forBookOnce(bookId)
+            .filter { it.isLive() }
+            .forEach { entity -> markDone(entity.id, now) }
+    }
+
+    /**
+     * RP-197 (B.4): dismissing the completion sheet clears the snapshot, so the
+     * goal reopens as a plain DONE goal instead of replaying the celebration.
+     */
+    suspend fun clearCompletedSummary(id: String) {
+        goalDao.clearCompletedSummary(id)
+    }
+
+    /** RP-208: typed status read instead of comparing the stored name — an
+     *  unparsable row reads as still live, matching [toDomain]'s default. */
+    private fun statusOf(entity: GoalEntity): GoalStatus = runCatching {
+        GoalStatus.valueOf(entity.status)
+    }.getOrDefault(GoalStatus.ACTIVE)
+
+    /** Only ACTIVE and PAUSED goals are open; DONE and CANCELLED are closed
+     *  forever (F12.2) and are never re-closed. */
+    private fun GoalEntity.isLive(): Boolean = when (statusOf(this)) {
+        GoalStatus.ACTIVE,
+        GoalStatus.PAUSED,
+        -> true
+
+        GoalStatus.DONE,
+        GoalStatus.CANCELLED,
+        -> false
     }
 
     /**
@@ -266,5 +333,18 @@ class GoalRepository @Inject constructor(
         createdAt = createdAt,
         pausedAt = pausedAt,
         pausedDays = pausedDays,
+        // RP-197 / B.4: all three columns are written together, so anything
+        // less than the full set reads as "no sheet" rather than inventing 0s.
+        completedSummary = if (
+            completedDaysTaken != null && completedPagesRead != null && completedPausedDays != null
+        ) {
+            GoalEngine.CompletedGoalSummary(
+                daysTaken = completedDaysTaken,
+                pagesRead = completedPagesRead,
+                pausedDays = completedPausedDays,
+            )
+        } else {
+            null
+        },
     )
 }

@@ -7,6 +7,7 @@ import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.BookRepository
 import com.example.readflow.data.repository.GoalReminderScheduler
 import com.example.readflow.data.repository.GoalRepository
+import com.example.readflow.model.BookStatus
 import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.GoalStatus
 import com.example.readflow.model.IndexState
@@ -41,6 +42,7 @@ class GoalDetailViewModelTest {
 
     private lateinit var db: ReadFlowDatabase
     private lateinit var goalRepository: GoalRepository
+    private lateinit var bookRepository: BookRepository
     private lateinit var viewModel: GoalDetailViewModel
     private var goalId: String = ""
 
@@ -61,6 +63,7 @@ class GoalDetailViewModelTest {
             reminderDao = db.reminderDao(),
             scheduler = FakeScheduler(),
             database = db,
+            positionDao = db.readingPositionDao(),
         )
     }
 
@@ -115,20 +118,24 @@ class GoalDetailViewModelTest {
             minutesPerDay = 30,
         )
         goalId = goal.id
+        bookRepository = BookRepository(
+            db.bookDao(),
+            db.readingPositionDao(),
+            db.annotationDao(),
+            db.sessionDao(),
+            db.collectionDao(),
+            db,
+            com.example.readflow.data.files.FileStore(ApplicationProvider.getApplicationContext<Context>()),
+            // RP-197: the finish hook has to reach the goal stack for the book
+            // to be able to complete the goal.
+            goalRepository = goalRepository,
+        )
         viewModel = GoalDetailViewModel(
             savedStateHandle = androidx.lifecycle.SavedStateHandle(
                 mapOf(GoalDetailViewModel.ARG_GOAL_ID to goalId),
             ),
             goalRepository = goalRepository,
-            bookRepository = BookRepository(
-                db.bookDao(),
-                db.readingPositionDao(),
-                db.annotationDao(),
-                db.sessionDao(),
-                db.collectionDao(),
-                db,
-                com.example.readflow.data.files.FileStore(ApplicationProvider.getApplicationContext<Context>()),
-            ),
+            bookRepository = bookRepository,
             dailyStatDao = db.dailyStatDao(),
         )
     }
@@ -177,6 +184,35 @@ class GoalDetailViewModelTest {
         assertEquals(61, summary.pagesRead)
         assertEquals(0, summary.pausedDays)
         assertEquals(GoalStatus.DONE, done.status)
+    }
+
+    @Test
+    fun bookFinish_closesTheGoalAndOffersTheSheet() = runTest {
+        seedGoal()
+
+        // RP-197 (F12.2): finishing the book closes its goal — the same hook
+        // the savePosition choke point takes when the reader reaches the end.
+        bookRepository.setStatus("b1", BookStatus.COMPLETED)
+
+        val state = viewModel.uiState.first { it.completedSummary != null }
+        assertEquals(GoalStatus.DONE, state.goal!!.status)
+        assertEquals(4, state.completedSummary!!.daysTaken)
+        assertEquals(61, state.completedSummary!!.pagesRead)
+    }
+
+    @Test
+    fun dismissedSheet_isClearedOnTheGoalAndNotOfferedAgain() = runTest {
+        seedGoal()
+
+        viewModel.markDone()
+        awaitStatus(GoalStatus.DONE)
+        assertNotNull(viewModel.uiState.first { it.completedSummary != null }.completedSummary)
+
+        viewModel.dismissSummary()
+
+        val cleared = viewModel.uiState.first { it.goal != null && it.completedSummary == null }
+        assertEquals(GoalStatus.DONE, cleared.goal!!.status)
+        assertNull("B.4: dismissal clears the stored snapshot", goalRepository.get(goalId)!!.completedSummary)
     }
 
     @Test

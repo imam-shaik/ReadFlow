@@ -228,6 +228,17 @@ interface GoalDao {
     @Query("UPDATE goals SET status = :status WHERE id = :id")
     suspend fun setStatus(id: String, status: String)
 
+    /** RP-197: every goal attached to a book, so finishing it can close them. */
+    @Query("SELECT * FROM goals WHERE bookId = :bookId")
+    suspend fun forBookOnce(bookId: String): List<GoalEntity>
+
+    /** RP-197 (B.4): dismissing the sheet clears the snapshot — shown once. */
+    @Query(
+        "UPDATE goals SET completedDaysTaken = NULL, completedPagesRead = NULL, " +
+            "completedPausedDays = NULL WHERE id = :id",
+    )
+    suspend fun clearCompletedSummary(id: String)
+
     /** F12.2 (ADR-003): goals currently paused (any state they were in when paused). */
     @Query("SELECT * FROM goals WHERE pausedAt IS NOT NULL")
     suspend fun pausedOnce(): List<GoalEntity>

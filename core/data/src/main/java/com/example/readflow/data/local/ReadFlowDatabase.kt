@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class ReadFlowDatabase : RoomDatabase() {
@@ -40,7 +40,7 @@ abstract class ReadFlowDatabase : RoomDatabase() {
          * `PRAGMA user_version` against it before Room ever opens the file.
          * `DowngradeTest` locks the two together.
          */
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
 
         /**
          * v1 → v2 (WS-6.3): indexing progress columns on `books`. Additive
@@ -87,6 +87,21 @@ abstract class ReadFlowDatabase : RoomDatabase() {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_books_deletedAt ON books(deletedAt)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_annotations_deletedAt ON annotations(deletedAt)")
+            }
+        }
+
+        /**
+         * RP-197 (F12.2 / B.4): the completion-sheet snapshot on `goals`.
+         * Three nullable columns with SQL defaults — additive, no data moves,
+         * no back-fill: a goal that closed before this build simply has no
+         * sheet to replay. (Kotlin defaults alone would not put DEFAULTs in the
+         * schema; Room validates the DDL exactly, as in MIGRATION_2_3.)
+         */
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE goals ADD COLUMN completedDaysTaken INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE goals ADD COLUMN completedPagesRead INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE goals ADD COLUMN completedPausedDays INTEGER DEFAULT NULL")
             }
         }
     }

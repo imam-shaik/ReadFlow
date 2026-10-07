@@ -128,6 +128,22 @@ data class GoalEntity(
     /** F12.2 (ADR-003): calendar days already removed from the pace plan by past pauses. */
     @ColumnInfo(defaultValue = "0")
     val pausedDays: Int = 0,
+    /**
+     * RP-197 (F12.2 / B.4): completion-sheet snapshot, written in the same
+     * transaction that flips [status] to DONE — a manual mark-done or the book
+     * finishing under the reader both capture it, and it is never recomputed
+     * afterwards. NULL while the goal is open, and NULL for goals that closed
+     * before this column existed (nothing is back-filled, so old rows never
+     * invent a celebration).
+     *
+     * Cleared again when the sheet is dismissed, which is what makes B.4's
+     * "shown only once" a property of the row rather than of one screen.
+     */
+    val completedDaysTaken: Int? = null,
+    /** See [completedDaysTaken]. */
+    val completedPagesRead: Int? = null,
+    /** See [completedDaysTaken]. */
+    val completedPausedDays: Int? = null,
 )
 
 @Serializable

@@ -59,6 +59,7 @@ class GoalRepositoryTest {
             reminderDao = db.reminderDao(),
             scheduler = scheduler,
             database = db,
+            positionDao = db.readingPositionDao(),
         )
     }
 
@@ -290,6 +291,7 @@ class GoalRepositoryTest {
             reminderDao = ThrowingReminderDao(db.reminderDao()),
             scheduler = scheduler,
             database = db,
+            positionDao = db.readingPositionDao(),
         )
 
         val failure = runCatching { throwingRepo.markDone(goal.id, now = 2_000L) }.exceptionOrNull()
@@ -319,6 +321,7 @@ class GoalRepositoryTest {
             reminderDao = ThrowingReminderDao(db.reminderDao()),
             scheduler = scheduler,
             database = db,
+            positionDao = db.readingPositionDao(),
         )
 
         val failure = runCatching { throwingRepo.pause(goal.id, now = 2_000L) }.exceptionOrNull()

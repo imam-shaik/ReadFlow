@@ -1004,4 +1004,47 @@ class GoalEngineTest {
         val days = (0L..500L).map { today.minusDays(it) }.toSet()
         assertEquals(501, GoalEngine.currentStreak(today, days))
     }
+
+    @Test
+    fun completionSummary_countsInclusiveDaysAndPagesAtTheDoneTransition() {
+        val summary = GoalEngine.completionSummary(
+            startDay = monday,
+            doneOn = monday.plusDays(3),
+            startPage = 10,
+            currentPage = 71,
+            pausedDays = 0,
+        )
+        // Start day included: Mon..Thu is 4 days (B.4 daysTaken).
+        assertEquals(4, summary.daysTaken)
+        assertEquals(61, summary.pagesRead)
+        assertEquals(0, summary.pausedDays)
+    }
+
+    @Test
+    fun completionSummary_neverReportsNegativePages() {
+        // A position that went backwards under the goal's start page must not
+        // show the reader a negative page count on the completion sheet.
+        val summary = GoalEngine.completionSummary(
+            startDay = monday,
+            doneOn = monday,
+            startPage = 50,
+            currentPage = 20,
+            pausedDays = 0,
+        )
+        assertEquals(0, summary.pagesRead)
+    }
+
+    @Test
+    fun completionSummary_carriesThePauseSpanThrough() {
+        val summary = GoalEngine.completionSummary(
+            startDay = monday,
+            doneOn = monday.plusDays(9),
+            startPage = 0,
+            currentPage = 100,
+            pausedDays = 5,
+        )
+        assertEquals(10, summary.daysTaken)
+        assertEquals(100, summary.pagesRead)
+        assertEquals(5, summary.pausedDays)
+    }
 }

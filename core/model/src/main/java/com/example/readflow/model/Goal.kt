@@ -39,6 +39,13 @@ data class Goal(
     val createdAt: Long,
     val pausedAt: Long? = null,
     val pausedDays: Int = 0,
+    /**
+     * RP-197 (F12.2 / B.4): the completion sheet's numbers, captured by
+     * [GoalEngine.completionSummary] in the transaction that closed the goal.
+     * `null` while the goal is open, for goals closed before the snapshot
+     * existed, and again once the sheet has been dismissed (B.4: shown once).
+     */
+    val completedSummary: GoalEngine.CompletedGoalSummary? = null,
 )
 
 data class GoalCalculation(

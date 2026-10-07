@@ -87,6 +87,22 @@ object GoalEngine {
     )
 
     /**
+     * B.4 / RP-197 (F12.2): the numbers on the completion sheet, snapshotted at
+     * the done transition. They are stored rather than recomputed so a reader
+     * who keeps reading a finished book cannot move the sheet's figures, and so
+     * the sheet can still be shown the next time the goal is opened (the finish
+     * happens in the reader, where no goals UI is on screen).
+     */
+    data class CompletedGoalSummary(
+        /** Inclusive day count from the start day to the day the goal closed. */
+        val daysTaken: Int,
+        /** [deltaPages] between the closing position and [Goal.startPage]. */
+        val pagesRead: Int,
+        /** Settled pause span carried by the goal (ADR-003). */
+        val pausedDays: Int,
+    )
+
+    /**
      * Pace over the plan window. [pausedDays] removes settled pause spans from
      * the elapsed budget (F12.2/ADR-003 — days the goal was paused are never
      * expected of the reader); [pausedOn] freezes the horizon for an *active*
@@ -395,6 +411,28 @@ object GoalEngine {
         targetDays: Int,
         totalPausedDays: Int,
     ): LocalDate = startDay.plusDays(targetDays.toLong().coerceAtLeast(1) - 1 + totalPausedDays.toLong().coerceAtLeast(0))
+
+    /**
+     * B.4 / RP-197 (F12.2): build the [CompletedGoalSummary] recorded when a goal
+     * closes — whether the reader tapped "mark done" or the book finished under
+     * them (F12.2: "finishing the book completes the goal").
+     *
+     * [doneOn] is the day the transition happened; the caller supplies the
+     * transition's clock so the count is reproducible. [daysTaken] uses the
+     * same inclusive window as [targetDaysBetween] (start day counts), and
+     * [pagesRead] the same clamp as [deltaPages].
+     */
+    fun completionSummary(
+        startDay: LocalDate,
+        doneOn: LocalDate,
+        startPage: Int,
+        currentPage: Int,
+        pausedDays: Int,
+    ): CompletedGoalSummary = CompletedGoalSummary(
+        daysTaken = targetDaysBetween(startDay, doneOn),
+        pagesRead = deltaPages(currentPage, startPage),
+        pausedDays = pausedDays,
+    )
 
     /** Inclusive masked-day count in [from, to]; iterations are bounded by
      *  [MAX_CALENDAR_SCAN_DAYS], the count itself is not (RP-043). */
