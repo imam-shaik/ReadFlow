@@ -7361,3 +7361,23 @@ open blocker.
 **Manual gesture check (the row's verify):** on a gesture-nav device - with a book open, a swipe-in from the left/right edge performs system back (predictive-back preview animates) and does NOT turn the page; a tap just inboard of the strip turns the page; with the mini-menu/toolbar/tool active, back closes that layer first and only a back with no layer open leaves the reader; with the note dialog or bookmarks sheet open, those dismiss first as before.
 
 **Known gaps:** exclusion-strip width comes from the OS (0 under Robolectric), so the inset filter is verified by construction + the manual check, not by an automated layout test. No back-callback audit of non-reader screens beyond the dialogs/sheets already registering their own.
+
+---
+## RP-137 - system ANIMATOR_DURATION_SCALE=0 ignored (F8)
+
+**Status:** Done (2026-10-07).
+
+**Finding:** `rememberReducedMotion()` in `core/ui/.../Motion.kt` was written to combine the in-app setting with the system `ANIMATOR_DURATION_SCALE == 0` - and had **zero callers**. Every motion decision in the app read the raw user setting instead (`ReaderScreen`: animated page turns and the progress-bar spec), so the accessibility "remove animations" switch did nothing.
+
+**Fix:** wired `rememberReducedMotion()` into both reader motion gates:
+- `animatedPageTurns = !rememberReducedMotion()` (page-turn animations into `ReaderFragmentHost.install`),
+- the progress bar's `animateFloatAsState` spec: snap vs `tween(Motion.STANDARD_MS)` now keys on it.
+The in-app setting still works through `LocalUserReducedMotion` inside the function; the settings toggle UI keeps reading `settings.reduceMotion` (it edits the preference, it must not read the combined result). `MainActivity`/`ReadFlowTheme` unchanged - the composition-local design was already correct.
+
+**Commands + results:**
+- `.\gradlew.bat :core:ui:testDebugUnitTest :feature:reader:testDebugUnitTest` -> BUILD SUCCESSFUL, core:ui 4/4 (3 new), reader 73/73.
+- New `core/ui/.../ReducedMotionSystemScaleTest` (the row's scale=0 test): scale 0 + user setting off -> reduced (Robolectric `Settings.Global.putFloat`); scale 1 + off -> motion on; scale 1 + user setting on -> reduced. First reduced-motion test in the codebase.
+- Mutation: `return userSetting` (drop the system branch) -> `systemScaleZero_forcesReducedMotion...` FAIL (fresh 00:45:39Z); restore -> green.
+- Consolidated gate `:core:ui:testDebugUnitTest :feature:reader:testDebugUnitTest :core:ui:lintDebug :feature:reader:lintDebug` -> BUILD SUCCESSFUL; reader 15 suites / 73 tests fresh / 0 failures, core:ui 2 suites / 4 tests fresh / 0 failures; reader lint 0 errors + the 2 baseline warnings.
+
+**Known gaps:** `EngineReaderContainer.update` only re-installs the host when the container id changes, so flipping reduced-motion mid-session does not reach an already-installed engine (pre-existing behaviour for the user setting too; runtime toggle lands on the next open). Animations outside the two gated sites (e.g. generic `animateFloatAsState` presses elsewhere) were never spec-gated on reduced motion and were left as-is - a future audit row if desired; nothing regressed.

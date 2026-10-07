@@ -175,7 +175,7 @@
 | RP-134 | MED | 1 000 highlights serial restore at open | Batch/limit | timed open test | DONE 2026-10-06 |
 | RP-135 | MED | Immersive mode + cutout insets missing | Implement F7 | manual + insets | DONE 2026-10-06 |
 | RP-136 | MED | `systemGestures` deferral absent; predictive back disabled | Insets filter; manifest + `BackHandler` | gesture manual check | DONE 2026-10-07 |
-| RP-137 | MED | System `ANIMATOR_DURATION_SCALE=0` ignored | Wire `rememberReducedMotion()` | scale=0 test | TODO |
+| RP-137 | MED | System `ANIMATOR_DURATION_SCALE=0` ignored | Wire `rememberReducedMotion()` | scale=0 test | DONE 2026-10-07 |
 | RP-138 | MED | PDF pinch/double-tap zoom + fit modes missing | Implement F3 zoom | zoom test | TODO |
 | RP-139 | MED | Paged-mode swipe missing | Swipe page turn | gesture test | TODO |
 | RP-140 | MED | TOC flat/no active; ⋮ lacks "Appearance" | Nested TOC + active chapter + menu item | TOC test | TODO |
