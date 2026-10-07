@@ -7503,3 +7503,48 @@ nested indentation only appears where the engine provides it (PDF
 outline). The active-row match mirrors `chapterProgressOf`'s titled,
 parent-before-children order by construction; if that engine ordering
 ever changes, `activeTocRowIndex`'s tests are the tripwire.
+
+---
+
+## RP-141 - TalkBack page turns + 48 dp targets (reader scope; speed half blocked)
+
+**Status:** READER SCOPE DONE 2026-10-07 - row 182 stays TODO (the
+`stateDescription` half lives in `feature/speedread`, which still carries
+RP-131's uncommitted sibling edits; same block as RP-131).
+
+**Finding.** The PDF tap zones carried `contentDescription` but no role and
+no activation action - TalkBack could read "Previous page" yet a double-tap
+did nothing, because the only turn lived in `pointerInput`. The ink toolbar
+chips were clickable boxes of 28 dp (below the 48 dp minimum of N7).
+
+**Fix.** New `feature/reader/.../A11ySemantics.kt`:
+- `Modifier.pageTurnZoneSemantics(label, onTurn)` - label + `Role.Button` +
+  a semantics `onClick` that turns the page, wired on both zones
+  (pointer gesture untouched; services dispatch the action directly, so the
+  two paths do not double-fire).
+- `Modifier.inkChipSemantics(label)` - label + `Role.Button` on both chip
+  kinds.
+- Both chips now sit in a 48 dp clickable box
+  (`INK_CHIP_TARGET_DP = 48`) with the visible circle/dot unchanged inside
+  (28 dp / width x2); `SCRUB_CHIP_TARGET` already met the minimum.
+
+**Commands + results.**
+- `gradlew :feature:reader:testDebugUnitTest :feature:reader:lintDebug
+  :app:assembleDebug` -> BUILD SUCCESSFUL; 109 tests / 0 failures (5 new
+  `A11ySemanticsTest`: zone announces label+button, zone activation fires
+  the turn through the semantics action, chip announces label+button, all
+  targets >= 48 dp with the visual circle smaller, source contract that
+  both zones and both chips are wired); lint 0 errors / 2 baseline warnings.
+- Note: `performClick` injects a touch event (zones have no pointer
+  consumer), so activation is asserted through the verified
+  `performSemanticsAction(SemanticsActions.OnClick)` - the same dispatch
+  path TalkBack uses; the pointer path is covered by `PdfSwipeTurnTest`.
+- Mutations (batch of 3, then restored): dropped `role` from the zone
+  helper, shrank `INK_CHIP_TARGET_DP` to 28, reverted the next-zone call to
+  plain `semantics` -> exactly 3 tests FAILED with fresh timestamps
+  (announces, touchTargets, source contract); restore -> 109/109 green.
+
+**Known gaps.** The `stateDescription` half of the row needs
+`feature/speedread` (blocked, RP-131). The centre zone (word tap) stays
+pointer-only by design - it is a precision gesture on a page TalkBack
+cannot read as text (documented F9 limitation).
