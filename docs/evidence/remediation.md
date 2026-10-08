@@ -5901,6 +5901,66 @@ grep 0 + lint 0 above.
 provenance-resolved above rather than re-hunted.
 
 
+### RP-185 — ⋮ label mismatch; `FilterRow` omits `NOT_STARTED` — DONE 2026-10-07
+
+**Finding.** (1) The book-row `⋮` `IconButton` announced
+`library_select_mode` = "Select books", but the menu it opens contains
+Open details / Favourite / Mark finished-or-unread / Delete — no select
+action at all (multi-select enters by long-press; the string had no
+other reference). The "Open book details" `DropdownMenuItem` also led
+with a `⋮` icon — an icon that says "overflow" on an item that says
+"open". (2) `FilterRow` offered ALL / READING / FINISHED / FAVORITES
+chips; `LibraryFilter.StatusFilter.NOT_STARTED` (core:model facet) had
+no chip, and `setStatusFilter` is only reachable from that row — the
+F1.4 status facet was unreachable in the UI.
+
+**Fix.** `library_select_mode` deleted, `library_open_menu` = "More
+options" added and wired to the `⋮` button (wording matches the
+reader's overflow, `reader_open_menu` — no dead strings left behind);
+the item's leading icon became `Icons.AutoMirrored.Filled.MenuBook`
+(class verified inside material-icons-extended 1.7.8's
+`automirrored/filled/MenuBookKt` before use); a `NOT_STARTED`
+`FilterChip48` added in enum order between READING and FINISHED using
+the already-existing `library_filter_not_started`; all five status
+chips tagged with `STATUS_FILTER_CHIP_TAG_PREFIX` (same hook pattern
+as RP-153's format chips).
+
+**Test evidence (red first).** Two tests added to
+`LibraryZeroResultsTrapTest` (`rowOverflowMenuIsLabelledForWhatItOpens`,
+`filterRowOffersANotStartedStatusChipThatNarrowsTheList`; `seedBook`
+gained a `status` param):
+- red: compile EXIT 1 — `Unresolved reference 'library_open_menu'`
+  (test:197) + `Unresolved reference 'STATUS_FILTER_CHIP_TAG_PREFIX'`
+  (test:222) (`rp185-red.txt`);
+- red2: after wiring, 49 tests completed, 1 failed — the label
+  assertion found **2** nodes (both seeded rows correctly announce the
+  label) where it expected 1; relaxed to `assertCountEquals(2)` so the
+  test proves every row's button is relabelled;
+- green: `:feature:library:testDebugUnitTest` 49/0 (`rp185-test2.txt`);
+  module gate `:feature:library:testDebugUnitTest
+  :feature:library:lintDebug` EXIT 0, lint 0 errors + the same 8
+  pre-existing warnings (SdCardPath preview path, PluralsCandidate) —
+  no UnusedResources from the string swap (`rp185-libgate.txt`);
+- combined gate first attempt EXIT 1 on **foreign** in-flight code
+  (`AnnotationsScreen.kt:752 No value passed for parameter 'onJump'`,
+  goals compile — the concurrent session mid-edit, untouched here);
+  retried after their RP-141/143/144 commits: full batch (library,
+  annotations, core:ui/model/data, app tests, assemble, lint) EXIT 0
+  in 12m35s (`rp185-gate3.txt`).
+
+**PR gate.** Data safety — labels and a chip; no data paths. Perf —
+one chip of composition. Document correctness — n/a. Lifecycle — n/a.
+Security — n/a. UX — TalkBack now announces what the menu actually
+does; the NOT_STARTED facet is reachable; selection still enters by
+long-press (unchanged). Testing — red→green above, including the
+2-nodes correction.
+
+**Known gaps.** The combined gate needed one retry while the
+concurrent session's edits were mid-compile (their files, never
+touched). All five status chips carry test tags although the test
+exercises the new one — kept for symmetry with the format-chip hooks.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

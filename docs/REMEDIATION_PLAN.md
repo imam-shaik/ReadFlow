@@ -228,7 +228,7 @@
 | RP-182 | MED | Library card time-left uses hardcoded 230 WPM | Rolling-WPM inject | value test | DONE `7e92e43` |
 | RP-183 | LOW | ktlint: dup/unused imports, mojibake, glued braces | Fix | lint clean | DONE `2c1799a` |
 | RP-184 | LOW | 7 unused string resources | Remove | lint | DONE `94a5b6d` |
-| RP-185 | LOW | ⋮ label mismatch; `FilterRow` omits `NOT_STARTED` | Fix | UI test | TODO |
+| RP-185 | LOW | ⋮ label mismatch; `FilterRow` omits `NOT_STARTED` | Fix | UI test | DONE `6ca5154` |
 | RP-186 | LOW | `EmptyState` double-read; pickers no `Role` | Fix + previews | TalkBack | TODO |
 | RP-187 | LOW | Ellipsis strips trailing period; export failures swallow cause | Fix + staged cleanup | export failure test | TODO |
 | RP-188 | LOW | Annotations Error branch reuses empty strings; IMAGE/CROP silent; orphan KDoc; controls hidden while loading | Fix | UI test | TODO |
