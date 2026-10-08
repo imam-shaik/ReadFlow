@@ -469,14 +469,26 @@ class ReaderViewModel @Inject constructor(
     /**
      * RP-109 (F9.3): attaches or replaces the note on an existing mark — the
      * mini-menu's "note" annotates the tapped mark rather than creating a
-     * second standalone note.
+     * second standalone note. RP-157: reports the outcome; a failed update
+     * rolls the optimistic note back so the editor's Retry re-runs an
+     * honest write instead of showing success the database never saw.
      */
-    fun saveMarkNote(annotation: Annotation, text: String) {
+    suspend fun saveMarkNote(annotation: Annotation, text: String): Boolean {
         val note = text.trim().takeIf { it.isNotEmpty() && it.length <= MAX_NOTE_CHARS }
-            ?: return
+            ?: return false
         _selectedMark.value = annotation.copy(noteText = note)
-        viewModelScope.launch(context = safeHandler) {
-            runCatching { annotationRepository.update(annotation.copy(noteText = note)) }
+        return try {
+            annotationRepository.update(annotation.copy(noteText = note))
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            _selectedMark.value = annotation
+            // See saveNote: caller cancellation propagates, Room-level
+            // cancellation is a failed write reported to the editor.
+            if (!kotlin.coroutines.coroutineContext.isActive) throw e
+            false
+        } catch (e: Exception) {
+            _selectedMark.value = annotation
+            false
         }
     }
 
@@ -887,14 +899,16 @@ class ReaderViewModel @Inject constructor(
      * F9.3: save a standalone note pinned at the current position. RP-109: a
      * note written from the selection toolbar pins to that selection instead
      * (with its quote), so "Note" in the toolbar annotates exactly the marked
-     * text rather than wherever the reader happens to be.
+     * text rather than wherever the reader happens to be. RP-157: suspends
+     * and reports the outcome so the dialog can save-then-close — a failed
+     * write returns false and keeps the draft behind Retry.
      */
-    fun saveNote(text: String) {
+    suspend fun saveNote(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        if (trimmed.length > MAX_NOTE_CHARS) return
-        val s = session ?: return
-        viewModelScope.launch(context = safeHandler) {
+        if (trimmed.isEmpty()) return false
+        if (trimmed.length > MAX_NOTE_CHARS) return false
+        val s = session ?: return false
+        return try {
             val payload = resolveSelection(s)
             annotationRepository.create(
                 bookId = bookId,
@@ -906,6 +920,15 @@ class ReaderViewModel @Inject constructor(
             )
             s.clearSelection()
             _pdfWordSelection.value = null
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // A cancellation of our caller (dialog dismissed mid-save) must
+            // still propagate; a Room-level cancellation (database closed)
+            // is a failed write while the caller is alive — reported false.
+            if (!kotlin.coroutines.coroutineContext.isActive) throw e
+            false
+        } catch (e: Exception) {
+            false
         }
     }
 

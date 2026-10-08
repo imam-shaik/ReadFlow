@@ -600,7 +600,7 @@ private fun ReadyReader(
     bookmarks: StateFlow<List<com.example.readflow.model.Annotation>>,
     isBookmarked: (List<com.example.readflow.model.Annotation>) -> Boolean,
     onToggleBookmark: () -> Unit,
-    onSaveNote: (String) -> Unit,
+    onSaveNote: suspend (String) -> Boolean,
     toc: StateFlow<List<com.example.readflow.document.TocItem>>,
     searchResults: StateFlow<List<com.example.readflow.document.SearchHit>>,
     onSearchQuery: (String) -> Unit,
@@ -639,7 +639,7 @@ private fun ReadyReader(
     onPageMarkTap: (Int, Float, Float) -> Boolean,
     onDecorationTap: (String) -> Unit,
     onRecolorMark: (com.example.readflow.model.Annotation, Int) -> Unit,
-    onSaveMarkNote: (com.example.readflow.model.Annotation, String) -> Unit,
+    onSaveMarkNote: suspend (com.example.readflow.model.Annotation, String) -> Boolean,
     onDismissMarkMenu: () -> Unit,
     // RP-110 (F7): scrubber commit, back chip and the preview render.
     onGoToFraction: (Float) -> Unit,
@@ -652,10 +652,10 @@ private fun ReadyReader(
     exportFailed: StateFlow<Boolean>,
     onConsumeExportFailure: () -> Unit,
 ) {
-    var noteOpen by remember { mutableStateOf(false) }
+    var noteOpen by rememberSaveable { mutableStateOf(false) }
     // RP-109 (F9.2): the mini-menu's note editor works on the tapped mark, so
     // it runs from its own state instead of the standalone-note dialog.
-    var markNoteOpen by remember { mutableStateOf(false) }
+    var markNoteOpen by rememberSaveable { mutableStateOf(false) }
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var highlightBarOpen by remember { mutableStateOf(false) }
@@ -1965,7 +1965,8 @@ private fun ReadyReader(
         NoteDialog(
             background = background,
             content = content,
-            onSave = { text -> noteOpen = false; onSaveNote(text) },
+            onSave = onSaveNote,
+            onSaved = { noteOpen = false },
             onDismiss = { noteOpen = false },
         )
     }
@@ -1991,9 +1992,9 @@ private fun ReadyReader(
                 background = background,
                 content = content,
                 initialText = mark.noteText.orEmpty(),
-                onSave = { text ->
+                onSave = { text -> onSaveMarkNote(mark, text) },
+                onSaved = {
                     markNoteOpen = false
-                    onSaveMarkNote(mark, text)
                     onDismissMarkMenu()
                 },
                 onDismiss = { markNoteOpen = false },
@@ -2098,16 +2099,26 @@ private fun ReadyReader(
     }
 }
 
-/** F9.3: standalone note editor — max 10 000 chars, empty text disables save. */
+/**
+ * F9.3: standalone note editor — max 10 000 chars, empty text disables save.
+ * RP-157: the draft is `rememberSaveable` (rotation/process death keep it),
+ * a save runs to completion before the dialog closes (save-then-close), and
+ * a failed save keeps the draft open behind the spec's failure line + Retry
+ * (Design §114 — never silently discard user writing).
+ */
 @Composable
-private fun NoteDialog(
+internal fun NoteDialog(
     background: Color,
     content: Color,
-    onSave: (String) -> Unit,
+    onSave: suspend (String) -> Boolean,
+    onSaved: () -> Unit,
     onDismiss: () -> Unit,
     initialText: String = "",
 ) {
-    var text by remember(initialText) { mutableStateOf(initialText) }
+    var text by rememberSaveable(initialText) { mutableStateOf(initialText) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = background,
@@ -2115,20 +2126,48 @@ private fun NoteDialog(
         textContentColor = content,
         title = { Text(stringResource(ReaderR.string.reader_add_note)) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { if (it.length <= NOTE_MAX_CHARS) text = it },
-                label = { Text(stringResource(ReaderR.string.reader_note_hint)) },
-                minLines = MIN_NOTE_LINES,
-                maxLines = MAX_NOTE_LINES,
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        if (it.length <= NOTE_MAX_CHARS) {
+                            text = it
+                            failed = false
+                        }
+                    },
+                    label = { Text(stringResource(ReaderR.string.reader_note_hint)) },
+                    minLines = MIN_NOTE_LINES,
+                    maxLines = MAX_NOTE_LINES,
+                )
+                if (failed) {
+                    Text(
+                        text = stringResource(ReaderR.string.reader_note_save_failed),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
         },
         confirmButton = {
             TextButton(
-                enabled = text.isNotBlank(),
+                enabled = text.isNotBlank() && !saving,
                 colors = ButtonDefaults.textButtonColors(contentColor = content),
-                onClick = { onSave(text.trim()) },
-            ) { Text(stringResource(ReaderR.string.reader_save)) }
+                onClick = {
+                    scope.launch {
+                        saving = true
+                        val saved = onSave(text.trim())
+                        saving = false
+                        if (saved) onSaved() else failed = true
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(
+                        if (failed) ReaderR.string.reader_retry else ReaderR.string.reader_save,
+                    ),
+                )
+            }
         },
         dismissButton = {
             TextButton(

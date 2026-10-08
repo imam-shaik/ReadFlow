@@ -29,6 +29,7 @@
     <string name="reader_remove_bookmark">Remove bookmark</string>
     <string name="reader_add_note">Add note</string>
     <string name="reader_note_hint">Note</string>
+    <string name="reader_note_save_failed">Couldn\'t save this note. Your draft is preserved.</string>
     <string name="reader_save">Save</string>
     <string name="reader_highlight">Highlight</string>
     <string name="reader_search">Search in book</string>
