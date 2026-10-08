@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
  * F9.7 annotation export: Markdown (human), HTML (human, printable) and JSON
  * (machine round-trip), each carrying stable annotation ids, the book-wide
  * display number (D9 as amended by ADR-004) and a page label where the anchor
- * knows its page. Pure Kotlin, no Android imports â€” unit-testable (rule 7).
+ * knows its page. Pure Kotlin, no Android imports — unit-testable (rule 7).
  *
  * Numbers are computed **here**, not read from [Annotation.displayNumber], so
  * an exporter can never emit `0` for a forgotten-to-number input: every format
@@ -17,7 +17,7 @@ import kotlinx.serialization.json.Json
  */
 object AnnotationExport {
 
-    /** Serializable export row â€” stable field names are the round-trip contract. */
+    /** Serializable export row — stable field names are the round-trip contract. */
     @Serializable
     data class Row(
         val id: String,
@@ -34,7 +34,7 @@ object AnnotationExport {
     /**
      * Human page label for an export row: a PDF anchor's page index + 1 (the
      * same 1-based label `PdfEngine.search` reports), `null` for reflow
-     * anchors â€” their `sortKey` is a 0..1 progression, which is not a page.
+     * anchors — their `sortKey` is a 0..1 progression, which is not a page.
      * Never throws on foreign/legacy anchor JSON.
      */
     fun pageLabelFor(annotation: Annotation): String? =
@@ -83,15 +83,15 @@ object AnnotationExport {
         bookTitle: String,
         pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
     ): String = buildString {
-        append("# ").append(bookTitle).append(" â€” annotations\n\n")
-        append("_Exported from ReadFlow Â· ")
+        append("# ").append(bookTitle).append(" — annotations\n\n")
+        append("_Exported from ReadFlow · ")
         append(items.size)
-        append(" items Â· ids are stable_\n\n")
+        append(" items · ids are stable_\n\n")
         rowsOf(items, pageLabelOf).forEach { row ->
             append("## ").append(row.displayNumber).append(". ")
             append(row.type.lowercase().replaceFirstChar(Char::uppercase))
-            row.label?.let { label -> append(" Â· ").append(label) }
-            row.pageLabel?.let { page -> append(" Â· p. ").append(page) }
+            row.label?.let { label -> append(" · ").append(label) }
+            row.pageLabel?.let { page -> append(" · p. ").append(page) }
             append('\n')
             row.quote?.takeIf { it.isNotBlank() }?.let { quote ->
                 append("> ").append(quote.replace("\n", "\n> ")).append('\n')
@@ -105,8 +105,8 @@ object AnnotationExport {
 
     /**
      * RP-046 (F9.7): standalone HTML summary. Every piece of user text goes
-     * through [escapeHtml] â€” a quote or note containing `<script>` must leave
-     * the app as data, not as markup someone's browser runs (spec Â§7.3).
+     * through [escapeHtml] — a quote or note containing `<script>` must leave
+     * the app as data, not as markup someone's browser runs (spec §7.3).
      */
     fun toHtml(
         items: List<Annotation>,
@@ -114,7 +114,7 @@ object AnnotationExport {
         pageLabelOf: (Annotation) -> String? = ::pageLabelFor,
     ): String = buildString {
         append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
-        append("<title>").append(escapeHtml(bookTitle)).append(" â€” annotations</title>\n")
+        append("<title>").append(escapeHtml(bookTitle)).append(" — annotations</title>\n")
         append("<style>\n")
         append("body{font-family:system-ui,sans-serif;margin:2rem;color:#111}\n")
         append("h1{font-size:1.5rem}h2{font-size:1.05rem;margin-bottom:.2rem}\n")
@@ -122,18 +122,18 @@ object AnnotationExport {
         append("blockquote{margin:.3rem 0 .3rem 1rem;padding-left:.6rem;border-left:3px solid #ccc}\n")
         append(".annotation{margin:1.2rem 0}\n")
         append("</style>\n</head>\n<body>\n")
-        append("<h1>").append(escapeHtml(bookTitle)).append(" â€” annotations</h1>\n")
-        append("<p class=\"meta\">Exported from ReadFlow Â· ")
+        append("<h1>").append(escapeHtml(bookTitle)).append(" — annotations</h1>\n")
+        append("<p class=\"meta\">Exported from ReadFlow · ")
         append(items.size)
-        append(" items Â· ids are stable</p>\n")
+        append(" items · ids are stable</p>\n")
         rowsOf(items, pageLabelOf).forEach { row ->
             append("<section class=\"annotation\" data-id=\"")
             append(escapeHtml(row.id))
             append("\">\n<h2>")
             append(row.displayNumber).append(". ")
             append(escapeHtml(row.type.lowercase().replaceFirstChar(Char::uppercase)))
-            row.label?.let { append(" Â· ").append(escapeHtml(it)) }
-            row.pageLabel?.let { append(" Â· p. ").append(escapeHtml(it)) }
+            row.label?.let { append(" · ").append(escapeHtml(it)) }
+            row.pageLabel?.let { append(" · p. ").append(escapeHtml(it)) }
             append("</h2>\n")
             row.quote?.takeIf { it.isNotBlank() }?.let {
                 append("<blockquote>").append(escapeHtml(it)).append("</blockquote>\n")
@@ -151,7 +151,7 @@ object AnnotationExport {
     fun fromJson(json: String): List<Row> =
         Json.decodeFromString<ExportPayload>(json).annotations
 
-    /** Text-node/attribute escaping for the HTML exporter (spec Â§7.3). */
+    /** Text-node/attribute escaping for the HTML exporter (spec §7.3). */
     fun escapeHtml(value: String): String = buildString(value.length) {
         value.forEach { c ->
             when (c) {
