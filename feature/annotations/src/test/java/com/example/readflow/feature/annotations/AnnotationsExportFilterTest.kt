@@ -27,7 +27,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
@@ -74,9 +76,12 @@ class AnnotationsExportFilterTest {
         val vm = createViewModel()
         vm.setFilter(AnnotationType.HIGHLIGHT)
 
-        // SAF has no registered provider here, so the copy step fails — the
-        // staged app-private file is what the filter must have shaped.
-        vm.exportJson(Uri.parse("content://readflow.test/dest.json"))
+        // RP-187: the SAF destination is shadow-registered so the copy step
+        // succeeds end to end — the staged app-private file is what the
+        // filter must have shaped.
+        val destination = Uri.parse("content://readflow.test/dest.json")
+        registerDestination(destination)
+        vm.exportJson(destination)
         val done = withTimeout(10_000) {
             vm.uiState.first { it.exportReady != null || it.exportFailed }
         }
@@ -103,7 +108,9 @@ class AnnotationsExportFilterTest {
     @Test
     fun exportWithoutATabExportsEverything() = runBlocking {
         val vm = createViewModel()
-        vm.exportJson(Uri.parse("content://readflow.test/dest-all.json"))
+        val destination = Uri.parse("content://readflow.test/dest-all.json")
+        registerDestination(destination)
+        vm.exportJson(destination)
         withTimeout(10_000) {
             vm.uiState.first { it.exportReady != null || it.exportFailed }
         }
@@ -115,6 +122,16 @@ class AnnotationsExportFilterTest {
     }
 
     // ---- helpers ------------------------------------------------------------
+
+    /**
+     * RP-187: registers an in-memory SAF stream for [uri] on the shadow
+     * ContentResolver, so `openOutputStream` succeeds and the export reaches
+     * its success path (the failure path now cleans the staged copy up).
+     */
+    private fun registerDestination(uri: Uri) {
+        shadowOf(ApplicationProvider.getApplicationContext<Context>().contentResolver)
+            .registerOutputStream(uri, ByteArrayOutputStream())
+    }
 
     private fun createViewModel() = AnnotationsViewModel(
         savedStateHandle = SavedStateHandle(mapOf("bookId" to bookId)),

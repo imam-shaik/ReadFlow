@@ -620,6 +620,8 @@ class ReaderViewModel @Inject constructor(
         val s = session ?: return
         if (!_exportInFlight.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch(context = safeHandler) {
+            var staged: java.io.File? = null
+            var completed = false
             var failed = false
             try {
                 withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -636,17 +638,21 @@ class ReaderViewModel @Inject constructor(
                             doc.finishPage(page)
                             bitmap.recycle()
                         }
-                        val staged = fileStore.annotationsDir
+                        // RP-187: tracked before any byte is written, so a
+                        // half-written staged PDF can be cleaned up on failure.
+                        val written = fileStore.annotationsDir
                             .resolve("$bookId-annotated-${System.currentTimeMillis()}.pdf")
-                        java.io.FileOutputStream(staged).use { out ->
+                        staged = written
+                        java.io.FileOutputStream(written).use { out ->
                             doc.writeTo(out)
                             out.fd.sync()
                         }
                         appContext.contentResolver.openOutputStream(destination, "wt")?.use { out ->
-                            staged.inputStream().use { it.copyTo(out) }
+                            written.inputStream().use { it.copyTo(out) }
                             out.flush()
                         } ?: throw java.io.IOException("Couldn't open export destination")
-                        staged.delete()
+                        written.delete()
+                        completed = true
                     } finally {
                         doc.close()
                     }
@@ -654,8 +660,13 @@ class ReaderViewModel @Inject constructor(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // RP-187: the cause is logged, never swallowed.
+                android.util.Log.e(LOG_TAG, "annotated PDF export failed", e)
                 failed = true
             } finally {
+                // RP-187: a concluded export that never reached SAF owns no
+                // staged file — its timestamped name would orphan it forever.
+                if (!completed) staged?.let { runCatching { it.delete() } }
                 _exportInFlight.value = false
             }
             _exportFailed.value = failed

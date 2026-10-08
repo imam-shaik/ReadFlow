@@ -107,8 +107,17 @@ object GeneratedCover {
             }
         }
         if (current.isNotEmpty() && lines.size < maxLines) lines += current.toString()
+        return ellipsised(lines, text, maxLines)
+    }
+
+    /**
+     * RP-187: the truncation half of [wrap], split out so the cut line can be
+     * pinned by plain-JVM tests (no text-shaping engine behind a Paint).
+     */
+    internal fun ellipsised(lines: List<String>, text: String, maxLines: Int): List<String> {
+        val words = text.split(WhitespaceRegex).filter { it.isNotBlank() }
         if (lines.size == maxLines && lines.last().length < text.length && words.joinToString(" ") != lines.joinToString(" ")) {
-            lines[maxLines - 1] = lines.last().trimEnd().trimEnd('.') + ELLIPSIS
+            return lines.dropLast(1) + (lines.last().trimEnd() + ELLIPSIS)
         }
         return lines
     }

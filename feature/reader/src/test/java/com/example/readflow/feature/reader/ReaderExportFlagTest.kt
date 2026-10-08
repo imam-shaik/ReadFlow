@@ -42,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 /**
  * RP-123 — the annotated-PDF export must keep its OWN busy flag, separate from
@@ -172,6 +173,36 @@ class ReaderExportFlagTest {
         }
         assertTrue("the failure must still be reported to the UI", vm.exportFailed.value)
         assertFalse("the capture flag is not the export's business", vm.captureInFlight.value)
+    }
+
+    /**
+     * RP-187: the copy step fails after the staged app-private PDF has been
+     * written — the failure must log its cause and must not leave that
+     * timestamped staged file behind as orphan data.
+     */
+    @Test
+    fun aFailedExport_logsTheCauseAndLeavesNoStagedPdf() {
+        val vm = createViewModel()
+        awaitReady(vm)
+        ShadowLog.clear()
+
+        val stagedDir = FileStore(appContext()).annotationsDir
+        stagedDir.listFiles()?.forEach { if (it.name.startsWith("$bookId-annotated-")) it.delete() }
+
+        // SAF has no provider for this authority, so the copy step fails.
+        vm.exportAnnotatedPdf(android.net.Uri.parse("content://readflow.test/export.pdf"))
+
+        awaitCondition("the export must report its failure") { vm.exportFailed.value }
+
+        val staged = stagedDir.listFiles().orEmpty().filter { it.name.startsWith("$bookId-annotated-") }
+        assertTrue(
+            "the failed export must clean up its staged PDF, found: ${staged.map { it.name }}",
+            staged.isEmpty(),
+        )
+        assertTrue(
+            "a failed export must log its cause",
+            ShadowLog.getLogsForTag("ReadFlowReader").any { it.throwable != null },
+        )
     }
 
     @Test

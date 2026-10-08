@@ -78,6 +78,9 @@ enum class AnnotationDateFilter(val windowDays: Int?) {
 
 private const val MILLIS_PER_DAY = 24L * 60 * 60 * 1000
 
+/** RP-187: export failures log their cause under this tag (bound by the failure test). */
+internal const val EXPORT_LOG_TAG = "AnnotationsExport"
+
 /**
  * F9.1 colour/date filtering and sort, applied to the *already numbered*
  * list the repository emits, so display numbers stay the global sequence
@@ -328,6 +331,8 @@ class AnnotationsViewModel @Inject constructor(
         viewModelScope.launch {
             exportInFlight.value = true
             exportFailed.value = false
+            var staged: File? = null
+            var completed = false
             try {
                 val book = bookRepository.get(bookId)
                 // RP-149: the export follows the type tab the user is looking
@@ -340,14 +345,17 @@ class AnnotationsViewModel @Inject constructor(
                     sort = sortFlow.value,
                     now = System.currentTimeMillis(),
                 )
-                val staged = withContext(Dispatchers.IO) {
+                // RP-187: the target is tracked before any byte is written, so a
+                // half-written staged file can always be cleaned up on failure.
+                val written = fileStore.annotationsDir.resolve(exportFileName(format))
+                staged = written
+                withContext(Dispatchers.IO) {
                     when (format) {
                         ExportFormat.PDF -> {
-                            val target = fileStore.annotationsDir.resolve(exportFileName(format))
                             pdfExporter.export(
                                 items = items,
                                 bookTitle = book?.title ?: bookId,
-                                target = target,
+                                target = written,
                             )
                         }
                         ExportFormat.MARKDOWN, ExportFormat.JSON, ExportFormat.HTML -> {
@@ -362,19 +370,23 @@ class AnnotationsViewModel @Inject constructor(
                                 else ->
                                     AnnotationExport.toJson(items, title)
                             }
-                            val target = fileStore.annotationsDir.resolve(exportFileName(format))
-                            fileStore.writeAtomic(target, payload.toByteArray(Charsets.UTF_8))
-                            target
+                            fileStore.writeAtomic(written, payload.toByteArray(Charsets.UTF_8))
                         }
                     }
                 }
-                copyToSaf(staged, destination)
-                exportReady.value = staged
+                copyToSaf(written, destination)
+                exportReady.value = written
+                completed = true
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // RP-187: the cause is logged, never swallowed.
+                android.util.Log.e(EXPORT_LOG_TAG, "annotations export failed (${format.extension})", e)
                 exportFailed.value = true
             } finally {
+                // RP-187: only a success keeps the staged file (the screen still
+                // points at it); every other exit owns no orphan copy.
+                if (!completed) staged?.let { runCatching { it.delete() } }
                 exportInFlight.value = false
             }
         }
