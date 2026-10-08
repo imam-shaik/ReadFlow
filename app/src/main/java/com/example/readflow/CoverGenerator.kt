@@ -127,7 +127,10 @@ class CoverGenerator @Inject constructor(
             }
         }
 
-        else -> null
+        // RP-143: explicit - the reflow conversions have no source bitmap to
+        // render (they fall back to the generated cover), and a future format
+        // must fail the compiler here instead of landing in a silent else.
+        BookFormat.DOCX, BookFormat.DOC -> null
     }
 
     /** Bounded-width scale helper for the PDF path; recycles the source when it scales. */

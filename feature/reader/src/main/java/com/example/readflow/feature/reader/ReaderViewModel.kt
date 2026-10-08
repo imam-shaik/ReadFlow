@@ -1586,6 +1586,9 @@ class ReaderViewModel @Inject constructor(
     fun onKeyEvent(event: KeyEvent): Boolean {
         val settings = (_state.value as? ReaderUiState.Ready)?.settings ?: return false
         if (event.action != KeyEvent.ACTION_DOWN) return false
+        // RP-143: OS auto-repeat must not turn pages as fast as the key repeats -
+        // only the physical press counts (repeatCount > 0 means a held key).
+        if (event.repeatCount > 0) return false
         return when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_DOWN ->
                 if (settings.volumeKeyTurn) {

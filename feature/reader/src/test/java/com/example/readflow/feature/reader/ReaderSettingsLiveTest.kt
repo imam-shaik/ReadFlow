@@ -154,6 +154,21 @@ class ReaderSettingsLiveTest {
     }
 
     @Test
+    fun volumeKeyAutoRepeat_isIgnored() {
+        val vm = createViewModel()
+        awaitReady(vm)
+        val repeat = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP, 1, 0)
+        assertFalse(
+            "a held key's OS auto-repeat (repeatCount > 0) must not turn pages",
+            vm.onKeyEvent(repeat),
+        )
+        assertTrue(
+            "the first physical press still turns",
+            vm.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)),
+        )
+    }
+
+    @Test
     fun typographyChange_reachesTheOpenSessionWithoutReopen() {
         val vm = createViewModel()
         awaitReady(vm)

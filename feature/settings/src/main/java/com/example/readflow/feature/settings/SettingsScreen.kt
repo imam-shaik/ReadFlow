@@ -568,12 +568,14 @@ private fun SpeedPane(
         value = orpColorKey(settings.speedOrpColor),
         options = ORP_COLOR_OPTIONS.keys.toList(),
         labelFor = { key ->
+            // RP-143: every colour option is explicit; an unknown key shows the
+            // TEXT label, matching what orpColorKey() normalises it to.
             when (key) {
-                "TEXT" -> pageText
                 "RED" -> red
                 "ORANGE" -> orange
                 "BLUE" -> blue
-                else -> green
+                "GREEN" -> green
+                else -> pageText
             }
         },
         onSelect = { key -> viewModel.setSpeedOrpColor(ORP_COLOR_OPTIONS.getValue(key)) },
@@ -604,7 +606,11 @@ private fun SpeedPane(
         value = settings.speedFontWeight,
         options = FONT_WEIGHT_OPTIONS,
         labelFor = { weight ->
+            // RP-143: the three options are explicit (the normal option used to
+            // ride the else); drift from the stored set stays on normal, which
+            // is what the repository itself falls back to.
             when (weight) {
+                SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_NORMAL -> normal
                 SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_MEDIUM -> medium
                 SettingsRepository.AppSettings.SPEED_FONT_WEIGHT_BOLD -> bold
                 else -> normal

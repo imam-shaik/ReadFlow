@@ -162,7 +162,7 @@ import com.example.readflow.ui.theme.readerColors
 import com.example.readflow.ui.theme.rememberReducedMotion
 import com.example.readflow.feature.reader.R as ReaderR
 
-/** Extra render resolution beyond density â€” keeps text crisp on high-DPI screens. */
+/** Extra render resolution beyond density — keeps text crisp on high-DPI screens. */
 private const val RENDER_QUALITY_FACTOR = 2f
 
 /** Issue #8: tap-zone percents sum to this base (settings contract). */
@@ -208,7 +208,7 @@ private const val TOC_ROW_INDENT_DP = 16
 
 /**
  * Issue #9: normalizes a display-space stroke to page space, running it through
- * the shared Catmull-Rom smoothing first â€” committed ink and the live preview
+ * the shared Catmull-Rom smoothing first — committed ink and the live preview
  * follow the exact same curve so what the user sees is what gets saved.
  */
 private fun smoothedNorm(stroke: List<Offset>, boxWidth: Float, boxHeight: Float): List<com.example.readflow.model.NormPoint> {
@@ -241,7 +241,7 @@ private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
 private const val SELECTION_TINT_ARGB = 0xFF64B5F6.toInt()
 
 /**
- * RP-127 (F7): tint of the temporary search-marker overlay â€” amber, so it
+ * RP-127 (F7): tint of the temporary search-marker overlay — amber, so it
  * never reads as the blue word-selection tint while search is open.
  */
 private const val SEARCH_MARKER_COLOR_ARGB = 0xFFFB8C00.toInt()
@@ -249,13 +249,16 @@ private const val SEARCH_MARKER_COLOR_ARGB = 0xFFFB8C00.toInt()
 /** RP-109: MIME type of the selection text sent to the share sheet. */
 private const val SHARE_MIME_TYPE = "text/plain"
 
-/** RP-109: rule thickness (px) drawn for underline/strike marks on a PDF page. */
-private const val MARK_RULE_WIDTH_PX = 2f
+/**
+ * RP-109: rule thickness drawn for underline/strike marks on a PDF page,
+ * in dp so it scales with density at draw time (RP-143: was raw px).
+ */
+private const val MARK_RULE_WIDTH_DP = 2f
 
-/** RP-109: where the underline rule sits inside a word rect (0 top â€¦ 1 bottom). */
+/** RP-109: where the underline rule sits inside a word rect (0 top … 1 bottom). */
 private const val UNDERLINE_RULE_POSITION = 0.92f
 
-/** RP-109: where the strike rule sits inside a word rect (0 top â€¦ 1 bottom). */
+/** RP-109: where the strike rule sits inside a word rect (0 top … 1 bottom). */
 private const val STRIKE_RULE_POSITION = 0.5f
 
 /** Issue #9: a stroke shorter than this many points is ignored as noise. */
@@ -267,8 +270,11 @@ private const val AREA_TINT_ARGB = 0x3364B5F6
 /** Issue #9: border colour of the area-selection rectangle. */
 private const val AREA_BORDER_ARGB = 0xFF64B5F6.toInt()
 
-/** Issue #9: area-selection border width in px. */
-private const val AREA_BORDER_WIDTH = 2f
+/**
+ * Issue #9: area-selection border width, in dp so it scales with density at
+ * draw time (RP-143: was raw px).
+ */
+private const val AREA_BORDER_WIDTH_DP = 2f
 
 /** RP-110 (F7): bottom-bar page label / chip dismiss target, at the N7 floor. */
 private const val SCRUB_LABEL_MIN_HEIGHT = 48
@@ -317,8 +323,8 @@ fun ReaderScreen(
     ReaderSystemBars(chromeVisible = chromeVisible || state !is ReaderUiState.Ready)
 
     // D14/RP-103: the debounced write is forced the moment the reader is
-    // backgrounded (ON_PAUSE/ON_STOP) â€” waiting for the next tick would lose up
-    // to PERSIST_MAX_INTERVAL_MS to process death â€” and the position another
+    // backgrounded (ON_PAUSE/ON_STOP) — waiting for the next tick would lose up
+    // to PERSIST_MAX_INTERVAL_MS to process death — and the position another
     // surface moved meanwhile (RP-105) is re-read on the way back (ON_RESUME).
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -391,7 +397,7 @@ fun ReaderScreen(
             // RP-127 (F7): result stepping from the search sheet.
             onPreviousSearchResult = viewModel::previousSearchResult,
             onNextSearchResult = viewModel::nextSearchResult,
-            // RP-109 (F9.2): selection toolbar â€” mark styles, text actions and
+            // RP-109 (F9.2): selection toolbar — mark styles, text actions and
             // whether this format can honestly offer strike/text actions.
             onCreateAnnotation = viewModel::createAnnotation,
             onSelectionText = viewModel::selectionText,
@@ -452,7 +458,7 @@ fun ReaderScreen(
         }
     }
 
-    // F4: engine-intercepted external links â€” confirm, then the system browser
+    // F4: engine-intercepted external links — confirm, then the system browser
     // opens them. ReadFlow itself never loads the network (N1).
     externalLinkToConfirm?.let { url ->
         // Drawn over the reader: same reading theme, not the app chrome.
@@ -603,7 +609,7 @@ private fun ReadyReader(
     lastHighlightColor: StateFlow<Int>,
     onPickHighlightColor: (Int) -> Unit,
     onDeleteHighlight: (String) -> Unit,
-    // RP-109 (F9.2): tapped-mark mini-menu â€” its state, the two entry points
+    // RP-109 (F9.2): tapped-mark mini-menu — its state, the two entry points
     // (PDF page hit-test, EPUB decoration tap) and the actions it offers.
     selectedMark: StateFlow<com.example.readflow.model.Annotation?>,
     onPageMarkTap: (Int, Float, Float) -> Boolean,
@@ -631,12 +637,12 @@ private fun ReadyReader(
     var highlightBarOpen by remember { mutableStateOf(false) }
     var bookmarksOpen by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
-    // F9.4: attach an image to the book's annotations (Photo Picker â€” no
+    // F9.4: attach an image to the book's annotations (Photo Picker — no
     // storage permission; N-permissions rule).
     val imagePicker = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> uri?.let(onAttachImage) }
-    // Issue #5: "save PDF with changes" â€” the user picks the destination via
+    // Issue #5: "save PDF with changes" — the user picks the destination via
     // SAF; every page is exported with ink flattened in (N-permissions, N3).
     val exportLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument(PDF_MIME_TYPE),
@@ -676,7 +682,7 @@ private fun ReadyReader(
     )
     val settings = state.settings
     val density = LocalDensity.current.density * RENDER_QUALITY_FACTOR
-    // F13: the reader theme decides the chrome colours for every surface below â€”
+    // F13: the reader theme decides the chrome colours for every surface below —
     // background/content for the scaffold, bars, sheets and dialogs alike.
     val (background, content) = readerThemeColors(settings)
     // The top bar paints behind the status bar, so its icons must follow the
@@ -716,7 +722,7 @@ private fun ReadyReader(
         state.estimatedWpm,
     )
     val timeLeftLabel = stringResource(ReaderR.string.reader_time_left, minutesLeft)
-    // RP-130 (F6): "Chapter 4 of 12 Â· chapter 63 %" leads the status line when
+    // RP-130 (F6): "Chapter 4 of 12 · chapter 63 %" leads the status line when
     // the outline knows the chapter; an unknown fraction omits its segment.
     val chapterOfLabel = if (progress.chapterCount > 0) {
         stringResource(
@@ -740,7 +746,7 @@ private fun ReadyReader(
 
     val snackbarExportFailed = stringResource(ReaderR.string.reader_export_failed)
     val context = LocalContext.current
-    // RP-109 (F9.2): Copy and Share act on the selection text â€” both live here
+    // RP-109 (F9.2): Copy and Share act on the selection text — both live here
     // because the platform clipboard and the share sheet are UI concerns.
     val clipboard = LocalClipboardManager.current
     val shareSelection: (String) -> Unit = { text ->
@@ -806,7 +812,7 @@ private fun ReadyReader(
                     },
                     actions = {
                         // Issue #1: the top bar previously rendered 12 IconButtons in
-                        // one row â€” on common widths the back arrow overlapped the
+                        // one row — on common widths the back arrow overlapped the
                         // first actions. Only [TOP_BAR_INLINE_ACTIONS] high-frequency
                         // actions stay inline; the rest live in the overflow menu.
                         IconButton(onClick = { searchOpen = true }) {
@@ -815,14 +821,14 @@ private fun ReadyReader(
                                 contentDescription = stringResource(ReaderR.string.reader_search),
                             )
                         }
-                        // Issue #9: one toggle for the draw/text tool mode â€” the
+                        // Issue #9: one toggle for the draw/text tool mode — the
                         // active tool's icon shows in its place.
                         IconButton(
                             onClick = {
                                 onSetCaptureMode(
                                     when (captureModeNow) {
                                         CaptureMode.DRAW, CaptureMode.ERASER -> CaptureMode.TEXT
-                                        else -> CaptureMode.DRAW
+                                        CaptureMode.NONE, CaptureMode.TEXT, CaptureMode.AREA -> CaptureMode.DRAW
                                     },
                                 )
                             },
@@ -830,7 +836,7 @@ private fun ReadyReader(
                             Icon(
                                 when (captureModeNow) {
                                     CaptureMode.DRAW, CaptureMode.ERASER -> Icons.Default.EditOff
-                                    else -> Icons.Default.Draw
+                                    CaptureMode.NONE, CaptureMode.TEXT, CaptureMode.AREA -> Icons.Default.Draw
                                 },
                                 contentDescription = stringResource(
                                     if (captureModeNow == CaptureMode.DRAW || captureModeNow == CaptureMode.ERASER) {
@@ -841,7 +847,7 @@ private fun ReadyReader(
                                 ),
                             )
                         }
-                        // F9.2: highlight entry point â€” opens the colour toolbar
+                        // F9.2: highlight entry point — opens the colour toolbar
                         // anchored at the current selection (reflow) or page (PDF).
                         IconButton(onClick = { highlightBarOpen = true }) {
                             Icon(
@@ -859,7 +865,7 @@ private fun ReadyReader(
                                 ),
                             )
                         }
-                        // Issue #1: everything else â€” overflow menu.
+                        // Issue #1: everything else — overflow menu.
                         Box {
                             IconButton(onClick = { overflowOpen = true }) {
                                 Icon(
@@ -1050,9 +1056,15 @@ private fun ReadyReader(
                                 add(percentLabel)
                                 if (progress.pageKnown) add(pagesLeftLabel)
                                 add(timeLeftLabel)
-                            }.joinToString(" Â· "),
+                            }.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
                             color = content,
+                            // RP-143: at 200 % font scale this label must not
+                            // grow the bottom bar - one line, ellipsised, and
+                            // capped at the row's own height.
+                            modifier = Modifier.heightIn(max = SCRUB_LABEL_MIN_HEIGHT.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     // F8: progress animates on the standard token; reduced-motion
@@ -1108,7 +1120,7 @@ private fun ReadyReader(
             if (readerHost != null) {
                 // F4/N6: engine-owned reader (EPUB). A native container the engine
                 // fills with its navigator fragment; Compose draws chrome around it.
-                // Issue #9 gap fix: area capture works here too â€” the container
+                // Issue #9 gap fix: area capture works here too — the container
                 // view is captured (screen resolution; documented F9.5 limit).
                 val containerRef = remember { mutableStateOf<android.widget.FrameLayout?>(null) }
                 Box(Modifier.fillMaxSize()) {
@@ -1138,7 +1150,7 @@ private fun ReadyReader(
                 val nextZoneLabel = stringResource(ReaderR.string.reader_next_page)
                 val leftPercent = if (settings.leftHanded) settings.tapZoneRightPercent else settings.tapZoneLeftPercent
                 val rightPercent = if (settings.leftHanded) settings.tapZoneLeftPercent else settings.tapZoneRightPercent
-                val centreWeight = (100 - leftPercent - rightPercent).coerceAtLeast(0).coerceAtLeast(1)
+                val centreWeight = (ZONE_PERCENT_BASE - leftPercent - rightPercent).coerceAtLeast(0).coerceAtLeast(1)
                 val page = progress.currentPage - 1
                 // RP-138 (F3): the bitmap re-renders at the settled zoom (a
                 // quarter-step of the visual scale) once a gesture ends; a
@@ -1194,7 +1206,7 @@ private fun ReadyReader(
                     // The tap zones cover at least the visible viewport, even when a
                     // short page leaves empty space below it.
                     val viewportHeight = maxHeight
-                    // Issue #8: zone fractions for long-press â†’ page-space mapping.
+                    // Issue #8: zone fractions for long-press → page-space mapping.
                     val leftFraction = leftPercent / ZONE_PERCENT_BASE.toFloat()
                     val centreFraction = centreWeight / ZONE_PERCENT_BASE.toFloat()
                     val rightStartFraction = leftFraction + centreFraction
@@ -1252,7 +1264,7 @@ private fun ReadyReader(
                         mutableStateOf(listOf<List<Offset>>(emptyList()))
                     }
                     var liveStroke by remember(page) { mutableStateOf(listOf<Offset>()) }
-                    // Issue #9: leaving draw mode with unsaved ink discards it â€”
+                    // Issue #9: leaving draw mode with unsaved ink discards it —
                     // committed strokes live in the repository the moment they are saved.
                     val drawingActive = captureModeNow == CaptureMode.DRAW || captureModeNow == CaptureMode.ERASER
                     Box(
@@ -1261,7 +1273,7 @@ private fun ReadyReader(
                             .verticalScroll(scrollState),
                     ) {
                         // Issue #7: a short page used to stick to the top because the
-                        // outer box only set a MIN height â€” the image filled from the
+                        // outer box only set a MIN height — the image filled from the
                         // top and the empty space pooled below. The page box now fills
                         // the viewport and CENTRES the page content vertically; a tall
                         // page simply overflows and scrolls from its top as before.
@@ -1324,7 +1336,7 @@ private fun ReadyReader(
                                         .fillMaxWidth()
                                         .onSizeChanged { displaySize = it },
                                 )
-                                // Issue #8/#9: overlays in page space â€” persisted
+                                // Issue #8/#9: overlays in page space — persisted
                                 // highlights, the live word selection, search-hit
                                 // markers, and the committed ink strokes.
                                 val pageOverlays = highlightOverlays.filter { it.page == page }
@@ -1353,7 +1365,7 @@ private fun ReadyReader(
                                             )
                                         }
                                         // RP-109 (F9.2): fill, underline and strike all
-                                        // hang off the same rect â€” the rule sits on the
+                                        // hang off the same rect — the rule sits on the
                                         // baseline edge (underline) or through the middle
                                         // (strike) so both read as marks on the text.
                                         fun drawRule(rect: NormRect, yFraction: Float, color: Color) {
@@ -1362,7 +1374,7 @@ private fun ReadyReader(
                                                 color = color,
                                                 start = Offset(rect.l * displayWidth, y),
                                                 end = Offset(rect.r * displayWidth, y),
-                                                strokeWidth = MARK_RULE_WIDTH_PX,
+                                                strokeWidth = MARK_RULE_WIDTH_DP.dp.toPx(),
                                             )
                                         }
                                         pageOverlays.forEach { overlay ->
@@ -1399,7 +1411,7 @@ private fun ReadyReader(
                                         selection?.rects?.forEach { rect ->
                                             drawNorm(rect, Color(SELECTION_TINT_ARGB))
                                         }
-                                        // Issue #9: committed ink re-renders on every visit â€”
+                                        // Issue #9: committed ink re-renders on every visit —
                                         // smoothed exactly like the live preview.
                                         inkStrokeList.filter { it.first == page }.forEach { (_, pageInk) ->
                                             pageInk.forEach { stroke ->
@@ -1434,7 +1446,7 @@ private fun ReadyReader(
                                     }
                                 }
                             }
-                            // Issue #9: draw/eraser tool layer â€” replaces the tap zones
+                            // Issue #9: draw/eraser tool layer — replaces the tap zones
                             // while active so drags draw ink or erase strokes.
                             if (drawingActive) {
                                 // Smoothing: the input path is resampled through the
@@ -1462,7 +1474,7 @@ private fun ReadyReader(
                                                 // pointers are treated as palms and ignored.
                                                 val stylus = down.type == PointerType.Stylus
                                                 val points = mutableListOf(down.position)
-                                                // RP-129: one delete per stroke per gesture â€” the
+                                                // RP-129: one delete per stroke per gesture — the
                                                 // set is born with the gesture and dedupes every
                                                 // later re-hit (per point or per motion event).
                                                 val erased = mutableSetOf<InkStroke>()
@@ -1625,8 +1637,8 @@ private fun ReadyReader(
                                     }
                                 }
                             }
-                            // Issue #9: area-select layer â€” drag a rect, save crops
-                            // the page from a fresh â‰¥ 2Ã— re-render (F9.5). y normalizes
+                            // Issue #9: area-select layer — drag a rect, save crops
+                            // the page from a fresh ≥ 2× re-render (F9.5). y normalizes
                             // over the on-screen IMAGE height (cross-issue 4+9 fix).
                             if (captureModeNow == CaptureMode.AREA) {
                                 AreaSelectOverlay(
@@ -1640,7 +1652,7 @@ private fun ReadyReader(
                             // Tap zones live inside the scrollable content: a vertical
                             // drag anywhere scrolls, a tap still turns the page.
                             // Issue #8: a long press selects the word under the point
-                            // (zone-local offset â†’ page-space via the zone fractions).
+                            // (zone-local offset → page-space via the zone fractions).
                             // Issue #6: TEXT mode is the explicit default - while a draw
                             // tool is active the zones step aside so drags draw ink.
                             // RP-136 (F7): the zone row defers to the system-gesture
@@ -1672,7 +1684,7 @@ private fun ReadyReader(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .weight(leftPercent.toFloat().coerceAtLeast(0.01f))
+                                        .weight(leftPercent.toFloat().coerceAtLeast(MIN_ZONE_SPAN))
                                         .fillMaxHeight()
                                         .pointerInput(page) {
                                             detectTapGestures(
@@ -1793,7 +1805,7 @@ private fun ReadyReader(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .weight(rightPercent.toFloat().coerceAtLeast(0.01f))
+                                        .weight(rightPercent.toFloat().coerceAtLeast(MIN_ZONE_SPAN))
                                         .fillMaxHeight()
                                         .pointerInput(page) {
                                             detectTapGestures(
@@ -1836,7 +1848,7 @@ private fun ReadyReader(
                         }
                     }
                     // Issue #8 + RP-109 (F9.2): floating selection toolbar over
-                    // the pressed word â€” mark it, act on its text, or dismiss.
+                    // the pressed word — mark it, act on its text, or dismiss.
                     wordSelection?.takeIf { it.page == page }?.let { sel ->
                         val selectedText = sel.words.joinToString(" ")
                         SelectionToolbar(
@@ -1848,7 +1860,7 @@ private fun ReadyReader(
                             showTextActions = true,
                             onColor = { colour ->
                                 // The ViewModel consumes (and clears) the selection
-                                // while building the anchor â€” clearing here first
+                                // while building the anchor — clearing here first
                                 // would lose the word anchor and downgrade the mark
                                 // to a page-level one.
                                 onPickHighlightColor(colour)
@@ -1903,8 +1915,8 @@ private fun ReadyReader(
         )
     }
 
-    // RP-109 (F9.2): tapping a persisted mark â€” a PDF rect hit-test in the page
-    // zones, or a decoration tap on EPUB â€” opens its mini-menu: recolour in one
+    // RP-109 (F9.2): tapping a persisted mark — a PDF rect hit-test in the page
+    // zones, or a decoration tap on EPUB — opens its mini-menu: recolour in one
     // tap, attach or edit its note, or delete it.
     selectedMarkNow?.takeIf { !markNoteOpen }?.let { mark ->
         HighlightMiniMenu(
@@ -1939,7 +1951,7 @@ private fun ReadyReader(
     // picking a colour remembers it for every following highlight.
     // RP-109 (F9.2): the dialog's Copy/Search/Share act on the engine's
     // selected text, read once when the bar opens. A null result means the
-    // format cannot report text (ADR-006) â€” those actions then stay hidden
+    // format cannot report text (ADR-006) — those actions then stay hidden
     // instead of firing on something we do not have.
     var selectionBarText by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(highlightBarOpen) {
@@ -1981,7 +1993,7 @@ private fun ReadyReader(
         )
     }
 
-    // Issue #2: visual bookmark list â€” page, label, added date; tap navigates.
+    // Issue #2: visual bookmark list — page, label, added date; tap navigates.
     if (bookmarksOpen) {
         BookmarksSheet(
             bookmarks = bookmarkList,
@@ -2031,7 +2043,7 @@ private fun ReadyReader(
     }
 }
 
-/** F9.3: standalone note editor â€” max 10 000 chars, empty text disables save. */
+/** F9.3: standalone note editor — max 10 000 chars, empty text disables save. */
 @Composable
 private fun NoteDialog(
     background: Color,
@@ -2176,7 +2188,7 @@ private fun BookmarksSheet(
 }
 
 /**
- * F7: TOC bottom sheet â€” the engine's nested entries, the current chapter
+ * F7: TOC bottom sheet — the engine's nested entries, the current chapter
  * marked, tap to jump. The body lives in [TocSheetContent] so the nested
  * rows and the active chapter can be rendered directly in tests (this
  * wrapper is a separate dialog window, like [SearchSheet]'s split).
@@ -2209,7 +2221,7 @@ private fun TocSheet(
  * RP-140 (F7): the sheet's body. Entries flatten parent-before-children
  * (PDF outlines nest; each level indents), and the row the engine's
  * [chapterIndex] points at carries the selected state TalkBack announces
- * plus a bolder, primary-coloured label â€” never colour alone. [chapterIndex]
+ * plus a bolder, primary-coloured label — never colour alone. [chapterIndex]
  * is null while no chapter is known, which marks nothing.
  */
 @Composable
@@ -2259,7 +2271,7 @@ internal fun TocSheetContent(
 }
 
 /**
- * F7: search bottom sheet â€” incremental query, snippet + page label, next/
+ * F7: search bottom sheet — incremental query, snippet + page label, next/
  * prev stepping, tap to jump. The body lives in [SearchSheetContent] so it can
  * be rendered directly in tests (this wrapper is a separate dialog window).
  */
@@ -2292,8 +2304,8 @@ internal fun SearchSheet(
 }
 
 /**
- * RP-127 (F7): the search sheet's body. Result rows key on [SearchHit.id] â€”
- * the list-local identity the reader assigns when publishing â€” so duplicate
+ * RP-127 (F7): the search sheet's body. Result rows key on [SearchHit.id] —
+ * the list-local identity the reader assigns when publishing — so duplicate
  * excerpts at one location cannot collide as keys; the next/prev controls are
  * labelled for TalkBack (N7) and only step while there are results.
  */
@@ -2307,6 +2319,10 @@ internal fun SearchSheetContent(
     onNext: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
+    // RP-143 (focus order): opening Search must put the cursor in the field -
+    // TalkBack and IME users otherwise start with focus nowhere.
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { searchFocus.requestFocus() }
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = text,
@@ -2318,7 +2334,8 @@ internal fun SearchSheetContent(
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .focusRequester(searchFocus),
         )
         Row(
             modifier = Modifier
@@ -2373,8 +2390,8 @@ internal fun SearchSheetContent(
 
 /**
  * Issue #9 (shared): drag-to-select rectangle overlay used by both the PDF page
- * (crop re-rendered at â‰¥ 2Ã—, F9.5) and the EPUB container view (captured at
- * screen resolution â€” the documented F9.5 limitation). Reports the selection as
+ * (crop re-rendered at ≥ 2×, F9.5) and the EPUB container view (captured at
+ * screen resolution — the documented F9.5 limitation). Reports the selection as
  * a [NormRect] in the overlay's own coordinate space; the owner maps it to
  * page/view space via [contentHeightPx] when the two differ.
  */
@@ -2424,7 +2441,7 @@ private fun AreaSelectOverlay(
                         kotlin.math.abs(end.x - start.x),
                         kotlin.math.abs(end.y - start.y),
                     ),
-                    style = Stroke(AREA_BORDER_WIDTH),
+                    style = Stroke(AREA_BORDER_WIDTH_DP.dp.toPx()),
                 )
             }
         }
@@ -2470,12 +2487,27 @@ private fun AreaSelectOverlay(
 
 /**
  * F4/N6: native container filled by the engine's reader host. Installs once per
- * container view â€” rotation (and any engine rebuild) produces a new container id,
+ * container view — rotation (and any engine rebuild) produces a new container id,
  * so a stale fragment is handed back to the engine to re-install instead of staying
  * bound to a container that no longer exists (blank screen). Taps/gestures inside
  * belong to the engine (its input listeners surface centre-taps and external links
  * back to this screen).
  */
+/**
+ * RP-143: Readium must host its fragments in a [androidx.fragment.app.FragmentActivity];
+ * the view context is usually the activity itself but may be a wrapper, so
+ * unwrap the chain instead of casting blindly (a non-activity context used to
+ * throw ClassCastException at the point of install).
+ */
+internal fun android.content.Context.findFragmentActivity(): androidx.fragment.app.FragmentActivity? {
+    var current: android.content.Context? = this
+    while (current != null) {
+        if (current is androidx.fragment.app.FragmentActivity) return current
+        current = (current as? android.content.ContextWrapper)?.baseContext
+    }
+    return null
+}
+
 @Composable
 private fun EngineReaderContainer(
     readerHost: com.example.readflow.document.ReaderFragmentHost,
@@ -2491,9 +2523,10 @@ private fun EngineReaderContainer(
             }.also(onContainerCreated)
         },
         update = { container ->
-            if (readerHost.installedContainerId != container.id) {
+            val activity = view.context.findFragmentActivity()
+            if (activity != null && readerHost.installedContainerId != container.id) {
                 readerHost.install(
-                    activity = view.context as androidx.fragment.app.FragmentActivity,
+                    activity = activity,
                     containerId = container.id,
                     animatedPageTurns = animatedPageTurns,
                 )

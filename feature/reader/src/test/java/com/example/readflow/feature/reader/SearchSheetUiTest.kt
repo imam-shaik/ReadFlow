@@ -3,6 +3,7 @@ package com.example.readflow.feature.reader
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.document.SearchHit
@@ -40,6 +42,24 @@ class SearchSheetUiTest {
         get() = ApplicationProvider.getApplicationContext()
 
     private fun label(res: Int): String = context.getString(res)
+
+    @Test
+    fun openingSearch_focusesTheQueryField() {
+        composeRule.setContent {
+            SearchSheetContent(
+                onQuery = {},
+                results = emptyList(),
+                content = Color.Black,
+                onJump = {},
+                onPrevious = {},
+                onNext = {},
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(label(R.string.reader_search_hint))
+            .assertIsFocused()
+    }
 
     @Test
     fun duplicateExcerpts_renderBothRows_withoutACollision() {
