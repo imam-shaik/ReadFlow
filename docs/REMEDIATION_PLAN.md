@@ -242,7 +242,7 @@
 | RP-191 | HIGH | Auto Backup includes book files/caches | DB+settings only; exclude books/converted/thumbnails | rules assertion test | DONE `33be964` + `d9d04dc` |
 | RP-192 | HIGH | N1 guard runs debug manifest only; no N2 code test | `assembleRelease` + release guard + N2 search test | CI run | DONE `982e3e7` (local release gate green; CI executes on push) |
 | RP-193 | HIGH | F10 dashboard shell | today/week/month/all-time, words, per-book, longest streak (033), heat-map, bar chart | engine + UI tests | DONE `c5e08b2` (+ `c18cb8a` `995d8bc` `8f53aba`) |
-| RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | TODO |
+| RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | DONE `0087fcc` (verified 2026-10-08) |
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | DONE `5528d60` |
 | RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | TODO |
 | RP-197 | MED | Goals never auto-complete on book finish | Wire + summary sheet | finish-flow test | DONE `3c23440` |

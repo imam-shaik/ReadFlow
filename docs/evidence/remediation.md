@@ -8491,3 +8491,25 @@ Known gaps: the VM never emits Error/PermissionDenied/Unsupported today
 exhaustiveness per spec 4.1; the merged-label a11y string order is
 type/number, colour, meta, quote, note, attachment.
 
+## RP-194 (row 245) - phase evidence stubs + ADR-001 - VERIFIED DONE (row was stale) 2026-10-08
+
+The row claimed "0/14 phase evidence; ADR-001 missing". Current-tree
+verification found every deliverable already landed in `0087fcc`
+("docs(evidence): honest phase-0..13 status stubs + ADR-001 engines draft
+[RP-194]", 2026-10-03):
+
+- `docs/evidence/phase-0.md` .. `phase-13.md` - all 14 exist, each an honest
+  status inventory vs BUILD_PLAN (example: phase-13 states "~15 % - R8 +
+  manifest/N1/N2 guards in; benchmarks, fuzz, security review, docs/qa all
+  absent" with an Exists/Gap breakdown - not a fake-green stub).
+- `docs/decisions/ADR-001-engines.md` - 136 lines, "Proposed - pending owner
+  sign-off", records decisions-as-built plus the owed measurements without
+  inventing numbers.
+- "All ? ADRs": every ADR number referenced by REMEDIATION_PLAN (ADR-001 ..
+  004, ADR-010) exists under `docs/decisions/` (ADR-001..010 present); no
+  `ADR-?` or dangling references remain.
+
+No code changes; row flipped to DONE citing the original artifact commit.
+Owner sign-off on ADR-001 (and the other Proposed ADRs) remains a HUMAN
+GATE - tracked in the ADRs themselves, not closed by this row.
+
