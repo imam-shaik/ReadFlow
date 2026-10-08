@@ -7969,11 +7969,11 @@ ever changes, `activeTocRowIndex`'s tests are the tripwire.
 
 ---
 
-## RP-141 - TalkBack page turns + 48 dp targets (reader scope; speed half blocked)
+## RP-141 - TalkBack page turns + 48 dp targets + speed state labels
 
-**Status:** READER SCOPE DONE 2026-10-07 - row 182 stays TODO (the
-`stateDescription` half lives in `feature/speedread`, which still carries
-RP-131's uncommitted sibling edits; same block as RP-131).
+**Status:** DONE 2026-10-08 (reader scope 2026-10-07, `stateDescription`
+half in `feature/speedread` once RP-131 landed and freed the files) - row
+182 flipped.
 
 **Finding.** The PDF tap zones carried `contentDescription` but no role and
 no activation action - TalkBack could read "Previous page" yet a double-tap
@@ -7991,6 +7991,15 @@ chips were clickable boxes of 28 dp (below the 48 dp minimum of N7).
   (`INK_CHIP_TARGET_DP = 48`) with the visible circle/dot unchanged inside
   (28 dp / width x2); `SCRUB_CHIP_TARGET` already met the minimum.
 
+Speed half (2026-10-08): the transport buttons announce their *action*
+("Play"/"Pause", bookmark/remove) but no *state*. `SpeedReadingScreen.kt`
+now hoists two labels (the semantics lambda is not composable) and sets
+`stateDescription` on the play FilledIconButton ("Playing"/"Paused") and the
+bookmark IconButton ("Bookmarked"/"Not bookmarked"); four new a11y-only
+strings in `feature/speedread/.../strings.xml`. The countdown already
+carries a polite live region (RP-111) and the sliders their progress
+semantics, so those were left alone.
+
 **Commands + results.**
 - `gradlew :feature:reader:testDebugUnitTest :feature:reader:lintDebug
   :app:assembleDebug` -> BUILD SUCCESSFUL; 109 tests / 0 failures (5 new
@@ -8006,9 +8015,17 @@ chips were clickable boxes of 28 dp (below the 48 dp minimum of N7).
   helper, shrank `INK_CHIP_TARGET_DP` to 28, reverted the next-zone call to
   plain `semantics` -> exactly 3 tests FAILED with fresh timestamps
   (announces, touchTargets, source contract); restore -> 109/109 green.
+- Speed half: `gradlew :feature:speedread:testDebugUnitTest
+  :feature:speedread:lintDebug` -> BUILD SUCCESSFUL; 65 tests / 0 failures
+  (3 new `SpeedA11ySemanticsTest`: play states Paused before playback and
+  Playing once the gate is skipped, bookmark states Not bookmarked ->
+  Bookmarked through the live Room flow); lint 0 errors / 0 warnings.
+  Mutation (restored): dropped both `stateDescription` assignments -> exactly
+  the 3 new tests FAILED; restore -> 65/65 green. Note: the transport row
+  sits below the fold on a default Robolectric screen, so the tests assert
+  the semantics tree directly - the tree is what TalkBack reads.
 
-**Known gaps.** The `stateDescription` half of the row needs
-`feature/speedread` (blocked, RP-131). The centre zone (word tap) stays
+**Known gaps.** The centre zone (word tap) stays
 pointer-only by design - it is a precision gesture on a page TalkBack
 cannot read as text (documented F9 limitation).
 

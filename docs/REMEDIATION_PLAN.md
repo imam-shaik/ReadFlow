@@ -179,7 +179,7 @@
 | RP-138 | MED | PDF pinch/double-tap zoom + fit modes missing | Implement F3 zoom | zoom test | DONE 2026-10-07 |
 | RP-139 | MED | Paged-mode swipe missing | Swipe page turn | gesture test | DONE 2026-10-07 |
 | RP-140 | MED | TOC flat/no active; ⋮ lacks "Appearance" | Nested TOC + active chapter + menu item | TOC test | DONE 2026-10-07 |
-| RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | TODO |
+| RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | DONE 2026-10-08 |
 | RP-142 | MED | Speed default location format-blind; entry race | Format-correct default; ordered entry | EPUB speed test | DONE 2026-10-02 |
 | RP-143 | LOW | Gesture constants/polish (zone base, px threshold, `heightIn`, exhaustive `when`, focus order, cast, key debounce) | Fix batch | unit/UI tests | DONE 2026-10-07 |
 | RP-144 | LOW | Feedback polish (export snackbar, resume toast, "estimate" label, preset values, gesture hint) | Fix batch | string/UI checks | TODO |
