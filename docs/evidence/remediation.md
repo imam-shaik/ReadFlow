@@ -5961,6 +5961,69 @@ touched). All five status chips carry test tags although the test
 exercises the new one — kept for symmetry with the format-chip hooks.
 
 
+### RP-186 — `EmptyState` double-read; pickers no `Role` — DONE 2026-10-07
+
+**Finding.** (1) `EmptyState` set `semantics { contentDescription =
+"$title. $description" }` on its column — which does **not** merge
+descendants — so the tree exposed a CD-only node ("title. description")
+PLUS the title `Text` and the description `Text` as separate focusable
+nodes: TalkBack announced the same words three times (the row's
+"double-read"; strictly a triple). (2) `ColourPicker` swatches were
+48 dp tappable, labelled by colour name and carried `selected` state
+but no `role`, so TalkBack read "Yellow" as plain text, never as a
+control. `Common.kt` also shipped no `@Preview` (Rule 8), while the
+pickers already had theirs.
+
+**Fix.** The CD overlay node is gone — the title and description texts
+themselves are the purpose-based label (Design §107), each announced
+exactly once; the action slot (where the reader hosts its password
+field) keeps its own semantics untouched. Two previews added
+(`EmptyStatePreview`, `EmptyStateWithActionPreview`, both in
+`ReadFlowTheme`). Swatches gain `role = Role.Button` inside their
+existing semantics block — the same contract `RP-141` gave the reader's
+ink chips.
+
+**A path not taken (recorded mid-run).** The first implementation used
+`clearAndSetSemantics` on a nested label column (single CD node,
+texts cleared). Green for `core:ui`, but it hid the texts from
+merged-tree queries and failed `LibraryDbFailureTest`'s
+`onNodeWithText(library_error_title)` ("unmerged tree contains 1
+node… missing `useUnmergedNode`"), a pattern other suites — including
+the concurrent session's in-flight ones — also use. The dropped-CD
+variant fixes the announcement without editing any existing assertion.
+
+**Test evidence (red first).** New `EmptyStateSemanticsTest`
+(label-node count, action-still-a-button guard, preview contract) +
+`ColourPickerRoleTest` (Role + selected assertions):
+- red: `:core:ui:testDebugUnitTest` EXIT 1 — 8 tests, 3 failed
+  (`emptyState_announcesItsLabelExactlyOnce` found the 3 nodes,
+  `emptyState_shipsPreviews` had no `@Preview`, swatch Role undefined)
+  (`rp186-red3.txt`; earlier reds were API-shape compile errors in the
+  new test — `onNode`/`onAllNodes` are rule members, `anyOf` is `or`,
+  click action lives on `SemanticsActions`, recorded in
+  `rp186-red.txt`/`rp186-red2.txt`);
+- green: `:core:ui:testDebugUnitTest :feature:library:testDebugUnitTest`
+  EXIT 0 (8/0 + 49/0 — `LibraryDbFailureTest` passes unedited)
+  (`rp186-test2.txt`);
+- full combined gate (library, annotations, core:ui/model/data, app
+  tests, assemble, lint) EXIT 0, **0 compiler warnings** in 2m45s
+  (`rp186-gate2.txt`).
+
+**PR gate.** Data safety — semantics and previews only; no data paths.
+Performance — one semantics block fewer. Document correctness — n/a.
+Lifecycle — n/a. Security — n/a. UX — TalkBack hears each string once;
+swatches announce as buttons with selected state; action slot
+(password field) verified focusable and clickable by test. Testing —
+red→green above, plus the LibraryDbFailureTest non-regression.
+
+**Known gaps.** The label is now two focusable announcements instead of
+one merged utterance (title, then description) — chosen so every
+existing `onNodeWithText` suite, concurrent session included, keeps
+working; a single-utterance variant would need `useUnmergedTree`
+edits repo-wide. `ScrubberWithPreview`'s Slider already carries its
+built-in adjustable role, so no change there.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
