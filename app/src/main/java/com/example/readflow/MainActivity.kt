@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.DeepLinks
 import com.example.readflow.data.importer.ImportIntentBus
 import com.example.readflow.data.repository.SettingsRepository
@@ -36,6 +37,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var importIntentBus: ImportIntentBus
 
     @Inject lateinit var deepLinkBus: DeepLinkBus
+    @Inject lateinit var annotationJumpBus: AnnotationJumpBus
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,7 +72,11 @@ class MainActivity : FragmentActivity() {
                     // bar, so its icons follow that bar's colour (the reader passes
                     // its own reading-theme colour instead).
                     StatusBarAppearance(MaterialTheme.colorScheme.surface)
-                    AppNavHost(settings = settings, deepLinkBus = deepLinkBus)
+                    AppNavHost(
+                    settings = settings,
+                    deepLinkBus = deepLinkBus,
+                    annotationJumpBus = annotationJumpBus,
+                )
                 }
             }
         }

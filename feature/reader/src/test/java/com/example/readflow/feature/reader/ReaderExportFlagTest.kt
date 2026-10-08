@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.AnnotationRepository
@@ -220,6 +221,7 @@ class ReaderExportFlagTest {
                 },
                 sessionRecorder = sessionRecorder,
                 settingsRepository = settingsRepository,
+                annotationJumpBus = AnnotationJumpBus(),
                 fileStore = FileStore(ApplicationProvider.getApplicationContext<Context>()),
                 appScope = appScope,
             ) as T

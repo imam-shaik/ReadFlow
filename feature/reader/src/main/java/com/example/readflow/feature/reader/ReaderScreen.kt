@@ -111,7 +111,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -235,6 +237,15 @@ private const val TOP_BAR_INLINE_ACTIONS = 4
 
 /** Issue #8: live search-marker alpha over the page. */
 private const val SEARCH_MARKER_ALPHA = 0.45f
+
+/** RP-150 (F9.1): peak alpha of the jump-flash marker over the target mark. */
+private const val PULSE_MARKER_ALPHA = 0.6f
+
+/** RP-150: fade-in slice of the jump flash, ms. */
+private const val PULSE_FADE_IN_MS = 120
+
+/** RP-150: fade-out slice of the jump flash, ms (rest of the pulse is hold). */
+private const val PULSE_FADE_OUT_MS = 220
 
 /** Issue #8: persisted highlight overlay alpha (kept from the audit). */
 private const val HIGHLIGHT_OVERLAY_ALPHA = 0.35f
@@ -409,6 +420,8 @@ fun ReaderScreen(
             // Issue #8: PDF word selection + persisted highlight overlays.
             pdfWordSelection = viewModel.pdfWordSelection,
             pdfHighlightOverlays = viewModel.pdfHighlightOverlays,
+            // RP-150 (F9.1): the mark to flash after an Annotation Center jump.
+            pulseTarget = viewModel.pulseTarget,
             onPdfWordTap = viewModel::onPdfWordTap,
             onClearPdfWordSelection = viewModel::clearPdfWordSelection,
             // Issue #9: draw + area-capture tools over the rendered PDF page.
@@ -602,6 +615,7 @@ private fun ReadyReader(
     onPageScrolled: (Float) -> Unit,
     pdfWordSelection: StateFlow<PdfWordSelection?>,
     pdfHighlightOverlays: StateFlow<List<PdfHighlightOverlay>>,
+    pulseTarget: StateFlow<AnnotationPulse?>,
     onPdfWordTap: (Int, Float, Float) -> Unit,
     onClearPdfWordSelection: () -> Unit,
     captureMode: StateFlow<CaptureMode>,
@@ -664,6 +678,7 @@ private fun ReadyReader(
     val bookmarkList by bookmarks.collectAsStateWithLifecycle()
     val wordSelection by pdfWordSelection.collectAsStateWithLifecycle()
     val highlightOverlays by pdfHighlightOverlays.collectAsStateWithLifecycle()
+    val pulse by pulseTarget.collectAsStateWithLifecycle()
     val captureModeNow by captureMode.collectAsStateWithLifecycle()
     val captureInFlightNow by captureInFlight.collectAsStateWithLifecycle()
     val inkToolNow by inkTool.collectAsStateWithLifecycle()
@@ -1352,9 +1367,30 @@ private fun ReadyReader(
                                 val pageOverlays = highlightOverlays.filter { it.page == page }
                                 val selection = wordSelection?.takeIf { it.page == page }
                                 val searchRects = if (searchOpen) searchResults.collectAsStateWithLifecycle().value else emptyList()
+                                // RP-150 (F9.1): the Annotation Center's jump flash —
+                                // a one-shot alpha over the target mark's own rects.
+                                val pulseRects = pulse?.takeIf { it.page == page }?.rects.orEmpty()
+                                val pulseAlpha = remember { Animatable(0f) }
+                                LaunchedEffect(pulse) {
+                                    if (pulse == null) {
+                                        pulseAlpha.snapTo(0f)
+                                    } else {
+                                        pulseAlpha.snapTo(0f)
+                                        pulseAlpha.animateTo(0f, keyframes {
+                                            durationMillis =
+                                                ReaderViewModel.PULSE_DURATION_MS.toInt()
+                                            0f at 0
+                                            PULSE_MARKER_ALPHA at PULSE_FADE_IN_MS
+                                            PULSE_MARKER_ALPHA at
+                                                (ReaderViewModel.PULSE_DURATION_MS.toInt() -
+                                                    PULSE_FADE_OUT_MS)
+                                            0f at ReaderViewModel.PULSE_DURATION_MS.toInt()
+                                        })
+                                    }
+                                }
                                 if (
                                     pageOverlays.isNotEmpty() || selection != null ||
-                                    searchRects.isNotEmpty() ||
+                                    searchRects.isNotEmpty() || pulseRects.isNotEmpty() ||
                                     inkStrokeList.any { it.first == page }
                                 ) {
                                     Canvas(Modifier.matchParentSize()) {
@@ -1417,6 +1453,15 @@ private fun ReadyReader(
                                                         .copy(alpha = SEARCH_MARKER_ALPHA),
                                                 )
                                             }
+                                        }
+                                        // RP-150 (F9.1): flash the mark the
+                                        // Annotation Center row jumped to.
+                                        pulseRects.forEach { rect ->
+                                            drawNorm(
+                                                rect,
+                                                Color(ReaderViewModel.DEFAULT_HIGHLIGHT_COLOR)
+                                                    .copy(alpha = pulseAlpha.value),
+                                            )
                                         }
                                         selection?.rects?.forEach { rect ->
                                             drawNorm(rect, Color(SELECTION_TINT_ARGB))

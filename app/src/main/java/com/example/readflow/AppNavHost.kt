@@ -31,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
+import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.feature.annotations.AnnotationsScreen
 import com.example.readflow.feature.goals.GoalDetailScreen
@@ -86,6 +87,7 @@ private object Routes {
 fun AppNavHost(
     settings: SettingsRepository.AppSettings,
     deepLinkBus: DeepLinkBus,
+    annotationJumpBus: AnnotationJumpBus,
 ) {
     val navController = rememberNavController()
     // D.4: the gate is decided ONCE per composition (remember) — finishing or
@@ -184,7 +186,16 @@ fun AppNavHost(
                 route = Routes.ANNOTATIONS,
                 arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
             ) {
-                AnnotationsScreen(onBack = { navController.popBackStack() })
+                AnnotationsScreen(
+                    onBack = { navController.popBackStack() },
+                    // RP-150 (F9.1): the row's tap lands the annotation id in
+                    // the bus, then pops back to the live reader underneath —
+                    // which jumps to the anchor and pulses it.
+                    onJumpToAnnotation = { annotationId ->
+                        annotationJumpBus.post(annotationId)
+                        navController.popBackStack()
+                    },
+                )
             }
             composable(
                 route = Routes.SPEED,

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.BookEntity
 import com.example.readflow.data.local.Mappers
@@ -244,6 +245,7 @@ class ReaderHighlightRestoreTest {
                 engineFactory = DocumentEngineFactory { _, _ -> Result.success(fakeSession()) },
                 sessionRecorder = sessionRecorder,
                 settingsRepository = settingsRepository,
+                annotationJumpBus = AnnotationJumpBus(),
                 fileStore = FileStore(ApplicationProvider.getApplicationContext<Context>()),
                 appScope = appScope,
             ) as T

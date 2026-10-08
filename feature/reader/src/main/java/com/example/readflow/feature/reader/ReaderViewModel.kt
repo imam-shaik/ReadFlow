@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.di.ApplicationScope
 import com.example.readflow.data.local.Mappers
 import com.example.readflow.data.repository.AnnotationRepository
@@ -67,6 +68,17 @@ import kotlinx.coroutines.yield
 data class PdfWordSelection(
     val page: Int,
     val words: List<String>,
+    val rects: List<NormRect>,
+)
+
+/**
+ * RP-150 (F9.1): the mark a jumped-to annotation should flash over — PDF
+ * marks are drawn by the screen (Issue #8), so the pulse is a temporary
+ * marker across [rects] on [page] until [PULSE_DURATION_MS] elapses.
+ */
+data class AnnotationPulse(
+    val annotationId: String,
+    val page: Int,
     val rects: List<NormRect>,
 )
 
@@ -173,6 +185,8 @@ class ReaderViewModel @Inject constructor(
     private val engineFactory: DocumentEngineFactory,
     private val sessionRecorder: SessionRecorder,
     private val settingsRepository: SettingsRepository,
+    /** RP-150 (F9.1): the Annotation Center's row tap, delivered as an id. */
+    private val annotationJumpBus: AnnotationJumpBus,
     private val fileStore: com.example.readflow.data.files.FileStore,
     /** RP-104: writes that must outlive this scope (position flush on teardown). */
     @ApplicationScope private val appScope: CoroutineScope,
@@ -1124,6 +1138,113 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    // ---- RP-150 (F9.1): Annotation Center row -> jump + pulse ----------------
+
+    /**
+     * RP-150: which PDF mark to flash — the screen draws PDF marks itself
+     * (Issue #8), so it needs the page and rects; reflow flashes through the
+     * engine instead and never sets this.
+     */
+    private val _pulseTarget = MutableStateFlow<AnnotationPulse?>(null)
+    val pulseTarget: StateFlow<AnnotationPulse?> = _pulseTarget.asStateFlow()
+
+    /** RP-150: the tapped row waiting for its session; consumed exactly once. */
+    private var pendingJumpId: String? = null
+
+    /** RP-150: clears one-shot pulses after [PULSE_DURATION_MS]. */
+    private var pulseClearJob: Job? = null
+
+    init {
+        viewModelScope.launch(context = safeHandler) {
+            annotationJumpBus.annotationId.collect { id ->
+                if (id == null) return@collect
+                // Consumed even when no session exists yet — pendingJumpId
+                // carries it through open(); a stale id just misses in Room.
+                annotationJumpBus.consume()
+                pendingJumpId = id
+                tryJumpToPending()
+            }
+        }
+    }
+
+    /**
+     * RP-150 (F9.1): jump to the tapped annotation's anchor and pulse it.
+     * No-op until the session exists — `open()` retries after the position
+     * restore, so a tap that arrives mid-open still wins over the restore.
+     */
+    private fun tryJumpToPending() {
+        val id = pendingJumpId ?: return
+        if (session == null) return
+        pendingJumpId = null
+        viewModelScope.launch(context = safeHandler) {
+            val annotation = runCatching { annotationRepository.get(id) }
+                .getOrNull()
+                ?.takeIf { it.deletedAt == null }
+                ?: return@launch
+            // A stale slot pointing at another book must never move this reader.
+            if (annotation.bookId != bookId) return@launch
+            val anchor = locationOfAnchor(annotation) ?: return@launch
+            // The tap is a jump, not a resume — don't offer the resume chip.
+            _resumedAtPage.value = null
+            goToLocation(jumpLocationOf(annotation, anchor))
+            startPulse(annotation)
+        }
+    }
+
+    /**
+     * RP-150: where the mark sits — PDF centres on the anchor rects' vertical
+     * middle (yFraction is what the pager scrolls to), reflow rides its locator.
+     */
+    private fun jumpLocationOf(annotation: Annotation, location: ReadingLocation): ReadingLocation {
+        if (location !is ReadingLocation.Pdf) return location
+        val rects = runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }
+            .getOrNull()?.rects
+            .orEmpty()
+        if (rects.isEmpty()) return location
+        val middle = (rects.minOf { it.t } + rects.maxOf { it.b }) / 2f
+        return location.copy(yFraction = middle.coerceIn(0f, 1f))
+    }
+
+    /**
+     * RP-150 (F9.1): flash the mark for [PULSE_DURATION_MS] — reflow through a
+     * temporary engine highlight, PDF by publishing [pulseTarget] (the screen
+     * pulses the rects over the page). Reduced motion skips the flash only;
+     * the jump itself always happens.
+     */
+    private suspend fun startPulse(annotation: Annotation) {
+        pulseClearJob?.cancel()
+        _pulseTarget.value = null
+        val reduced = runCatching { settingsRepository.settings.first() }
+            .getOrNull()?.reduceMotion == true
+        if (reduced) return
+        val s = session ?: return
+        val location = locationOfAnchor(annotation) ?: return
+        if (location is ReadingLocation.Pdf) {
+            val rects = runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }
+                .getOrNull()?.rects
+                .orEmpty()
+            if (rects.isEmpty()) return
+            _pulseTarget.value = AnnotationPulse(annotation.id, location.page, rects)
+            pulseClearJob = viewModelScope.launch(context = safeHandler) {
+                delay(PULSE_DURATION_MS)
+                _pulseTarget.value = null
+            }
+        } else {
+            runCatching {
+                s.applyHighlight(
+                    PULSE_HIGHLIGHT_ID,
+                    location,
+                    DEFAULT_HIGHLIGHT_COLOR,
+                    HighlightStyle.FILL,
+                )
+            }
+            pulseClearJob = viewModelScope.launch(context = safeHandler) {
+                delay(PULSE_DURATION_MS)
+                runCatching { s.removeHighlight(PULSE_HIGHLIGHT_ID) }
+            }
+        }
+    }
+
     /**
      * WS-7: the reader reports how far down the current PDF page is drawn (0..1).
      * Publishing on every frame would recompose the whole reader, so the value is
@@ -1297,6 +1418,9 @@ class ReaderViewModel @Inject constructor(
                     publishProgress(s.progress.value)
                     // F9.2: persisted highlights re-render in the navigator.
                     restoreHighlights(s)
+                    // RP-150 (F9.1): a row tap that arrived during open() jumps
+                    // now — after the restore, so the tap wins over resuming.
+                    tryJumpToPending()
                 },
                 onFailure = { e ->
                     val appError = e as? AppError
@@ -1765,6 +1889,18 @@ class ReaderViewModel @Inject constructor(
 
         /** Issue #8: fallback tint for pre-colour highlight rows (spec yellow). */
         const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFEB3B.toInt()
+
+        /**
+         * RP-150 (F9.1): how long a jumped-to mark keeps flashing.
+         */
+        const val PULSE_DURATION_MS = 700L
+
+        /**
+         * RP-150: the temporary engine-highlight id used to flash a reflow
+         * mark. Public only so the pulse contract test can pin it; nothing
+         * outside this file may apply or remove it.
+         */
+        const val PULSE_HIGHLIGHT_ID = "rp150-jump-pulse"
 
         /**
          * RP-109 (F9.2): annotation types that mark text and therefore render

@@ -78,7 +78,9 @@ class AnnotationsExportSnackbarTest {
             fileStore = FileStore(context),
             pdfExporter = AnnotationPdfExporter(),
         )
-        compose.setContent { AnnotationsScreen(onBack = {}, viewModel = viewModel) }
+        compose.setContent {
+            AnnotationsScreen(onBack = {}, onJumpToAnnotation = {}, viewModel = viewModel)
+        }
         compose.waitForIdle()
     }
 

@@ -87,6 +87,7 @@ import com.example.readflow.feature.annotations.R as AnnotationsR
 @Composable
 fun AnnotationsScreen(
     onBack: () -> Unit,
+    onJumpToAnnotation: (annotationId: String) -> Unit,
     viewModel: AnnotationsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -407,6 +408,10 @@ fun AnnotationsScreen(
                     items(items.data, key = { it.id }) { annotation ->
                         AnnotationRow(
                             annotation = annotation,
+                            // RP-150 (F9.1): tapping the row jumps the reader
+                            // to this mark; the delete chip below keeps its own
+                            // click target.
+                            onJump = { onJumpToAnnotation(annotation.id) },
                             onDelete = {
                                 // F9.6 (RP-156): a row carrying a note/image
                                 // confirms first; plain rows delete directly
@@ -587,6 +592,7 @@ private const val HTML_SUGGESTED_NAME = "ReadFlow-annotations.html"
 @Composable
 private fun AnnotationRow(
     annotation: Annotation,
+    onJump: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val colour = annotation.color
@@ -621,6 +627,7 @@ private fun AnnotationRow(
         typeLabel = typeLabel,
         quote = annotation.quote,
         notePreview = annotation.noteText,
+        onClick = onJump,
         metaLabel = listOfNotNull(
             annotation.label,
             formatAnnotationDate(annotation.createdAt),
@@ -742,6 +749,7 @@ private fun AnnotationRowPreview() {
                     updatedAt = 1_700_000_000_000L,
                     displayNumber = 1,
                 ),
+                onJump = {},
                 onDelete = {},
             )
         }
