@@ -193,7 +193,7 @@
 | RP-147 | HIGH | Annotation undo snackbar 4 s, spec 10 s | Use `showUndoSnackbar` (10 s) | duration test | DONE `a2d8074` |
 | RP-148 | HIGH | Annotation search drops type filter | Apply filter in search | filter+query test | DONE `08779ad` |
 | RP-149 | HIGH | Annotation export ignores tab filter | Use active filter | export test | DONE `5eb3037` |
-| RP-150 | HIGH | F9.1 jump-and-pulse not wired | Row `onClick` → anchor; reader centre + pulse | integration test | TODO |
+| RP-150 | HIGH | F9.1 jump-and-pulse not wired | Row `onClick` → anchor; reader centre + pulse | integration test | DONE 2026-10-08 |
 | RP-151 | HIGH | F9.1 tabs/rows incomplete (no Images/Crops, no colour/date/page/date) | Tabs + metadata + filters + date sort | VM facet tests | DONE `3212aef` |
 | RP-152 | HIGH | Annotation Center is separate route, not sheet/side pane | Modal sheet phone / pane ≥600 dp | adaptive test | TODO |
 | RP-153 | HIGH | Format filter hard-wired off (`activeFormats = emptySet()`) | Surface in state + visible chip | filter test | DONE `6b6f40e` |

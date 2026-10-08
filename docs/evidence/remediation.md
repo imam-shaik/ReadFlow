@@ -8231,3 +8231,69 @@ left in that clause.
 covered at the state level by `AnnotationsExportFilterTest`. Dead
 `SettingsViewModel.setTapZones`/`setFlag` belong to RP-206's "implement or
 wire/delete" scope, not this batch.
+
+---
+
+## RP-150 - F9.1 jump-and-pulse (Annotation Center row -> reader)
+
+**Status:** DONE 2026-10-08 - row 196 flipped.
+
+**Finding.** Tapping an annotation row did nothing: `SharedAnnotationRow`
+shipped an optional `onClick` the screen never passed, and the reader had no
+way to receive "go to this mark". The spec (F9.1) requires row tap -> jump to
+the anchor, centre it, pulse it.
+
+**Fix (cross-module, smallest wiring).**
+- `core:data`: new `AnnotationJumpBus` (mirrors `ImportIntentBus` - a pending
+  slot, not a replay event): `post(id)` / `consume()` / `annotationId`.
+- `feature:annotations`: `AnnotationsScreen` gained a required
+  `onJumpToAnnotation: (String) -> Unit`; the row wrapper passes
+  `onClick = onJump` (the delete chip keeps its own target).
+- `app`: `AppNavHost` wires the ANNOTATIONS route -
+  `annotationJumpBus.post(id)` then `popBackStack()` - so the LIVE reader
+  underneath receives the tap (no second reader instance on the stack);
+  `MainActivity` injects and passes the bus.
+- `feature:reader` VM: injects the bus, stores the id in `pendingJumpId`
+  (a post that arrives before `open()` finishes is consumed after the
+  position restore - the tap wins, the resume chip is suppressed), then
+  `locationOfAnchor` -> `goToLocation` (PDF: yFraction = anchor-rects'
+  vertical middle, "centre"), guarded by `annotation.bookId == bookId` and
+  `deletedAt == null`. Pulse: reflow flashes a temporary engine highlight
+  (`PULSE_HIGHLIGHT_ID`, spec yellow) removed after `PULSE_DURATION_MS`
+  (700 ms, named); PDF publishes `pulseTarget` (page + rects) and the reader
+  canvas draws a one-shot alpha marker (`Animatable` keyframes:
+  120 ms in / hold / 220 ms out, peak `PULSE_MARKER_ALPHA` 0.6). Reduced
+  motion (`settingsRepository.reduceMotion`) skips the flash only - the jump
+  always happens.
+
+**Tests (11 new).**
+- `AnnotationJumpBusTest` (core:data, 3): single-shot consume, blank ignored,
+  newest post wins.
+- `AnnotationsJumpTest` (2): row tap reports exactly the displayed row's id;
+  delete chip fires no jump.
+- `Rp150JumpPulseTest` (4): pre-open post -> PDF jump to page 7,
+  yFraction 0.25 (rects 0.2..0.3), pulse published and cleared at the
+  deadline; post-while-ready -> reflow jump to the locator + engine flash
+  with the pinned id/colour/style, removed at the deadline; reduced motion ->
+  jump without flash; stale id for another book -> no movement at all.
+- The 9 existing reader VM harness files now pass the bus explicitly
+  (constructor gained a required param - no default, so wiring cannot rot).
+
+**Commands + results.**
+- `gradlew :feature:reader:testDebugUnitTest :feature:annotations:testDebugUnitTest
+  :core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+  :feature:{reader,annotations}:lintDebug :core:data:lintDebug :app:lintDebug`
+  -> BUILD SUCCESSFUL in 4m54s; reader 122/0 (+4), annotations 26/0 (+2),
+  core:data 163/0 (+3), app 24/0; lint 0 errors / 0 warnings everywhere.
+- Mutations (batch of 5, Edit-tool only, then reverted): dropped
+  `goToLocation`, 700->7000 ms pulse, `&& false` on the wrong-book guard,
+  `&& false` on the reduced-motion gate, row `onClick = {}` -> exactly 5
+  tests FAILED (4 reader + 1 annotations); revert -> all green again.
+
+**Known gaps.** The nav-host lambda (`post` + `popBackStack`) is compile-
+checked only - the repo has no nav test harness yet (RP-205). The bus slot
+does not survive process death (transient UX: the user re-taps; no data is
+involved). PDF centring uses the anchor rects' middle as yFraction, which the
+pager scrolls to - not pixel-perfect centring in the viewport. A screen
+snapshot of the flash is not asserted (animation); the contract test pins the
+duration/constants instead.
