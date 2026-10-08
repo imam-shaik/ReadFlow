@@ -1,8 +1,11 @@
 package com.example.readflow.feature.library
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,6 +25,7 @@ import com.example.readflow.data.worker.IndexScheduler
 import com.example.readflow.model.BookFormat
 import com.example.readflow.model.EmptyReason
 import com.example.readflow.model.IndexState
+import com.example.readflow.model.LibraryFilter
 import com.example.readflow.model.ResultState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +179,67 @@ class LibraryZeroResultsTrapTest {
         compose.onNodeWithText(EPUB_BOOK_TITLE).assertExists()
     }
 
+    // ---- RP-185: ⋮ label + NOT_STARTED status chip ---------------------------
+
+    @Test
+    fun rowOverflowMenuIsLabelledForWhatItOpens() {
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.books is ResultState.Success }
+            }
+        }
+
+        compose.setContent { LibraryScreen(onOpenBook = {}, viewModel = viewModel) }
+        compose.waitForIdle()
+
+        // The ⋮ button announced "Select books", but the menu it opens has no
+        // select action (open / favourite / finish / delete) — the label must
+        // describe the menu itself, matching the reader's overflow wording.
+        // Every seeded row carries the button: exactly one node per book.
+        compose.onAllNodesWithContentDescription(context.getString(LibraryR.string.library_open_menu))
+            .assertCountEquals(2)
+    }
+
+    @Test
+    fun filterRowOffersANotStartedStatusChipThatNarrowsTheList() {
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first { it.books is ResultState.Success }
+            }
+            db.bookDao().insert(
+                seedBook(id = "b3", title = READING_BOOK_TITLE, status = "READING"),
+            )
+            withTimeout(5_000) {
+                viewModel.uiState.first { state ->
+                    val books = (state.books as? ResultState.Success)?.data
+                    books != null && books.any { it.title == READING_BOOK_TITLE }
+                }
+            }
+        }
+
+        compose.setContent { LibraryScreen(onOpenBook = {}, viewModel = viewModel) }
+        compose.waitForIdle()
+
+        val notStartedTag =
+            STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.NOT_STARTED.name
+        compose.onNodeWithTag(notStartedTag).assertIsDisplayed()
+        compose.onNodeWithTag(notStartedTag).performClick()
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first {
+                    it.statusFilter == LibraryFilter.StatusFilter.NOT_STARTED
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag(notStartedTag).assertIsSelected()
+        // The READING seed leaves the list — and its Continue-reading slot —
+        // while NOT_STARTED books stay.
+        compose.onNodeWithText(READING_BOOK_TITLE).assertDoesNotExist()
+        compose.onNodeWithText(BOOK_TITLE).assertExists()
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     private fun clearLabel(): String =
@@ -188,6 +253,7 @@ class LibraryZeroResultsTrapTest {
         id: String = "b1",
         title: String = BOOK_TITLE,
         format: String = "PDF",
+        status: String = "NOT_STARTED",
     ) = com.example.readflow.data.local.BookEntity(
         id = id,
         title = title,
@@ -200,10 +266,11 @@ class LibraryZeroResultsTrapTest {
         coverPath = null,
         totalPages = 10,
         totalWords = 1_000,
-        // Not READING on purpose: these fixtures exist to test the zero-results
+        // Default NOT_STARTED: these fixtures exist to test the zero-results
         // trap and the format facet, and a READING seed would also surface in
         // F1.4's "Continue reading" section — putting the title in two nodes.
-        status = "NOT_STARTED",
+        // RP-185's filter test opts into READING on purpose (seedBook(status)).
+        status = status,
         favorite = false,
         importedAt = 1L,
         lastOpenedAt = null,
@@ -217,5 +284,6 @@ class LibraryZeroResultsTrapTest {
         const val QUERY = "zzz-no-such-book"
         const val BOOK_TITLE = "Deep Search Book"
         const val EPUB_BOOK_TITLE = "Epub Format Book"
+        const val READING_BOOK_TITLE = "Slow Reading Book"
     }
 }

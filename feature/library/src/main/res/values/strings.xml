@@ -44,7 +44,7 @@
     <string name="library_filter_finished">Finished</string>
     <string name="library_filter_favorites">Favorites</string>
     <string name="library_view_toggle">Toggle list / grid view</string>
-    <string name="library_select_mode">Select books</string>
+    <string name="library_open_menu">More options</string>
     <string name="library_selection_count">%1$d selected</string>
     <string name="library_selection_delete">Delete selected</string>
     <string name="library_selection_favorite">Favorite selected</string>

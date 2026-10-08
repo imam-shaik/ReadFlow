@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -741,21 +742,33 @@ private fun FilterRow(
             selected = statusFilter == LibraryFilter.StatusFilter.ALL,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.ALL) },
             label = stringResource(LibraryR.string.library_filter_all),
+            modifier = Modifier.testTag(STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.ALL.name),
         )
         FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.READING,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.READING) },
             label = stringResource(LibraryR.string.library_filter_reading),
+            modifier = Modifier.testTag(STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.READING.name),
+        )
+        // RP-185 (F1.4): NOT_STARTED is a LibraryFilter facet but had no chip,
+        // so the status was unreachable from the filter row.
+        FilterChip48(
+            selected = statusFilter == LibraryFilter.StatusFilter.NOT_STARTED,
+            onClick = { onStatusFilter(LibraryFilter.StatusFilter.NOT_STARTED) },
+            label = stringResource(LibraryR.string.library_filter_not_started),
+            modifier = Modifier.testTag(STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.NOT_STARTED.name),
         )
         FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.FINISHED,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.FINISHED) },
             label = stringResource(LibraryR.string.library_filter_finished),
+            modifier = Modifier.testTag(STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.FINISHED.name),
         )
         FilterChip48(
             selected = statusFilter == LibraryFilter.StatusFilter.FAVORITES,
             onClick = { onStatusFilter(LibraryFilter.StatusFilter.FAVORITES) },
             label = stringResource(LibraryR.string.library_filter_favorites),
+            modifier = Modifier.testTag(STATUS_FILTER_CHIP_TAG_PREFIX + LibraryFilter.StatusFilter.FAVORITES.name),
         )
         BookFormat.entries.filter { it in activeFormats }.forEach { format ->
             FilterChip48(
@@ -1073,12 +1086,15 @@ private fun BookRow(
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(LibraryR.string.library_select_mode))
+                    // RP-185: this ⋮ opens the book-actions menu (open, favourite,
+                    // finish, delete) — it never offered "Select books", so the
+                    // announced label must describe the menu itself.
+                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(LibraryR.string.library_open_menu))
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(LibraryR.string.book_detail_open)) },
-                        leadingIcon = { Icon(Icons.Default.MoreVert, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onOpenDetail()
@@ -1509,6 +1525,9 @@ internal const val SEARCH_DEBOUNCE_MS = 300L
 
 /** RP-153: test hook for the visible active-format chip in [FilterRow]. */
 internal const val FORMAT_FILTER_CHIP_TAG_PREFIX = "library_format_chip_"
+
+/** RP-185: test hook for the status chips in [FilterRow]. */
+internal const val STATUS_FILTER_CHIP_TAG_PREFIX = "library_status_chip_"
 
 // ---- RP-177 previews (Rule 8) --------------------------------------------
 
