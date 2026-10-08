@@ -182,7 +182,7 @@
 | RP-141 | MED | TalkBack can't turn PDF pages; targets <48 dp; speed semantics | Roles/labels, `stateDescription`, 48 dp | a11y tests | DONE 2026-10-08 |
 | RP-142 | MED | Speed default location format-blind; entry race | Format-correct default; ordered entry | EPUB speed test | DONE 2026-10-02 |
 | RP-143 | LOW | Gesture constants/polish (zone base, px threshold, `heightIn`, exhaustive `when`, focus order, cast, key debounce) | Fix batch | unit/UI tests | DONE 2026-10-07 |
-| RP-144 | LOW | Feedback polish (export snackbar, resume toast, "estimate" label, preset values, gesture hint) | Fix batch | string/UI checks | TODO |
+| RP-144 | LOW | Feedback polish (export snackbar, resume toast, "estimate" label, preset values, gesture hint) | Fix batch | string/UI checks | DONE 2026-10-08 |
 
 ## WAVE E — `feature:library`, `feature:annotations`, `core:ui`, covers (RP-145…188)
 

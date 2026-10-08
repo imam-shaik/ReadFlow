@@ -8119,3 +8119,55 @@ gestures pane shows the percentages read-only) - addressed under RP-144's
 gesture-hint scope or to be removed as dead API. `bringIntoView`
 keyboard-visibility handling was not added (out of this batch); the search
 sheet sits above the IME by construction.
+
+---
+
+## RP-144 - feedback polish (export snackbar, resume pill, estimate label, gestures hint)
+
+**Status:** DONE 2026-10-08 - row 185 flipped.
+
+**Finding.** Five small feedback gaps in one batch: nothing pinned the
+"Export saved" snackbar to the screen; the resume pill used a hardcoded
+48 dp top offset instead of insets and never announced itself; the time-left
+figure lacked the spec's "estimate" label (F6); the gestures pane built its
+tap-zone row by string concatenation (no translation can reorder it) and
+said nothing about what the zones do. Preset values were checked: the
+typography preview already resolves through `LINE_HEIGHT_DEFAULT` /
+`PAGE_MARGINS_DEFAULT` and the speed defaults through
+`RsvpTimeline.DEFAULT_WPM` / `SpeedTiming.DEFAULT_WPM` - no raw literals
+left in that clause.
+
+**Fix.**
+- `AnnotationsExportSnackbarTest.exportSaved_showsTheDoneMessageOnTheSnackbar`:
+  `shadowOf(contentResolver).registerOutputStream(...)` makes the SAF copy
+  succeed deterministically under Robolectric; the compose clock is frozen
+  so the default snackbar timeout cannot dismiss the bar before the
+  assertion; asserts `annotations_export_done` on the host.
+- Resume pill (`ReaderScreen`): `windowInsetsPadding(statusBars.union(displayCutout))`
+  + 8 dp replaces `padding(top = 48.dp)`, and the pill carries
+  `semantics { liveRegion = LiveRegionMode.Polite }`.
+- `reader_time_left` -> `~%1$d min left (estimate)`.
+- Gestures pane: `settings_tap_zones` takes `%1$d%% / %2$d%%` format args
+  (single translatable string); new `settings_gestures_hint` ("Left and
+  right edge taps turn pages; a tap in the middle toggles the controls.")
+  renders below it in bodySmall/secondary.
+
+**Commands + results.**
+- `gradlew :feature:reader:testDebugUnitTest :feature:settings:testDebugUnitTest
+  :feature:annotations:testDebugUnitTest :app:assembleDebug
+  :feature:{reader,settings,annotations}:lintDebug` -> BUILD SUCCESSFUL;
+  reader 118/0 (+2 Rp144FeedbackContract), settings 30/0 (+2), annotations
+  24/0 (+1 snackbar UI); lint 0 errors each.
+- Mutations (batch of 4, then restored): dropped "(estimate)" from the
+  string, pointed the pane title at the wrong resource, swapped the pill's
+  liveRegion for a contentDescription, replaced
+  `showSnackbar(savedMessage)` with `Unit` -> exactly 4 tests FAILED (both
+  reader contracts, the settings contract, the snackbar UI test); restore ->
+  all green again. One restore step over-replaced multi-occurrence anchors
+  (`Unit`, `settings_pane_gestures`) and was corrected against `git diff`
+  before the final green run.
+
+**Known gaps.** The export-failure snackbar rides the same effect and is
+covered at the state level by `AnnotationsExportFilterTest`. Dead
+`SettingsViewModel.setTapZones`/`setFlag` belong to RP-206's "implement or
+wire/delete" scope, not this batch.
