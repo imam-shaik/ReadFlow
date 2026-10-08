@@ -502,10 +502,20 @@ private fun GesturesPane(
         checked = settings.volumeKeyTurn,
         onCheckedChange = viewModel::setVolumeKeyTurn,
     )
+    // RP-144: one formatted string (not a label + concatenation, which no
+    // translation can reorder), with the hint that says what the zones do.
     Text(
-        text = stringResource(SettingsR.string.settings_tap_zones) +
-            ": ${settings.tapZoneLeftPercent}% / ${settings.tapZoneRightPercent}%",
+        text = stringResource(
+            SettingsR.string.settings_tap_zones,
+            settings.tapZoneLeftPercent,
+            settings.tapZoneRightPercent,
+        ),
         style = MaterialTheme.typography.bodyMedium,
+    )
+    Text(
+        text = stringResource(SettingsR.string.settings_gestures_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

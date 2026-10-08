@@ -11,7 +11,8 @@
     <string name="settings_reduce_motion">Reduce motion</string>
     <string name="settings_haptics">Haptic feedback</string>
     <string name="settings_high_contrast">High contrast</string>
-    <string name="settings_tap_zones">Tap zones (left / right)</string>
+    <string name="settings_tap_zones">Tap zones (left / right): %1$d%% / %2$d%%</string>
+    <string name="settings_gestures_hint">Left and right edge taps turn pages; a tap in the middle toggles the controls.</string>
     <string name="settings_left_handed">Left-handed controls</string>
     <!-- RP-125 (WS-9.5): volume keys turn pages -->
     <string name="settings_volume_key_turn">Volume keys turn pages</string>

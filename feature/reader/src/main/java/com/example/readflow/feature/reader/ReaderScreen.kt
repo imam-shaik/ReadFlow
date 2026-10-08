@@ -128,7 +128,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -508,7 +510,15 @@ fun ReaderScreen(
                 contentColor = toastBackground,
                 tonalElevation = 3.dp,
                 shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.padding(top = 48.dp),
+                // RP-144 (F13): ride the status bar/cutout instead of a
+                // hardcoded offset, and announce politely when the pill
+                // appears so TalkBack readers learn where they landed.
+                modifier = Modifier
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(WindowInsets.displayCutout),
+                    )
+                    .padding(top = 8.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Text(label, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
