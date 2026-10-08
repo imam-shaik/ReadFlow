@@ -6024,6 +6024,60 @@ edits repo-wide. `ScrubberWithPreview`'s Slider already carries its
 built-in adjustable role, so no change there.
 
 
+### RP-187 — ellipsis keeps the cut period; export failures log the cause and shed staged copies — DONE 2026-10-08 (code `429b9d2`)
+
+**Finding.** `GeneratedCover.wrap` ellipsised a cut line as
+`trimEnd().trimEnd('.') + "…"`, so an abbreviation at the cut lost its
+period ("Mr." lost the dot before the ellipsis). Both export paths
+swallowed the failure cause: `AnnotationsViewModel.export`'s
+`catch (e: Exception)` never used `e`, and
+`ReaderViewModel.exportAnnotatedPdf` set its flag silently; neither
+cleaned the staged app-private file on failure — the reader's
+`$bookId-annotated-<timestamp>.pdf` names made every failed export a
+permanent orphan (the annotations staged copy lingered too).
+
+**Fix.** `GeneratedCover.ellipsised` extracts the truncation rule as a
+pure internal seam (drops `.trimEnd('.')`, keeps `.trimEnd()`), so
+plain-JVM tests can pin a cut line without a text-shaping engine.
+`AnnotationsViewModel.export` tracks the staged target before any byte
+is written, logs `Log.e(EXPORT_LOG_TAG, …, e)` on every non-success
+exit and deletes the staged file there (success keeps it — the screen
+still points at it); `ReaderViewModel.exportAnnotatedPdf` does the same
+on the existing `ReadFlowReader` tag. `AnnotationsExportFilterTest`
+registers a shadow SAF destination
+(`shadowOf(resolver).registerOutputStream`) so it exercises the success
+path — the failure path it used to ride now cleans the staged copy up.
+
+**Test evidence (red→green).** Red: `rp187-red.txt` — 5 targeted
+failures at the exact assertion lines (`GeneratedCoverEllipsisTest`
+period-strip ×2, `AnnotationsExportFailureTest` log + staged ×2,
+`ReaderExportFlagTest` staged leak); `rp187-green.txt` then reported the
+sole remaining failure as the concurrent session's untracked
+`AnnotationsErrorStateTest`. Green: test-result XMLs — EllipsisTest
+3/0, ExportFailureTest 2/0, ExportFilterTest 2/0, ReaderExportFlagTest
+5/0, existing GeneratedCoverTest 2/0. Full gate `rp187-gate.txt` first
+hit transient `SQLiteConnectionPool`/`LifecycleRegistry`
+`IllegalStateException`s in untouched tests (`AnnotationsJumpTest`,
+`LibraryDbFailureTest`); `rp187-gate2.txt` BUILD SUCCESSFUL — 6 test
+modules + `assembleDebug` + `lintDebug`, EXIT 0, no `w:` warnings.
+
+**PR gate.** Data safety — failure cleanup deletes only export scratch
+files, never user files or originals; success behavior unchanged.
+Performance — staging stays on `Dispatchers.IO`; no main-thread I/O.
+Document correctness — untouched. Lifecycle — process death mid-export
+leaves at worst one staged file that the next run overwrites or
+deletes. Security — log messages carry only the format extension or a
+constant string plus the stack trace to local logcat; no private
+content, no network. UX — failure still surfaces via the existing
+`exportFailed` snackbar; nothing new to undo. Testing — 6 new
+assertions above, plus FilterTest non-regression on the success path.
+
+**Known gaps.** Cause logging asserted through Robolectric's `ShadowLog`
+capture, not a real logcat. Cancellation exits also delete the staged
+copy (a cancelled export's scratch is junk) but no dedicated
+cancellation test covers that branch.
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 
