@@ -13,6 +13,10 @@
     <string name="speed_context_resume">Resume</string>
     <string name="speed_bookmark_word">Bookmark this word</string>
     <string name="speed_bookmark_remove">Remove bookmark for this word</string>
+    <string name="speed_state_playing">Playing</string>
+    <string name="speed_state_paused">Paused</string>
+    <string name="speed_state_bookmarked">Bookmarked</string>
+    <string name="speed_state_not_bookmarked">Not bookmarked</string>
     <string name="speed_wpm_step_down">-%1$d wpm</string>
     <string name="speed_wpm_step_up">+%1$d wpm</string>
     <string name="speed_wpm_format">%1$d wpm</string>

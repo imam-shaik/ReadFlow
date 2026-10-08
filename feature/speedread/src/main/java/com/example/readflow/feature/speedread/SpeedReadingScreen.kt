@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -651,7 +652,20 @@ fun SpeedReadingScreen(
                     Spacer(Modifier.size(16.dp))
                     // RP-114 (F11): bookmark the word being read; the pressed
                     // state comes from the repo, so it survives a recreation.
-                    IconButton(onClick = viewModel::bookmarkCurrentWord) {
+                    // RP-141: the icon flips between bookmark and remove, but
+                    // TalkBack needs the *state* stated once - the semantics
+                    // lambda is not composable, so the label is hoisted.
+                    val bookmarkStateLabel = stringResource(
+                        if (state.bookmarked) {
+                            SpeedR.string.speed_state_bookmarked
+                        } else {
+                            SpeedR.string.speed_state_not_bookmarked
+                        },
+                    )
+                    IconButton(
+                        onClick = viewModel::bookmarkCurrentWord,
+                        modifier = Modifier.semantics { stateDescription = bookmarkStateLabel },
+                    ) {
                         Icon(
                             imageVector = if (state.bookmarked) {
                                 Icons.Default.Bookmark
@@ -680,9 +694,21 @@ fun SpeedReadingScreen(
                         )
                     }
                     Spacer(Modifier.size(16.dp))
+                    // RP-141: the action label ("Play"/"Pause") already flips
+                    // with the icon; the state it describes ("Playing"/
+                    // "Paused") rides alongside it for screen readers.
+                    val playStateLabel = stringResource(
+                        if (state.playing) {
+                            SpeedR.string.speed_state_playing
+                        } else {
+                            SpeedR.string.speed_state_paused
+                        },
+                    )
                     FilledIconButton(
                         onClick = viewModel::togglePlay,
-                        modifier = Modifier.size(72.dp),
+                        modifier = Modifier
+                            .size(72.dp)
+                            .semantics { stateDescription = playStateLabel },
                     ) {
                         Icon(
                             imageVector = if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
