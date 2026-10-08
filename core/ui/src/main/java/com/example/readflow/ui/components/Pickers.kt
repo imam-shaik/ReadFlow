@@ -23,7 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.tooling.preview.Preview
@@ -66,6 +68,10 @@ fun ColourPicker(
                     .semantics {
                         contentDescription = name
                         selected = index == selectedIndex
+                        // RP-186 (N7): a tappable, stateful swatch with no role
+                        // reads as plain text to TalkBack — same contract the
+                        // reader's ink chips got in RP-141.
+                        role = Role.Button
                     },
                 contentAlignment = Alignment.Center,
             ) {
