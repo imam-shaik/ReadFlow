@@ -6078,6 +6078,61 @@ copy (a cancelled export's scratch is junk) but no dedicated
 cancellation test covers that branch.
 
 
+### RP-157 — note drafts survive rotation; save-then-close with spec Retry — DONE 2026-10-08 (code `e0a2aa4`)
+
+**Finding.** The F9.3 editor (`ReaderScreen.NoteDialog`) held its draft in
+plain `remember`, and both call sites closed the dialog *before* the write
+(`onSave = { noteOpen = false; onSaveNote(text) }`);
+`ReaderViewModel.saveNote` was fire-and-forget (failures vanished into
+`safeHandler`) and `saveMarkNote` set the optimistic note before a
+`runCatching`-swallowed `update()` — a failed write looked saved, with no
+Retry anywhere (F9.3 / Design §114: "Couldn't save this note. Your draft
+is preserved." + Retry). The dialog-open flags `noteOpen`/`markNoteOpen`
+were plain `remember` too, so rotation dropped the dialog itself.
+
+**Fix.** `NoteDialog` became `internal` (test seam) with a
+`rememberSaveable` draft, `onSave: suspend (String) -> Boolean` and a new
+`onSaved` callback — the dialog closes only after the write succeeds; a
+failure keeps it open with the draft intact, the spec's failure line, and
+the confirm button switched to Retry (`reader_retry`), cleared when typing
+resumes (`reader_note_save_failed` added as the spec literal).
+`noteOpen`/`markNoteOpen` became `rememberSaveable`. Both VM saves suspend
+and report their outcome; a failed mark-note update rolls the optimistic
+note back; Room-level cancellation (closed database) while the caller is
+alive counts as a failed write, while genuine caller cancellation still
+propagates.
+
+**Test evidence (red→green).** Red-A `rp157-redA.txt`: 2 behavioral
+failures at the exact assertions (draft lost after
+`emulateSavedInstanceStateRestore`; optimistic note not rolled back after a
+closed-database write), 125 tests/2 failed. Red-B `rp157-redB.txt`:
+compile red for the new contract (`No parameter with name 'onSaved'`).
+Green: the first post-fix run showed only the pre-existing
+`Rp150JumpPulseTest` deadline flake (passed standalone, EXIT 0), then
+`feature:reader` 126/0 (`rp157-reader-final.txt`); full combined gate
+BUILD SUCCESSFUL, no warnings (`rp157-gate.txt`).
+
+**PR gate.** Data safety — save-then-close means only a completed save
+dismisses; failure keeps the draft; rollback stops the UI lying about
+persistence; no user files touched (N3). Performance — no new main-thread
+I/O (Room suspend ops, as before); no unbounded memory. Document
+correctness — untouched. Lifecycle — rotation/process death carry the
+draft AND the open-dialog flag via saved instance state; process death
+mid-save leaves at most an unsaved draft behind the dialog (spec:
+preserved). Security — no new surface; the failure line carries no
+private content. UX — failure state explicit (spec message + Retry),
+nothing new to undo. Testing — rotation, failure-UI and rollback tests
+above.
+
+**Known gaps.** The open-dialog flag saveable swap has no full
+`ReaderScreen` rotation harness (none exists repo-wide); the spec's
+"autosave draft" is interpreted as saveable draft + save-then-close
+(dialog-scoped editing has no long-lived draft outside the dialog).
+Standalone notes remain add-only (no standalone-edit path exists, so the
+"missing `update()`" gap lives only on the mark-note path — the one edit
+path — which now performs and rolls back `update()` honestly).
+
+
 ## Wave F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
 

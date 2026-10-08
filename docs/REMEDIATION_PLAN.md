@@ -200,7 +200,7 @@
 | RP-154 | HIGH | "Continue reading" section absent | Horizontal recency section | VM section test | DONE `f378b3c` |
 | RP-155 | HIGH | Multi-select lacks add-to-collection; bulk unfavourite | Implement | bulk tests | DONE `edc4d8d` |
 | RP-156 | HIGH | F9.6: no delete-all confirm; no attachments prompt | Implement | confirm-flow tests | DONE `e235c2a` |
-| RP-157 | HIGH | F9.3 draft loss (remember, close-before-write, no retry, no `update()`) | `rememberSaveable` + autosave + save-then-close + Retry + `update()` | rotation + failure tests | TODO |
+| RP-157 | HIGH | F9.3 draft loss (remember, close-before-write, no retry, no `update()`) | `rememberSaveable` + autosave + save-then-close + Retry + `update()` | rotation + failure tests | DONE `e0a2aa4` |
 | RP-158 | HIGH | Library DB errors swallowed as "No books yet" | `.catch { emit(Error) }` + retry | DB-failure test | DONE `e0b8519` |
 | RP-159 | HIGH | Cover regenerate deletes old cover first | Render-then-swap | failure keeps old test | DONE `ed1c33b` |
 | RP-160 | HIGH | Rapid deletes clobber single-slot undo | Multi-slot/keyed undo | two-delete test | DONE `3ada2ef` |
