@@ -8084,6 +8084,18 @@ as fast as the OS repeats.
   Post-repair: repo-wide scan of tracked files reports **0** CP1252 mojibake
   markers; all non-ASCII chars verified by codepoint (U+2014 x39, U+2026 x2,
   U+2192 x2, U+2265 x2, U+00D7 x2, U+00B7 x2).
+- Post-repair re-verification: `:feature:reader:testDebugUnitTest` 116/0,
+  `:feature:settings:testDebugUnitTest` 28/0, `:app:testDebugUnitTest` 24/0
+  (fresh same-day timestamps), `:app:assembleDebug` green, reader/settings/
+  library lint 0 errors. A full tracked-file byte scan then surfaced 17 more
+  mangled segments in `AnnotationExport.kt` (core:model) - repaired and
+  committed separately (`396eb86`); `:core:model:testDebugUnitTest` 287/0.
+  `:feature:library:testDebugUnitTest` could not re-run this pass: a
+  concurrent session's in-progress edit to `LibraryZeroResultsTrapTest.kt`
+  does not compile (unresolved `library_open_menu`,
+  `STATUS_FILTER_CHIP_TAG_PREFIX`) - unrelated to RP-143; library's suite last
+  ran green 47/0 and library main compiles + lints clean with RP-143's dead
+  import removal.
 
 **Known gaps.** `SettingsViewModel.setTapZones` still has no caller (the
 gestures pane shows the percentages read-only) - addressed under RP-144's
