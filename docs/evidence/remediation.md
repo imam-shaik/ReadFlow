@@ -8414,3 +8414,80 @@ involved). PDF centring uses the anchor rects' middle as yFraction, which the
 pager scrolls to - not pixel-perfect centring in the viewport. A screen
 snapshot of the flash is not asserted (animation); the contract test pins the
 duration/constants instead.
+
+## RP-188 (row 234) - Annotations Error branch, IMAGE/CROP TalkBack silence - DONE 2026-10-08
+
+Row claimed four defects; current-code verification confirmed two and found
+the IMAGE/CROP one deeper than audited:
+
+1. CONFIRMED - Error branch reused empty strings. The `when` in
+   AnnotationsScreen had an `else ->` that rendered ResultState.Error with
+   `annotations_empty_title` + `annotations_no_results_body` (and the
+   empty-state file icon). Fixed: explicit exhaustive branches for
+   `is Error` / `is PermissionDenied` / `is Unsupported` (no `else`, so
+   future sealed variants fail the build) rendering a new
+   `AnnotationsProblemState` - `annotations_error_title` + honest reason
+   (`error.userMessage` ?: fallback body; Unsupported keeps its `reason`,
+   blank-safe; PermissionDenied uses the fallback body) +
+   `Icons.Outlined.ErrorOutline`. New strings: `annotations_error_title`,
+   `annotations_error_body`.
+2. CONFIRMED and deeper than audited - IMAGE/CROP silent. The row thumbnail
+   AsyncImage had `contentDescription = null`, AND the shared row's Surface
+   uses `mergeDescendants = true`, which swallows child semantics into the
+   merged label - so merely naming the Image was not enough for TalkBack.
+   Fixed on both layers: AsyncImage now carries
+   `annotations_attachment_preview_cd` ("Attachment preview"), and core:ui
+   `AnnotationRow` gained `mediaDescription: String?` which appends to the
+   merged a11y label. The feature mapping passes the string when the row has
+   an IMAGE/CROP capture.
+3. NOT REPRODUCED - orphan KDoc. Scanned every `/**` block in both
+   annotations main files and core:ui AnnotationRow (plus detachment
+   heuristics: KDoc followed by blank line + non-declaration). All docs
+   attach to live declarations with matching purpose; likely cleaned by the
+   RP-173 row rewrite. No change.
+4. NOT REPRODUCED - controls hidden while loading. Filter chips, search
+   field, export menu and delete-all render outside the result `when`
+   (above it in the Column) and stay visible during `ResultState.Loading`
+   (the UiState default); delete-all/export enablement follows data
+   presence / exportInFlight as intended. Likely pre-fixed by RP-151/RP-174.
+   No change.
+
+Testability refactor (smallest correct change): the result `when` moved into
+`internal fun AnnotationsResultBody(items, onJumpToAnnotation, onRowDelete,
+modifier)` so the test renders each state directly without a live VM (same
+pattern as TocSheetContent); screen behaviour unchanged.
+
+Tests (`AnnotationsErrorStateTest`, 4): error state shows the error title +
+`AppError.Io().userMessage` and NOT the empty title; Unsupported keeps the
+title and shows its reason; PermissionDenied keeps title + fallback body; the
+IMAGE row announces the preview both on the unmerged Image node and in the
+merged row label (seed-before-VM + `waitUntil` 5s poll, because Room flow
+emissions are off the main dispatcher - an earlier waitForIdle-only version
+was flaky).
+
+Mutations 5/5 caught (single-class runs, each reverted via Edit): M1 error
+title -> empty title (4 fail); M2 AsyncImage contentDescription -> null
+(image test, re-verified after the waitUntil rework); M3 mediaDescription
+dropped from the merged a11y label (image test); M4 Unsupported reason ->
+fallback body (unsupported test); M5 error.userMessage -> fallback body
+(error test).
+
+Gate (final run in a verified-quiet window; see contention note):
+`gradlew :feature:annotations:testDebugUnitTest :feature:reader:testDebugUnitTest
+:core:data:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+:feature:annotations:lintDebug :core:ui:testDebugUnitTest` = BUILD SUCCESSFUL.
+annotations 32 tests / 0 failed (fresh 21:23:39), reader 123/0, core:data
+166/0, app 24/0, core:ui 8/0, assembleDebug ok, annotations lint 0 errors /
+0 warnings.
+
+Contention note: the sibling session was building the same modules
+concurrently (wrapper PIDs observed 20:55 and 21:01). That produced a
+transient `FileSystemException classes.jar` lock failure and one contaminated
+3-failure run (20:58) whose failures did not reproduce in isolated reruns;
+all evidence above was re-taken after the wrapper processes exited.
+
+Known gaps: the VM never emits Error/PermissionDenied/Unsupported today
+(items combine Room flows only) - the presentation is defensive
+exhaustiveness per spec 4.1; the merged-label a11y string order is
+type/number, colour, meta, quote, note, attachment.
+

@@ -231,7 +231,7 @@
 | RP-185 | LOW | ⋮ label mismatch; `FilterRow` omits `NOT_STARTED` | Fix | UI test | DONE `6ca5154` |
 | RP-186 | LOW | `EmptyState` double-read; pickers no `Role` | Fix + previews | TalkBack | DONE `f28d871` |
 | RP-187 | LOW | Ellipsis strips trailing period; export failures swallow cause | Fix + staged cleanup | export failure test | DONE `429b9d2` |
-| RP-188 | LOW | Annotations Error branch reuses empty strings; IMAGE/CROP silent; orphan KDoc; controls hidden while loading | Fix | UI test | TODO |
+| RP-188 | LOW | Annotations Error branch reuses empty strings; IMAGE/CROP silent; orphan KDoc; controls hidden while loading | Fix | UI test | DONE 2026-10-08 |
 
 ## WAVE F — `feature:goals`, `feature:settings`, `app`, CI, docs (RP-189…212)
 
