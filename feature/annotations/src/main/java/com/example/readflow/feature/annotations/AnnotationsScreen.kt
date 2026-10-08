@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -393,65 +394,112 @@ fun AnnotationsScreen(
                 )
             }
 
-            when (val items = state.items) {
-                is ResultState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-
-                is ResultState.Success -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(items.data, key = { it.id }) { annotation ->
-                        AnnotationRow(
-                            annotation = annotation,
-                            // RP-150 (F9.1): tapping the row jumps the reader
-                            // to this mark; the delete chip below keeps its own
-                            // click target.
-                            onJump = { onJumpToAnnotation(annotation.id) },
-                            onDelete = {
-                                // F9.6 (RP-156): a row carrying a note/image
-                                // confirms first; plain rows delete directly
-                                // into the undo snackbar like before.
-                                if (annotation.noteText != null || annotation.mediaPath != null) {
-                                    promptDeleteId = annotation.id
-                                } else {
-                                    viewModel.delete(annotation)
-                                }
-                            },
-                        )
+            AnnotationsResultBody(
+                items = state.items,
+                onJumpToAnnotation = onJumpToAnnotation,
+                onRowDelete = { annotation ->
+                    // F9.6 (RP-156): a row carrying a note/image confirms
+                    // first; plain rows delete directly into the undo
+                    // snackbar like before.
+                    if (annotation.noteText != null || annotation.mediaPath != null) {
+                        promptDeleteId = annotation.id
+                    } else {
+                        viewModel.delete(annotation)
                     }
-                }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
 
-                is ResultState.Empty -> {
-                    val noneYet = items.reason == EmptyReason.NO_ANNOTATIONS
-                    EmptyState(
-                        title = stringResource(
-                            if (noneYet) AnnotationsR.string.annotations_empty_title
-                            else AnnotationsR.string.annotations_no_results_title,
-                        ),
-                        description = stringResource(
-                            if (noneYet) AnnotationsR.string.annotations_empty_body
-                            else AnnotationsR.string.annotations_no_results_body,
-                        ),
-                        icon = Icons.AutoMirrored.Filled.InsertDriveFile,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+/**
+ * RP-188 (spec 4.1): the list body for every result state. Loading keeps the
+ * search and filter controls visible above it (only the list area spins);
+ * failures use the error presentation below - never the empty-state copy.
+ * Internal so the test can render each state directly without a live VM.
+ */
+@Composable
+internal fun AnnotationsResultBody(
+    items: ResultState<List<Annotation>>,
+    onJumpToAnnotation: (String) -> Unit,
+    onRowDelete: (Annotation) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (items) {
+        is ResultState.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
 
-                else -> EmptyState(
-                    title = stringResource(AnnotationsR.string.annotations_empty_title),
-                    description = (items as? ResultState.Error)?.error?.userMessage
-                        ?: stringResource(AnnotationsR.string.annotations_no_results_body),
-                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
-                    modifier = Modifier.fillMaxSize(),
+        is ResultState.Success -> LazyColumn(
+            modifier = modifier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items.data, key = { it.id }) { annotation ->
+                AnnotationRow(
+                    annotation = annotation,
+                    // RP-150 (F9.1): tapping the row jumps the reader
+                    // to this mark; the delete chip below keeps its own
+                    // click target.
+                    onJump = { onJumpToAnnotation(annotation.id) },
+                    onDelete = { onRowDelete(annotation) },
                 )
             }
         }
+
+        is ResultState.Empty -> {
+            val noneYet = items.reason == EmptyReason.NO_ANNOTATIONS
+            EmptyState(
+                title = stringResource(
+                    if (noneYet) AnnotationsR.string.annotations_empty_title
+                    else AnnotationsR.string.annotations_no_results_title,
+                ),
+                description = stringResource(
+                    if (noneYet) AnnotationsR.string.annotations_empty_body
+                    else AnnotationsR.string.annotations_no_results_body,
+                ),
+                icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                modifier = modifier,
+            )
+        }
+
+        // RP-188: a failure never borrows the empty-state strings - the
+        // title says the load failed and the body carries the real reason.
+        is ResultState.Error,
+        is ResultState.PermissionDenied,
+        is ResultState.Unsupported,
+        -> AnnotationsProblemState(
+            description = when (items) {
+                is ResultState.Error -> items.error.userMessage
+                    ?: stringResource(AnnotationsR.string.annotations_error_body)
+                is ResultState.Unsupported -> items.reason.ifBlank {
+                    stringResource(AnnotationsR.string.annotations_error_body)
+                }
+                else -> stringResource(AnnotationsR.string.annotations_error_body)
+            },
+            modifier = modifier,
+        )
     }
+}
+
+/**
+ * RP-188: the shared failure presentation - error title, honest body and an
+ * error icon, so a broken load never reads as "you have no annotations".
+ */
+@Composable
+private fun AnnotationsProblemState(
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    EmptyState(
+        title = stringResource(AnnotationsR.string.annotations_error_title),
+        description = description,
+        icon = Icons.Outlined.ErrorOutline,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -603,14 +651,23 @@ private fun AnnotationRow(
     }
     val typeLabel = stringResource(annotation.type.toLabelRes())
     val mediaPath = annotation.mediaPath
-    val capturePreview: (@Composable () -> Unit)? = if (
-        mediaPath != null &&
+    val hasCapture = mediaPath != null &&
         (annotation.type == AnnotationType.IMAGE || annotation.type == AnnotationType.CROP)
-    ) {
+    // RP-188: the row's merged semantics swallow child labels - name the
+    // attachment in the shared row's TalkBack string too.
+    val mediaDescription = if (hasCapture) {
+        stringResource(AnnotationsR.string.annotations_attachment_preview_cd)
+    } else {
+        null
+    }
+    val capturePreview: (@Composable () -> Unit)? = if (hasCapture && mediaPath != null) {
         {
             AsyncImage(
                 model = java.io.File(mediaPath),
-                contentDescription = null,
+                // RP-188: an attached capture must not be silent for TalkBack.
+                contentDescription = stringResource(
+                    AnnotationsR.string.annotations_attachment_preview_cd,
+                ),
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .fillMaxWidth()
@@ -636,6 +693,7 @@ private fun AnnotationRow(
         dotColorName = colourName,
         typeText = typeLabel,
         mediaContent = capturePreview,
+        mediaDescription = mediaDescription,
         trailing = {
             AssistChip(
                 onClick = onDelete,

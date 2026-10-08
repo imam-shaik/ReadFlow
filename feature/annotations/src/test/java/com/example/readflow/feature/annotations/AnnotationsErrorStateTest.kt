@@ -1,0 +1,195 @@
+package com.example.readflow.feature.annotations
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.local.ReadFlowDatabase
+import com.example.readflow.data.repository.AnnotationPdfExporter
+import com.example.readflow.data.repository.AnnotationRepository
+import com.example.readflow.data.repository.BookRepository
+import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.AppError
+import com.example.readflow.model.ResultState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import com.example.readflow.feature.annotations.R as AnnotationsR
+
+/**
+ * RP-188 (spec 4.1): a failed load must say so - error title + the real
+ * reason - instead of borrowing the empty-state copy, and an attached
+ * image/crop capture must announce itself to TalkBack instead of staying
+ * silent.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AnnotationsErrorStateTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val mainDispatcher = UnconfinedTestDispatcher()
+    private val bookId = "b1"
+
+    private lateinit var db: ReadFlowDatabase
+    private lateinit var annotationRepository: AnnotationRepository
+    private lateinit var context: Context
+    private var viewModel: AnnotationsViewModel? = null
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        annotationRepository = AnnotationRepository(annotationDao = db.annotationDao())
+    }
+
+    @After
+    fun tearDown() {
+        // Stop the VM's collectors before the in-memory DB goes away, so no
+        // flow emission races the close and leaks into the next test class.
+        viewModel?.viewModelScope?.cancel()
+        viewModel = null
+        db.close()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun errorState_showsTheErrorTitleAndTheRealReason_notTheEmptyCopy() {
+        compose.setContent {
+            MaterialTheme {
+                AnnotationsResultBody(
+                    items = ResultState.Error(AppError.Io(), retryable = false),
+                    onJumpToAnnotation = {},
+                    onRowDelete = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText(context.getString(AnnotationsR.string.annotations_error_title))
+            .assertIsDisplayed()
+        compose.onNodeWithText(AppError.Io().userMessage).assertIsDisplayed()
+        compose
+            .onNodeWithText(context.getString(AnnotationsR.string.annotations_empty_title))
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun unsupportedState_keepsTheErrorTitle_andShowsItsReason() {
+        compose.setContent {
+            MaterialTheme {
+                AnnotationsResultBody(
+                    items = ResultState.Unsupported("This book format has no annotations list."),
+                    onJumpToAnnotation = {},
+                    onRowDelete = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText(context.getString(AnnotationsR.string.annotations_error_title))
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText("This book format has no annotations list.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun permissionDeniedState_keepsTheErrorTitle_andTheHonestBody() {
+        compose.setContent {
+            MaterialTheme {
+                AnnotationsResultBody(
+                    items = ResultState.PermissionDenied("storage"),
+                    onJumpToAnnotation = {},
+                    onRowDelete = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose
+            .onNodeWithText(context.getString(AnnotationsR.string.annotations_error_title))
+            .assertIsDisplayed()
+        compose
+            .onNodeWithText(context.getString(AnnotationsR.string.annotations_error_body))
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun imageAttachmentRow_announcesItsPreviewToTalkBack() {
+        // Seed before the VM exists so its first emission already has the row.
+        runBlocking {
+            annotationRepository.create(
+                bookId = bookId,
+                type = AnnotationType.IMAGE,
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = null,
+                mediaPath = "/missing/attachment.png",
+            )
+        }
+        val vm = AnnotationsViewModel(
+            savedStateHandle = SavedStateHandle(mapOf("bookId" to bookId)),
+            appContext = context,
+            repository = annotationRepository,
+            bookRepository = BookRepository(
+                db.bookDao(),
+                db.readingPositionDao(),
+                db.annotationDao(),
+                db.sessionDao(),
+                db.collectionDao(),
+                db,
+                FileStore(context),
+            ),
+            fileStore = FileStore(context),
+            pdfExporter = AnnotationPdfExporter(),
+        )
+        viewModel = vm
+        compose.setContent {
+            AnnotationsScreen(onBack = {}, onJumpToAnnotation = {}, viewModel = vm)
+        }
+
+        val preview = context.getString(AnnotationsR.string.annotations_attachment_preview_cd)
+        // Room's flow emits off the main dispatcher, so give the list a
+        // bounded window to render the seeded row before asserting.
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose
+                .onAllNodes(
+                    hasContentDescription(preview),
+                    useUnmergedTree = true,
+                )
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        // The Image node keeps its own semantics in the unmerged tree...
+        compose.onNodeWithContentDescription(preview, useUnmergedTree = true).assertExists()
+        // ...and the merged row label names the attachment for TalkBack.
+        compose.onNodeWithContentDescription(preview, substring = true).assertIsDisplayed()
+    }
+}

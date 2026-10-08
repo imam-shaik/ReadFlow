@@ -51,6 +51,7 @@ fun AnnotationRow(
     dotColorName: String? = null,
     typeText: String? = null,
     mediaContent: (@Composable () -> Unit)? = null,
+    mediaDescription: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
@@ -62,6 +63,9 @@ fun AnnotationRow(
         append(", $metaLabel")
         quote?.let { append(", $it") }
         notePreview?.let { append(", note: $it") }
+        // RP-188: the merged surface swallows child semantics, so an image
+        // attachment must be named here or TalkBack never hears it.
+        mediaDescription?.let { append(", $it") }
     }
     Row(modifier = modifier, verticalAlignment = Alignment.Top) {
         Surface(

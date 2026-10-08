@@ -55,4 +55,7 @@
     <string name="annotations_export_started">Export ready — choose where to save it</string>
     <string name="annotations_export_done">Export saved</string>
     <string name="annotations_export_failed">Couldn\'t create the export file</string>
+    <string name="annotations_error_title">Couldn\'t load annotations</string>
+    <string name="annotations_error_body">Something went wrong showing this book\'s annotations.</string>
+    <string name="annotations_attachment_preview_cd">Attachment preview</string>
 </resources>
