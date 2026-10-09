@@ -256,7 +256,7 @@
 | RP-205 | MED | Nav: string routes, settings not routes, 1/3 deep links, inert `navDeepLink` | Type-safe routes; 3 links; wire deep link | nav tests | DONE 2026-10-08 |
 | RP-206 | MED | F13 gaps: no diagnostics; incomplete panes; dead `setTapZones`/`setFlag` | Implement or wire/delete | pane checklist | TODO |
 | RP-207 | MED | Wizard accepts mask=0, invalid reminder, past dates | Guards | validation tests | DONE `67121e2` |
-| RP-208 | LOW | Enum `.name ==` comparisons | Typed | build/tests | TODO |
+| RP-208 | LOW | Enum `.name ==` comparisons | Typed | build/tests | DONE `98fe6ff` |
 | RP-209 | LOW | Goals/settings hardcoded strings & locale formatting | Resources + formatting | string lint | TODO |
 | RP-210 | LOW | No previews in goals/settings | `@Preview` | preview compile | TODO |
 | RP-211 | LOW | Indexer swallows `CancellationException`; coverage clamp wrong | Rethrow + correct clamp | indexer test | DONE `7402e69` |

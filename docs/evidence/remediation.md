@@ -6808,6 +6808,44 @@ the screen's public contract (and every existing test) untouched. No test
 drives a live window resize (width is injected per test), and a real
 foldable/tablet emulator run is still outstanding.
 
+### RP-208 — Enum `.name ==` comparisons → typed — DONE 2026-10-09
+
+**Finding.** Repo sweep of `src/main` Kotlin found three comparisons standing in for an enum through a string. `GoalsScreen.kt` gated the list card's **Cancel goal** action with `item.goal.status.name == "ACTIVE"`. `GoalDetailScreen.kt` laundered the type the other way round: `GoalDetailContent(status: String)` fed by `goal.status.name`, then `status == "DONE"` for the card label and `status == "ACTIVE" || status == "PAUSED"` for *Mark as done*. All three keep compiling when a constant is renamed or a literal mistyped, and the wrong branch ships silently. Persistence `.name` writes and the already-typed `GoalDetailStatus` `when` were left alone (rule 12).
+
+**Fix.** `GoalDetailContent.status` is now a `GoalStatus` — the call site passes `goal.status`, both previews pass constants, and the label/mark-done branches compare `GoalStatus.DONE` / `GoalStatus.ACTIVE` / `GoalStatus.PAUSED`. `GoalsScreen` compares `item.goal.status == GoalStatus.ACTIVE`. `GoalCard` went `private` → `internal` so its branch is directly testable (precedent: `internal fun NewGoalDialog` in the same file).
+
+**Test evidence.**
+- RED first: new `EnumNameComparisonContractTest` (`app/src/test`, runs in `testDebugUnitTest` beside `NonNegotiableSourceTest`) failed exactly twice — `noStringStandsInForAnEnumNameInMainSources` → `GoalsScreen.kt` (`.name == "…"`), `statusIsComparedWithType_notWithAnEnumNameLiteral` → `GoalDetailScreen.kt` (`status == "…"`); `scan_coversTheWholeTree` passed, so the walk was live.
+- GREEN: `:feature:goals:testDebugUnitTest` **35 tests / 0 failures / 0 errors** (8 classes) including new `GoalCardTest` (2) and three new `GoalDetailContentTest` cases (ACTIVE → "Active" + *Mark as done*; DONE → "Goal met" + no *Mark as done*; PAUSED → "Paused" + *Mark as done*); `:app:testDebugUnitTest --tests com.example.readflow.EnumNameComparisonContractTest` **3 / 0**.
+- LazyColumn note: the action buttons sit in the list's last item, so `assertShown` now scrolls with `performScrollToNode` before asserting and the DONE case calls `scrollToActions()` before asserting absence. Without that the button was outside the composition and the assertion passed vacuously.
+
+**Mutations — 6/6 killed** (each restored from a `.fixed` copy afterwards):
+
+| # | Mutation | Killed by |
+|---|---|---|
+| M1 | `GoalsScreen` restored to HEAD (`.name == "ACTIVE"`) | contract `noStringStandsInForAnEnumName…` FAILED |
+| M2 | `GoalDetailScreen` restored to HEAD (`status == "DONE"` / `"ACTIVE"`) | contract `statusIsComparedWithType…` FAILED |
+| M3 | `== GoalStatus.PAUSED` instead of `ACTIVE` | `GoalCardTest` 2/2 FAILED |
+| M4 | cancel guard deleted (always offered) | `nonActiveGoals_hideCancel` FAILED |
+| M5 | DONE branch → `== GoalStatus.ACTIVE` | `doneGoal_saysGoalMet…` + `activeGoal_saysActive…` FAILED |
+| M6 | mark-done gate → ACTIVE only (PAUSED dropped) | `pausedGoal_saysPaused…` FAILED |
+
+M6 first reported "survived": the file restore and the mutation were issued in the same message and raced — re-applied sequentially and killed. M2 runs only the app contract test (reverting `GoalDetailScreen` breaks the goals test compile by design).
+
+**Commands + results.**
+- `.\gradlew.bat :feature:goals:testDebugUnitTest` → BUILD SUCCESSFUL, 35/0 (8 XML reports, 0 failures, 0 errors).
+- `gate.ps1 -LogName rp208g1 -Tasks ':feature:goals:testDebugUnitTest :feature:goals:lintDebug :app:assembleDebug :app:lintDebug'` → `EXIT=0 ATTEMPT=1` (1m55s). `:feature:goals:lintDebug` **0 errors / 2 warnings** (pre-existing `PluralsCandidate` ×2, strings.xml:13,109) + 4 `Hint`s (pre-existing `AutoboxingStateCreation`); `:app:lintDebug` **0 errors / 3 warnings**, all pre-existing and outside this row's files (`UnusedAttribute` manifest, `GradleDependency` version toml, `UseKtx` CoverGenerator.kt).
+- `gate.ps1 -LogName rp208g2 -Tasks ':app:testDebugUnitTest --tests com.example.readflow.EnumNameComparisonContractTest'` → `EXIT=0 ATTEMPT=1` (17s), 3/0 (separate invocation: `--tests` would otherwise filter the goals task too).
+- Code commit `98fe6ff` (5 files, +259/−11) by pathspec; plan row 259 flipped with this evidence.
+
+**PR gate (edgecase §131).** data safety — no database, repository or importer touched; storage `.name` encodings unchanged. performance — enum identity comparison, no allocation, no new I/O. document correctness — no document engine touched. lifecycle — no new `remember`/state; card visibility semantics unchanged and now covered by tests. security — nothing logged, exported or transmitted; the contract test reads only repo sources. UX — same branches, same strings (behaviour tests green); no failure/empty/offline surface added. testing — RED→GREEN documented, 6 mutations; gaps below.
+
+**Known gaps / deviations.**
+- Contract pattern B matches identifiers literally named `status`; a differently named laundered parameter would slip through. Widening it risks false positives on data-layer `entity.status == "…"`, so it stays scoped.
+- Only `src/main` is scanned (repo-wide for `.name ==`, repo-wide for `status == "ALL_CAPS"`); tests and generated code are out of scope.
+- The parameter keeps the name `status` (now typed); renaming to `goalStatus` would churn call sites without behaviour gain (rule 12).
+- Row gate "build/tests" met; no UI-visible change is intended — the three behaviour tests exist to prove that.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make
