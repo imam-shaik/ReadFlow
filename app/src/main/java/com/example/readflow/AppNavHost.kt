@@ -117,7 +117,11 @@ fun AppNavHost(
         val link = pendingBook ?: return@LaunchedEffect
         if (settings.onboardingDone) {
             deepLinkBus.consumeBook()
-            navController.navigate(ReaderRoute(link.bookId, link.page))
+            // RP-212: a re-delivered intent (onNewIntent) must not stack a
+            // second Reader on top of the first.
+            navController.navigate(ReaderRoute(link.bookId, link.page)) {
+                launchSingleTop = true
+            }
         }
     }
 

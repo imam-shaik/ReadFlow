@@ -1,6 +1,7 @@
 package com.example.readflow
 
 import androidx.core.net.toUri
+import androidx.lifecycle.SavedStateHandle
 import com.example.readflow.data.DeepLinks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,7 +52,7 @@ class DeepLinkValidationTest {
 
     @Test
     fun bus_dropsHostileId_slotStaysEmpty() {
-        val bus = DeepLinkBus()
+        val bus = DeepLinkBus(SavedStateHandle())
 
         bus.postBook("a/b")
         assertNull(bus.pendingBook.value)
@@ -124,7 +125,7 @@ class DeepLinkValidationTest {
     /** RP-205: a non-routable page drops the whole bus slot, not just the page. */
     @Test
     fun bus_dropsInvalidPage_neverLandsElsewhere() {
-        val bus = DeepLinkBus()
+        val bus = DeepLinkBus(SavedStateHandle())
 
         bus.postBook(uuid, page = 0)
         assertNull(bus.pendingBook.value)

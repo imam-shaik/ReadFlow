@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,11 +38,15 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var importIntentBus: ImportIntentBus
 
-    @Inject lateinit var deepLinkBus: DeepLinkBus
     @Inject lateinit var annotationJumpBus: AnnotationJumpBus
 
     /** RP-205 (BUILD_PLAN 140): `readflow://annotation/{id}` resolves its book. */
     @Inject lateinit var annotationRepository: com.example.readflow.data.repository.AnnotationRepository
+
+    // RP-212: activity-scoped, SavedStateHandle-backed (see DeepLinkBus) -
+    // same instance is handed to AppNavHost below, so posts and consumption
+    // share one slot that survives process death.
+    private val deepLinkBus: DeepLinkBus by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

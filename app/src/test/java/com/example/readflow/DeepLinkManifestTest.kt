@@ -2,6 +2,7 @@ package com.example.readflow
 
 import android.content.Intent
 import android.net.Uri
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.data.DeepLinks
 import org.junit.Assert.assertEquals
@@ -89,7 +90,7 @@ class DeepLinkManifestTest {
 
     @Test
     fun deepLinkBus_slotRoundTrip() {
-        val bus = DeepLinkBus()
+        val bus = DeepLinkBus(SavedStateHandle())
         assertNull(bus.pendingBook.value)
 
         bus.postBook("b1")
@@ -103,7 +104,7 @@ class DeepLinkManifestTest {
     /** RP-205: the page rides the slot; a non-routable page drops the link. */
     @Test
     fun deepLinkBus_pageRoundTrip_andInvalidPageIsDropped() {
-        val bus = DeepLinkBus()
+        val bus = DeepLinkBus(SavedStateHandle())
 
         bus.postBook("b1", page = 12)
         assertEquals("b1", bus.pendingBook.value?.bookId)
