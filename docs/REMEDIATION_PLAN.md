@@ -244,18 +244,18 @@
 | RP-193 | HIGH | F10 dashboard shell | today/week/month/all-time, words, per-book, longest streak (033), heat-map, bar chart | engine + UI tests | DONE `c5e08b2` (+ `c18cb8a` `995d8bc` `8f53aba`) |
 | RP-194 | HIGH ⚖ | 0/14 phase evidence; **ADR-001 missing** | Create evidence stubs (honest status) + ADR-001 + all ⚖ ADRs | file inventory | DONE `0087fcc` (verified 2026-10-08) |
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | DONE `5528d60` |
-| RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | TODO |
+| RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | DONE `67121e2` |
 | RP-197 | MED | Goals never auto-complete on book finish | Wire + summary sheet | finish-flow test | DONE `3c23440` |
 | RP-198 | MED | Permission flow: every toggle, no explain, no wizard banner, free-text time | Explain→first-reminder only; banner; time picker | permission test | TODO |
 | RP-199 | MED Dep 006/021/048 | One reminder/goal; no every-N-days UI; channel created 3× | Multiple + UI + single creation point | CRUD tests | TODO |
 | RP-200 | MED | Settings pane + goal wizard lost on rotation | `rememberSaveable`/VM-held | rotation tests | TODO |
 | RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | DONE 2026-10-09 |
 | RP-202 | MED | Unlabelled switches/sliders for TalkBack | `toggleable(role)` + labels | a11y test | DONE 2026-10-09 |
-| RP-203 | MED | Single-letter day chips; hardcoded contentDescriptions | Full names + resources | a11y test | TODO |
+| RP-203 | MED | Single-letter day chips; hardcoded contentDescriptions | Full names + resources | a11y test | DONE `67121e2` |
 | RP-204 | MED | Goal UiStates not sealed; Stats reuses Goals VM | Sealed + dedicated `StatsViewModel` | state tests | DONE `d918654` |
 | RP-205 | MED | Nav: string routes, settings not routes, 1/3 deep links, inert `navDeepLink` | Type-safe routes; 3 links; wire deep link | nav tests | DONE 2026-10-08 |
 | RP-206 | MED | F13 gaps: no diagnostics; incomplete panes; dead `setTapZones`/`setFlag` | Implement or wire/delete | pane checklist | TODO |
-| RP-207 | MED | Wizard accepts mask=0, invalid reminder, past dates | Guards | validation tests | TODO |
+| RP-207 | MED | Wizard accepts mask=0, invalid reminder, past dates | Guards | validation tests | DONE `67121e2` |
 | RP-208 | LOW | Enum `.name ==` comparisons | Typed | build/tests | TODO |
 | RP-209 | LOW | Goals/settings hardcoded strings & locale formatting | Resources + formatting | string lint | TODO |
 | RP-210 | LOW | No previews in goals/settings | `@Preview` | preview compile | TODO |

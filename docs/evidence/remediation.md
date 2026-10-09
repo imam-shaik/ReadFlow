@@ -6653,6 +6653,46 @@ four restored; restoration run `5/0`.
   `--tests …DocumentBookIndexerTest`. Worth its own investigation — the
   concurrent session owns the cover tests.
 
+### RP-196 + RP-203 + RP-207 — goal wizard: editable start date, draft guards and pronounceable day chips — DONE 2026-10-09
+
+**Finding.**
+- RP-196: the wizard's start was hardwired to `GoalEngine.today()` in `GoalsScreen.kt`, so a back-dated goal ("I started this last week") could not be expressed, and the finish preview counted from today instead of from the goal's start.
+- RP-203: `ReadingDaysPicker` chips were single letters (`goal_day_m` … `goal_day_s2` → "M T W T F S S"), which TalkBack reads as an indistinguishable stream of letters, and `GoalDetailScreen` announced progress from a hardcoded English literal (`"book progress: N percent"`).
+- RP-207: `NewGoalDialog` gated Create on `selectedBookId != null && (days > 0 || date != null)` — a reading-day mask of 0, a reminder that was on with no schedulable time and a finish date before today were all accepted, and `GoalsViewModel.createGoal` wrote whatever it was handed.
+
+**Fix.**
+- `GoalEngine` (core/model) now holds the whole contract: `MINUTES_PER_DAY`, `DraftError` (`NO_READING_DAYS`, `TARGET_NOT_POSITIVE`, `START_IN_FUTURE`, `FINISH_IN_PAST`, `REMINDER_TIME_INVALID`), `GoalDraft` and `draftError(draft, today)`. Rules run from structural to the field still being filled in — the target check is last, so "no duration typed yet" can never mask a real problem.
+- RP-196: `NewGoalDialog` shows a read-only start-date field (default today) with its own calendar picker; `GoalsScreen` passes `startDateIso` to `GoalsViewModel.createGoal(…, startDateIso)`, which parses it (today when absent) and derives both the stored `startDate` and the days-mode finish preview from that day (was `finishByDate(today, …)`). The dialog body is `verticalScroll` now that it carries one more field.
+- RP-207: the dialog builds a `GoalDraft` on every recomposition and derives one verdict: `canCreate = selectedBookId != null && draftError == null`, plus a single red line naming the problem (`goal_error_*`). `GoalsViewModel.createGoal` runs the same `draftError` before touching the repository, so no caller can commit an illegal goal. The reminder switch carries `testTag(REMINDER_SWITCH_TAG)` (same convention as the LibraryScreen tags).
+- RP-203: day chips renamed to full weekday names (`goal_day_monday` … `goal_day_sunday`) and the two rows became `FlowRow`s — seven words do not fit one line on a phone. The progress bar's `contentDescription` comes from `goal_progress_cd` = `Book progress: %1$d%%`, read with `stringResource` *outside* the `semantics {}` block (a composable cannot run inside it).
+
+**Test evidence.**
+- RED → GREEN (pure logic): `GoalEngineTest.draftError_reportsTheRealProblemBeforeTheUntypedTarget` failed against the original rule order (target checked before the reminder, so an empty duration hid an unschedulable reminder) and passes after the reorder.
+- GREEN: `:core:model:testDebugUnitTest` **288 tests / 0 failures** (287 + the ordering test); `:feature:goals:testDebugUnitTest` **30 / 0** —
+  - `GoalsViewModelTest` (3): past finish rejected, empty reading mask rejected, chosen start date honored.
+  - `NewGoalDialogTest` (4): start field defaults to today and opens its picker; Create hands the start and the typed days through; mask 0 disables Create and says why; reminder on with an empty hour disables Create and says why.
+  - `ReadingDaysPickerTest` (2): full weekday names present and no bare "M"; clicking a day toggles its bit.
+  - `GoalDetailContentTest.progressContentDescription_comesFromResources`: announces `Book progress: 34%` for 120/352 pages.
+- The first `NewGoalDialogTest` run failed 1 of 4 (the reminder case) — that is exactly the ordering defect the new pure test locks down.
+
+**Mutation.** 5/5 killed; every mutation was reverted from a pre-made backup and the module re-run green afterwards.
+- M1 delete `if (GoalEngine.draftError(draft) != null) return@launch` → 2 failures (`GoalsViewModelTest`).
+- M2 `val start = GoalEngine.today()` (ignore `startDateIso`) → 1 failure (`createGoal_honorsTheChosenStartDate`).
+- M3 `goal_day_monday` value back to `M` → 2 failures (both `ReadingDaysPickerTest` tests).
+- M4 `canCreate = selectedBookId != null` → 2 failures (both `NewGoalDialogTest` gating tests). The first attempt killed nothing because the tests had no book selected, so `selectedBookId == null` already kept the button disabled; they now select the book first.
+- M5 (the RED run above) rule order → 1 failure.
+
+**Commands + results.**
+- `.\gradlew.bat :core:model:testDebugUnitTest :feature:goals:testDebugUnitTest` → EXIT=0, BUILD SUCCESSFUL (288/0 and 30/0).
+- Gate `goalsb2`: `& "$env:TEMP\opencode\gate.ps1" -LogName goalsb2 -Tasks 'assembleDebug :feature:goals:testDebugUnitTest :feature:goals:lintDebug :core:model:testDebugUnitTest :core:model:lintDebug :core:data:testDebugUnitTest :core:data:lintDebug checkModuleDependencies'` → **EXIT=0 ATTEMPT=1**, BUILD SUCCESSFUL in 1m 27s. Tests: core:model 288/0, feature:goals 30/0, core:data 168/0. Lint: feature:goals 0 errors / 2 warnings (both pre-existing `PluralsCandidate` at `strings.xml:13` and `:109`), core:model 0/0, core:data 0/0. `:app:assembleDebug` green with the other session's in-flight edits in the tree.
+- Code commit `67121e2` (11 files, +773/−32).
+
+**Known gaps / deviations.**
+- The finish-date picker cannot be driven to a *past* date in a Robolectric test (multi-month calendar navigation); the past-finish rule is covered at the pure level (`draftError_rejectsAFinishInThePast`) and at the ViewModel level (`createGoal_rejectsAFinishInThePast`).
+- Editing an existing goal's start date (the goal-detail edit dialog) is out of scope — RP-196 is the wizard (F12.1) only.
+- Reminder hours/minutes are still coerced into range (`Hour (0–23)` → `coerceIn`); only an absent or unparseable time is an error, and a leftover out-of-range value with the reminder off is passed as `null` by both the dialog and the ViewModel.
+- `:app:testDebugUnitTest` remains excluded (5 pre-existing Cover failures, documented under RP-211).
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make
