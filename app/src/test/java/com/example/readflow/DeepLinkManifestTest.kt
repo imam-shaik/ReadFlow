@@ -38,23 +38,83 @@ class DeepLinkManifestTest {
         assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
     }
 
+    /** RP-205 (BUILD_PLAN 140): deep link #2 resolves on the same book host. */
+    @Test
+    fun manifestResolvesReadflowBookPageDeepLink_toMainActivity() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            DeepLinks.bookPageUri("abc-123", page = 12),
+        ).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            setPackage(context.packageName)
+        }
+
+        val resolved = context.packageManager.resolveActivity(
+            intent,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+        )
+
+        assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
+    }
+
+    /** RP-205 (BUILD_PLAN 140): deep link #3 resolves on the annotation host. */
+    @Test
+    fun manifestResolvesReadflowAnnotationDeepLink_toMainActivity() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val intent = Intent(Intent.ACTION_VIEW, DeepLinks.annotationUri("ann-1")).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            setPackage(context.packageName)
+        }
+
+        val resolved = context.packageManager.resolveActivity(
+            intent,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+        )
+
+        assertEquals(MainActivity::class.java.name, resolved?.activityInfo?.name)
+    }
+
     @Test
     fun deepLinkConstants_matchManifestFilter() {
         assertEquals("readflow", DeepLinks.SCHEME)
         assertEquals("book", DeepLinks.BOOK_HOST)
+        assertEquals("annotation", DeepLinks.ANNOTATION_HOST)
         assertEquals("readflow://book/{bookId}", DeepLinks.BOOK_PATTERN)
+        assertEquals("readflow://book/{bookId}/page/{page}", DeepLinks.BOOK_PAGE_PATTERN)
+        assertEquals("readflow://annotation/{annotationId}", DeepLinks.ANNOTATION_PATTERN)
     }
 
     @Test
     fun deepLinkBus_slotRoundTrip() {
         val bus = DeepLinkBus()
-        assertNull(bus.bookId.value)
+        assertNull(bus.pendingBook.value)
 
         bus.postBook("b1")
-        assertEquals("b1", bus.bookId.value)
+        assertEquals("b1", bus.pendingBook.value?.bookId)
+        assertNull(bus.pendingBook.value?.page)
 
         bus.consumeBook()
-        assertNull(bus.bookId.value)
+        assertNull(bus.pendingBook.value)
+    }
+
+    /** RP-205: the page rides the slot; a non-routable page drops the link. */
+    @Test
+    fun deepLinkBus_pageRoundTrip_andInvalidPageIsDropped() {
+        val bus = DeepLinkBus()
+
+        bus.postBook("b1", page = 12)
+        assertEquals("b1", bus.pendingBook.value?.bookId)
+        assertEquals(12, bus.pendingBook.value?.page)
+
+        bus.consumeBook()
+        bus.postBook("b1", page = 0)
+        assertNull(bus.pendingBook.value)
+
+        bus.postBook("a/b", page = 3)
+        assertNull(bus.pendingBook.value)
     }
 
     @Test

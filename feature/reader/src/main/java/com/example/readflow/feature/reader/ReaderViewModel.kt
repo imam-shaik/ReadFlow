@@ -195,6 +195,12 @@ class ReaderViewModel @Inject constructor(
     val bookId: String = checkNotNull(savedStateHandle["bookId"]) { "bookId missing from route" }
 
     /**
+     * RP-205 (BUILD_PLAN 140): `readflow://book/{id}/page/{page}` rides as the
+     * typed route's optional `page` argument (null for every normal launch).
+     */
+    private val deepLinkPage: Int? = savedStateHandle[PAGE_ARG]
+
+    /**
      * RP-107: every reader launch runs under this handler — a background failure
      * is logged (never delivered to the default handler, which would crash the
      * process) and the UI keeps the last good state instead of white-screening.
@@ -1404,7 +1410,15 @@ class ReaderViewModel @Inject constructor(
                     }
                     // RP-106: seed the session's monotonic max from the stored value.
                     furthestPage = maxOf(furthestPage, bookRepository.savedFurthestPage(bookId))
-                    val saved = bookRepository.savedLocation(bookId)
+                    // RP-205 (BUILD_PLAN 140): a page deep link wins over the
+                    // saved position - without one the saved location resumes.
+                    // RP-205 (BUILD_PLAN 140): a page deep link wins over the
+                    // saved position - without one the saved location resumes.
+                    val saved = if (deepLinkPage == null) {
+                        bookRepository.savedLocation(bookId)
+                    } else {
+                        null
+                    }
                     if (saved != null) {
                         runCatching { s.goTo(saved) }
                         _resumedAtPage.value = when (saved) {
@@ -1453,8 +1467,12 @@ class ReaderViewModel @Inject constructor(
                     // F9.2: persisted highlights re-render in the navigator.
                     restoreHighlights(s)
                     // RP-150 (F9.1): a row tap that arrived during open() jumps
-                    // now — after the restore, so the tap wins over resuming.
+                    // now - after the restore, so the tap wins over resuming.
                     tryJumpToPending()
+                    // RP-205: land on the deep-linked page last, after the
+                    // restore and any annotation jump (goToPage coerces into
+                    // the session's real page range).
+                    deepLinkPage?.let { goToPage(it) }
                 },
                 onFailure = { e ->
                     val appError = e as? AppError
@@ -1863,6 +1881,12 @@ class ReaderViewModel @Inject constructor(
     companion object {
         /** RP-107: log tag for reader coroutine failures (never shown to the user). */
         private const val LOG_TAG = "ReadFlowReader"
+
+        /**
+         * RP-205 (BUILD_PLAN 140): the typed route's optional page argument
+         * (`readflow://book/{id}/page/{page}`); matches `ReaderRoute.page`.
+         */
+        private const val PAGE_ARG = "page"
 
         private val FULL_PAGE = NormRect(l = 0f, t = 0f, r = 1f, b = 1f)
 

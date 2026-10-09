@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    // RP-205: type-safe nav routes are @Serializable (nav 2.10 / BUILD_PLAN 140).
+    alias(libs.plugins.serialization)
 }
 
 android {
@@ -87,6 +89,9 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.hilt.androidx.work)
     implementation(libs.hilt.navigation.compose)
+    // RP-205: @Serializable route classes (plugin above; json is the pinned
+    // catalog artifact already used by core:data - no new version).
+    implementation(libs.serialization.json)
     // MainActivity hosts engine-owned reader fragments (F4/N6).
     implementation(libs.fragment.ktx)
     ksp(libs.hilt.compiler)

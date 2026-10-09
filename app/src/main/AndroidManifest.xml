@@ -70,6 +70,8 @@
             </intent-filter>
 
             <!-- E.1/F12.4 deep links: notification taps land on the exact book.
+                 The book host's any-path filter also covers RP-205's page link
+                 (readflow://book/{id}/page/{page} - same host, deeper path).
                  Keep scheme/host in sync with com.example.readflow.data.DeepLinks. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -77,6 +79,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="readflow" />
                 <data android:host="book" />
+            </intent-filter>
+
+            <!-- RP-205 (BUILD_PLAN 140): deep link #3 - readflow://annotation/{id}
+                 resolves the owning book and lands on its annotation.
+                 Keep scheme/host in sync with DeepLinks.ANNOTATION_HOST. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="readflow" />
+                <data android:host="annotation" />
             </intent-filter>
         </activity>
 

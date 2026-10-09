@@ -22,15 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.navArgument
-import androidx.navigation.navDeepLink
+import androidx.navigation.toRoute
 import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.feature.annotations.AnnotationsScreen
@@ -44,40 +44,43 @@ import com.example.readflow.feature.settings.onboarding.OnboardingScreen
 import com.example.readflow.feature.settings.SettingsScreen
 import com.example.readflow.feature.speedread.SpeedReadingScreen
 
-private data class TopLevelRoute(
-    val route: String,
+private data class TopLevelTab(
+    val destination: Any,
     val labelRes: Int,
     val icon: ImageVector,
+    /** Reified `hasRoute<T>` per tab - the public API is type-based (RP-205). */
+    val matches: (NavDestination) -> Boolean,
 )
 
-private val topLevelRoutes = listOf(
-    TopLevelRoute(Routes.LIBRARY, R.string.nav_library, Icons.Default.LibraryBooks),
-    TopLevelRoute(Routes.GOALS, R.string.nav_goals, Icons.Default.Flag),
-    TopLevelRoute(Routes.STATS, R.string.nav_stats, Icons.Default.BarChart),
-    TopLevelRoute(Routes.SETTINGS, R.string.nav_settings, Icons.Default.Settings),
+private val topLevelTabs = listOf(
+    TopLevelTab(
+        LibraryRoute,
+        R.string.nav_library,
+        Icons.Default.LibraryBooks,
+        matches = { it.hasRoute<LibraryRoute>() },
+    ),
+    TopLevelTab(
+        GoalsRoute,
+        R.string.nav_goals,
+        Icons.Default.Flag,
+        matches = { it.hasRoute<GoalsRoute>() },
+    ),
+    TopLevelTab(
+        StatsRoute,
+        R.string.nav_stats,
+        Icons.Default.BarChart,
+        matches = { it.hasRoute<StatsRoute>() },
+    ),
+    TopLevelTab(
+        SettingsRoute(),
+        R.string.nav_settings,
+        Icons.Default.Settings,
+        matches = { it.hasRoute<SettingsRoute>() },
+    ),
 )
 
-private object Routes {
-    const val LIBRARY = "library"
-    const val GOALS = "goals"
-    const val STATS = "stats"
-    const val SETTINGS = "settings"
-    // RP-140 (F7): the settings destination with its optional pane query arg -
-    // navigate("settings") still matches it (pane defaults to null = hub).
-    const val SETTINGS_DEST = "settings?pane={pane}"
-    const val SETTINGS_APPEARANCE = "settings?pane=appearance"
-    const val ONBOARDING = "onboarding"
-    const val READER = "reader/{bookId}"
-    const val ANNOTATIONS = "annotations/{bookId}"
-    const val SPEED = "speed/{bookId}"
-    const val GOAL_DETAIL = "goal/{goalId}"
-    const val BOOK_DETAIL = "book/{bookId}"
-    fun reader(bookId: String) = "reader/$bookId"
-    fun annotations(bookId: String) = "annotations/$bookId"
-    fun speed(bookId: String) = "speed/$bookId"
-    fun goalDetail(goalId: String) = "goal/$goalId"
-    fun bookDetail(bookId: String) = "book/$bookId"
-}
+/** RP-205: pane names ride as the typed [SettingsRoute] argument. */
+private const val SETTINGS_PANE_APPEARANCE = "appearance"
 
 /**
  * @param settings the cached app settings — D.4: decides once whether the
@@ -93,25 +96,28 @@ fun AppNavHost(
     // D.4: the gate is decided ONCE per composition (remember) — finishing or
     // skipping writes the flag, and the explicit navigate below drives the
     // transition, so a mid-flow flag write can never rebuild the graph.
-    val startDestination by rememberSaveable {
-        mutableStateOf(if (settings.onboardingDone) Routes.LIBRARY else Routes.ONBOARDING)
+    val startOnboarding by rememberSaveable {
+        mutableStateOf(!settings.onboardingDone)
     }
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    // The settings destination carries an optional pane query arg, so the back
-    // stack reports its PATTERN ("settings?pane={pane}"); the tab bar matches
-    // bare routes, so the query suffix is stripped before comparing.
-    val currentRoute = backStackEntry?.destination?.route?.substringBefore('?')
-    val onTopLevel = topLevelRoutes.any { it.route == currentRoute }
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = currentEntry?.destination
+    // RP-205: typed routes replace the old "settings?pane={pane}" pattern
+    // string, so tab matching is a type check - no substring hacks.
+    val onTopLevel = currentDestination?.let { destination ->
+        topLevelTabs.any { tab -> tab.matches(destination) }
+    } == true
 
-    // E.1/F12.4: a pending `readflow://book/{id}` (notification tap) opens the
-    // reader once the graph exists; the bus slot is consumed exactly once.
-    // onboardingDone guarantees the target is reachable (not blocked by the gate).
-    val pendingBookId by deepLinkBus.bookId.collectAsStateWithLifecycle()
-    LaunchedEffect(pendingBookId, settings.onboardingDone) {
-        val bookId = pendingBookId ?: return@LaunchedEffect
+    // E.1/F12.4 + RP-205: a pending `readflow://` link (notification tap)
+    // opens the reader once the graph exists; the bus slot is consumed
+    // exactly once. A page target (deep link #2) wins over the saved
+    // position inside the reader. onboardingDone guarantees the target is
+    // reachable (not blocked by the gate).
+    val pendingBook by deepLinkBus.pendingBook.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingBook, settings.onboardingDone) {
+        val link = pendingBook ?: return@LaunchedEffect
         if (settings.onboardingDone) {
             deepLinkBus.consumeBook()
-            navController.navigate(Routes.reader(bookId))
+            navController.navigate(ReaderRoute(link.bookId, link.page))
         }
     }
 
@@ -124,11 +130,11 @@ fun AppNavHost(
         bottomBar = {
             if (onTopLevel) {
                 NavigationBar {
-                    topLevelRoutes.forEach { item ->
+                    topLevelTabs.forEach { tab ->
                         NavigationBarItem(
-                            selected = currentRoute == item.route,
+                            selected = currentDestination?.let { tab.matches(it) } == true,
                             onClick = {
-                                navController.navigate(item.route) {
+                                navController.navigate(tab.destination) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
                                     }
@@ -136,8 +142,8 @@ fun AppNavHost(
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(item.icon, contentDescription = null) },
-                            label = { Text(stringResource(item.labelRes)) },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(stringResource(tab.labelRes)) },
                         )
                     }
                 }
@@ -146,46 +152,38 @@ fun AppNavHost(
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = startDestination,
+            startDestination = if (startOnboarding) OnboardingRoute else LibraryRoute,
             // Scaffold's contract: apply the shell padding and consume it, so the
             // screens below count only the insets that are still unhandled.
             modifier = Modifier
                 .padding(padding)
                 .consumeWindowInsets(padding),
         ) {
-            composable(Routes.LIBRARY) {
+            composable<LibraryRoute> {
                 LibraryScreen(
-                    onOpenBook = { bookId -> navController.navigate(Routes.reader(bookId)) },
-                    onOpenBookDetail = { bookId -> navController.navigate(Routes.bookDetail(bookId)) },
+                    onOpenBook = { bookId -> navController.navigate(ReaderRoute(bookId)) },
+                    onOpenBookDetail = { bookId -> navController.navigate(BookDetailRoute(bookId)) },
                 )
             }
-            composable(
-                route = Routes.BOOK_DETAIL,
-                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
-            ) {
+            composable<BookDetailRoute> {
                 BookDetailScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenBook = { bookId -> navController.navigate(Routes.reader(bookId)) },
+                    onOpenBook = { bookId -> navController.navigate(ReaderRoute(bookId)) },
                 )
             }
-            composable(
-                route = Routes.READER,
-                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
-                deepLinks = listOf(navDeepLink { uriPattern = com.example.readflow.data.DeepLinks.BOOK_PATTERN }),
-            ) {
+            composable<ReaderRoute> {
                 ReaderScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenAnnotations = { bookId -> navController.navigate(Routes.annotations(bookId)) },
-                    onSpeedRead = { bookId -> navController.navigate(Routes.speed(bookId)) },
+                    onOpenAnnotations = { bookId -> navController.navigate(AnnotationsRoute(bookId)) },
+                    onSpeedRead = { bookId -> navController.navigate(SpeedRoute(bookId)) },
                     // RP-140 (F7): the reader's Appearance menu item lands on
                     // the settings appearance pane, not the hub.
-                    onOpenAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
+                    onOpenAppearance = {
+                        navController.navigate(SettingsRoute(pane = SETTINGS_PANE_APPEARANCE))
+                    },
                 )
             }
-            composable(
-                route = Routes.ANNOTATIONS,
-                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
-            ) {
+            composable<AnnotationsRoute> {
                 AnnotationsScreen(
                     onBack = { navController.popBackStack() },
                     // RP-150 (F9.1): the row's tap lands the annotation id in
@@ -197,41 +195,26 @@ fun AppNavHost(
                     },
                 )
             }
-            composable(
-                route = Routes.SPEED,
-                arguments = listOf(navArgument("bookId") { type = NavType.StringType }),
-            ) {
+            composable<SpeedRoute> {
                 SpeedReadingScreen(onBack = { navController.popBackStack() })
             }
-            composable(Routes.GOALS) {
+            composable<GoalsRoute> {
                 GoalsScreen(
-                    onOpenGoal = { goalId -> navController.navigate(Routes.goalDetail(goalId)) },
+                    onOpenGoal = { goalId -> navController.navigate(GoalDetailRoute(goalId)) },
                 )
             }
-            composable(
-                route = Routes.GOAL_DETAIL,
-                arguments = listOf(navArgument("goalId") { type = NavType.StringType }),
-            ) {
+            composable<GoalDetailRoute> {
                 GoalDetailScreen(onBack = { navController.popBackStack() })
             }
-            composable(Routes.STATS) { StatsScreen() }
-            composable(
-                route = Routes.SETTINGS_DEST,
-                arguments = listOf(
-                    navArgument("pane") {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    },
-                ),
-            ) { entry ->
-                SettingsScreen(initialPane = entry.arguments?.getString("pane"))
+            composable<StatsRoute> { StatsScreen() }
+            composable<SettingsRoute> { entry ->
+                SettingsScreen(initialPane = entry.toRoute<SettingsRoute>().pane)
             }
-            composable(Routes.ONBOARDING) {
+            composable<OnboardingRoute> {
                 OnboardingScreen(
                     onDone = {
-                        navController.navigate(Routes.LIBRARY) {
-                            popUpTo(Routes.ONBOARDING) { inclusive = true }
+                        navController.navigate(LibraryRoute) {
+                            popUpTo(OnboardingRoute) { inclusive = true }
                         }
                     },
                 )

@@ -24,6 +24,7 @@ import com.example.readflow.ui.theme.StatusBarAppearance
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * FragmentActivity so engine-owned reader fragments (Readium navigator, F4/N6)
@@ -38,6 +39,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var deepLinkBus: DeepLinkBus
     @Inject lateinit var annotationJumpBus: AnnotationJumpBus
+
+    /** RP-205 (BUILD_PLAN 140): `readflow://annotation/{id}` resolves its book. */
+    @Inject lateinit var annotationRepository: com.example.readflow.data.repository.AnnotationRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,17 +94,42 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * E.1/F12.4: `readflow://book/{id}` VIEW intents (reminder taps) post the
-     * book id to the bus; the nav graph consumes it exactly once. Any other
-     * scheme/host is ignored — only our own deep links are handled (§7.3).
+     * E.1/F12.4 + RP-205 (BUILD_PLAN 140): `readflow://` VIEW intents route
+     * through here, never straight into the nav graph:
+     *  - `book/{id}` posts the book (reminder taps);
+     *  - `book/{id}/page/{n}` posts the book plus the page target;
+     *  - `annotation/{id}` resolves the owning book, posts the jump id to
+     *    [annotationJumpBus] (RP-150 pulse) and the book to the reader.
+     * Any other scheme/host is ignored — only our own deep links are handled
+     * (§7.3). This bus path IS the wiring: the graph's old `navDeepLink`
+     * declaration could never fire (this activity consumed the intent first)
+     * and was removed in RP-205 rather than left inert.
      *
      * RP-190: [DeepLinks.bookIdFrom] validates the DECODED id (`[\w-]+`), so a
      * hostile `%2F`/`../` segment is dropped here instead of reaching
-     * `navController.navigate(reader/{bookId})` and crashing the graph.
+     * `navigate(ReaderRoute(...))` and crashing the graph. [DeepLinks.bookPageFrom]
+     * and [DeepLinks.annotationIdFrom] apply the same rules to their shapes.
      */
     private fun handleDeepLinkIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        DeepLinks.bookIdFrom(data)?.let(deepLinkBus::postBook)
+        // Page links first: they are a superset of the plain book shape.
+        val pageLink = DeepLinks.bookPageFrom(data)
+        if (pageLink != null) {
+            deepLinkBus.postBook(pageLink.bookId, page = pageLink.page)
+            return
+        }
+        val bookId = DeepLinks.bookIdFrom(data)
+        if (bookId != null) {
+            deepLinkBus.postBook(bookId)
+            return
+        }
+        val annotationId = DeepLinks.annotationIdFrom(data) ?: return
+        lifecycleScope.launch {
+            val ownerBookId = annotationRepository.get(annotationId)?.bookId
+                ?: return@launch
+            annotationJumpBus.post(annotationId)
+            deepLinkBus.postBook(ownerBookId)
+        }
     }
 
     /**

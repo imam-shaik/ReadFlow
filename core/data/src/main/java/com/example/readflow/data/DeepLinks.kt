@@ -23,9 +23,22 @@ import androidx.core.net.toUri
 object DeepLinks {
     const val SCHEME = "readflow"
     const val BOOK_HOST = "book"
+    const val ANNOTATION_HOST = "annotation"
 
     /** Navigation pattern for `navDeepLink` (NavArgument `bookId`). */
     const val BOOK_PATTERN = "$SCHEME://$BOOK_HOST/{bookId}"
+
+    /**
+     * RP-205 (BUILD_PLAN 140): deep link #2 - open the reader on a specific
+     * 1-based page instead of the saved location.
+     */
+    const val BOOK_PAGE_PATTERN = "$SCHEME://$BOOK_HOST/{bookId}/page/{page}"
+
+    /** RP-205 (BUILD_PLAN 140): deep link #3 - land on an annotation's book. */
+    const val ANNOTATION_PATTERN = "$SCHEME://$ANNOTATION_HOST/{annotationId}"
+
+    /** Page numbers are 1-based; 0 and negatives are never a jump target. */
+    const val MIN_PAGE_NUMBER = 1
 
     /**
      * RP-190: a book/annotation id is exactly one path segment of word
@@ -36,6 +49,43 @@ object DeepLinks {
 
     /** RP-190: `true` when [id] is safe to place in a single route segment. */
     fun isValidId(id: String?): Boolean = id != null && ID_PATTERN.matches(id)
+
+    /** RP-205: `true` when [page] is a routable 1-based page number. */
+    fun isValidPage(page: Int): Boolean = page >= MIN_PAGE_NUMBER
+
+    /**
+     * RP-205 (BUILD_PLAN 140): a validated `readflow://book/{id}/page/{page}`
+     * target. The path must be EXACTLY `{id}/page/{n}` — the page segment is
+     * digits only, parses to an int, and passes [isValidPage]; overflow,
+     * `0`, or a second path segment are hostile and return null.
+     */
+    data class BookPage(val bookId: String, val page: Int)
+
+    fun bookPageFrom(uri: Uri?): BookPage? {
+        if (uri == null) return null
+        if (uri.scheme != SCHEME || uri.host != BOOK_HOST) return null
+        val segments = uri.pathSegments
+        if (segments.size != 3 || segments[1] != "page") return null
+        val bookId = segments[0].takeIf(::isValidId) ?: return null
+        val page = segments[2]
+            .takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+            ?.toIntOrNull()
+            ?.takeIf(::isValidPage)
+            ?: return null
+        return BookPage(bookId, page)
+    }
+
+    /**
+     * RP-205 (BUILD_PLAN 140): parse + validate `readflow://annotation/{id}` —
+     * same single-segment id rules as [bookIdFrom]; the caller resolves the
+     * owning book before navigating.
+     */
+    fun annotationIdFrom(uri: Uri?): String? {
+        if (uri == null) return null
+        if (uri.scheme != SCHEME || uri.host != ANNOTATION_HOST) return null
+        if (uri.pathSegments.size != 1) return null
+        return uri.lastPathSegment?.takeIf(::isValidId)
+    }
 
     /**
      * RP-190: parse + validate a VIEW intent URI — returns the book id only
@@ -53,4 +103,16 @@ object DeepLinks {
 
     /** RP-190: outbound URIs encode the id so it stays a single path segment. */
     fun bookUri(bookId: String) = "$SCHEME://$BOOK_HOST/${Uri.encode(bookId)}".toUri()
+
+    /**
+     * RP-205: outbound page link (tests + future notification "open at page").
+     * The page rides as a plain number — no encoding needed — and the id is
+     * encoded exactly like [bookUri].
+     */
+    fun bookPageUri(bookId: String, page: Int) =
+        "$SCHEME://$BOOK_HOST/${Uri.encode(bookId)}/page/$page".toUri()
+
+    /** RP-205: outbound annotation link (tests + future notification use). */
+    fun annotationUri(annotationId: String) =
+        "$SCHEME://$ANNOTATION_HOST/${Uri.encode(annotationId)}".toUri()
 }
