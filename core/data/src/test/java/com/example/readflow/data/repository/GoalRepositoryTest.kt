@@ -121,6 +121,35 @@ class GoalRepositoryTest {
     }
 
     @Test
+    fun pause_statusRowNotRecognised_readsAsActiveAndPauses() = runTest {
+        val goal = createGoal()
+        // RP-208: the stored status is corrupt — every typed read (statusOf,
+        // toDomain) defaults it to ACTIVE, so the goal the UI shows as open
+        // must pause from the repository too, not refuse.
+        db.goalDao().upsert(
+            db.goalDao().getById(goal.id)!!.copy(status = "not-a-status"),
+        )
+
+        assertTrue(repository.pause(goal.id, now = 1_000L))
+
+        val after = repository.get(goal.id)!!
+        assertEquals(GoalStatus.PAUSED, after.status)
+        assertEquals(1_000L, after.pausedAt)
+    }
+
+    @Test
+    fun markDone_statusRowNotRecognised_readsAsActiveAndCloses() = runTest {
+        val goal = createGoal()
+        db.goalDao().upsert(
+            db.goalDao().getById(goal.id)!!.copy(status = "not-a-status"),
+        )
+
+        repository.markDone(goal.id, now = 1_000L)
+
+        assertEquals(GoalStatus.DONE, repository.get(goal.id)!!.status)
+    }
+
+    @Test
     fun resume_reactivates_andCreditsPausedSpan() = runTest {
         val goal = createGoal()
         createReminder(goal.id)

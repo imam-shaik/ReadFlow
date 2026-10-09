@@ -105,7 +105,7 @@ class GoalRepository @Inject constructor(
      */
     suspend fun markDone(id: String, now: Long = System.currentTimeMillis()) {
         val goal = goalDao.getById(id) ?: return
-        if (goal.status == GoalStatus.DONE.name) return
+        if (statusOf(goal) == GoalStatus.DONE) return
         val reminders = remindersFor(id)
         val summary = GoalEngine.completionSummary(
             startDay = GoalEngine.parseDay(goal.startDate),
@@ -178,7 +178,7 @@ class GoalRepository @Inject constructor(
      */
     suspend fun pause(id: String, now: Long = System.currentTimeMillis()): Boolean {
         val goal = goalDao.getById(id) ?: return false
-        if (goal.status != GoalStatus.ACTIVE.name || goal.pausedAt != null) return false
+        if (statusOf(goal) != GoalStatus.ACTIVE || goal.pausedAt != null) return false
         val reminders = remindersFor(id)
         database.withTransaction {
             goalDao.upsert(goal.copy(status = GoalStatus.PAUSED.name, pausedAt = now))
@@ -329,7 +329,7 @@ class GoalRepository @Inject constructor(
         readingDaysMask = readingDaysMask,
         startPage = startPage,
         minutesPerDay = minutesPerDay,
-        status = runCatching { GoalStatus.valueOf(status) }.getOrDefault(GoalStatus.ACTIVE),
+        status = statusOf(this),
         createdAt = createdAt,
         pausedAt = pausedAt,
         pausedDays = pausedDays,
