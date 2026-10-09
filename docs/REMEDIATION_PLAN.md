@@ -250,7 +250,7 @@
 | RP-199 | MED Dep 006/021/048 | One reminder/goal; no every-N-days UI; channel created 3× | Multiple + UI + single creation point | CRUD tests | TODO |
 | RP-200 | MED | Settings pane + goal wizard lost on rotation | `rememberSaveable`/VM-held | rotation tests | TODO |
 | RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | DONE 2026-10-09 |
-| RP-202 | MED | Unlabelled switches/sliders for TalkBack | `toggleable(role)` + labels | a11y test | TODO |
+| RP-202 | MED | Unlabelled switches/sliders for TalkBack | `toggleable(role)` + labels | a11y test | DONE 2026-10-09 |
 | RP-203 | MED | Single-letter day chips; hardcoded contentDescriptions | Full names + resources | a11y test | TODO |
 | RP-204 | MED | Goal UiStates not sealed; Stats reuses Goals VM | Sealed + dedicated `StatsViewModel` | state tests | DONE `d918654` |
 | RP-205 | MED | Nav: string routes, settings not routes, 1/3 deep links, inert `navDeepLink` | Type-safe routes; 3 links; wire deep link | nav tests | DONE 2026-10-08 |

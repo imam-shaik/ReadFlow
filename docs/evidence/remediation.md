@@ -8697,6 +8697,59 @@ Gate (quiet window): `gradlew :feature:settings:testDebugUnitTest
 `androidx.compose.ui.test.hasRole` / `onAllNodes` imports don't exist here
 (`onAllNodes` is a rule member; role matching is `SemanticsMatcher`).
 
+## RP-202 (row 253) - unlabelled switches/sliders for TalkBack - DONE 2026-10-09
+
+Every settings `SwitchRow` put the label in a sibling `Text` and the switch
+as its own node - TalkBack met a nameless "switch"; every settings `Slider`
+(Text above a bare track) announced a bare "slider". The speed reader's
+comprehension slider already had the right pattern (hoisted
+`contentDescription`, SpeedReadingScreen ~205), proving the fix style.
+
+Fixes (settings `SettingsScreen.kt`):
+1. `SwitchRow` is now ONE control: the Row carries
+   `Modifier.toggleable(value, onValueChange, enabled, role = Role.Switch)`
+   so label + rationale merge into the announced switch; the visual `Switch`
+   inside got `onCheckedChange = null` + `clearAndSetSemantics {}` (pure
+   presentation, never a second focus stop). Row-wide toggling also widens
+   the touch target. All 8 callers unchanged (incl. RP-201's disabled
+   privacy pair - still one disabled `Role.Switch` node each).
+2. New internal `SettingsSlider(label, value, valueRange, onValueChange)` =
+   Text + track with `semantics { contentDescription = label }`, replacing
+   the three bare Text+Slider pairs (default WPM, speed chunk width, font
+   scale).
+3. `LabeledSlider` (font size) and `DoubleStepper` (line height / spacing /
+   margins) - made `internal` for the test - attach their already-computed
+   label to the track (`labelText` hoisted first: the semantics lambda is
+   not composable).
+4. Speed reader WPM slider (SpeedReadingScreen 539): hoisted `wpmLabel` +
+   `contentDescription`, same as its sibling comprehension slider.
+
+Test: `SettingsA11ySemanticsTest` (4 tests) - one `Role.Switch` node that
+carries the privacy label text (merged), and one labelled-track assertion
+each for `SettingsSlider`, `LabeledSlider`, `DoubleStepper` (expected label
+built through the same default-locale format string, so no locale flake).
+The existing `PrivacyPaneTest`/`SwitchRow` behaviour (RP-201) stayed green
+on the new row-toggleable implementation.
+
+Mutations 4/4 caught: M1 `role = null` on the row toggleable (label+role
+test fails); M2/M3/M4 drop the `contentDescription` from `SettingsSlider` /
+`LabeledSlider` / `DoubleStepper` (each its own test fails). Reverted clean.
+
+Gate (quiet window): `gradlew :feature:settings:testDebugUnitTest
+:feature:speedread:testDebugUnitTest :feature:settings:lintDebug
+:feature:speedread:lintDebug :app:assembleDebug` = BUILD SUCCESSFUL,
+settings 36 tests/0 failed (fresh 08:28:03), speedread 65/0, lint clean.
+Compile fixes en route: `Modifier.toggleable` lives in
+`androidx.compose.foundation.selection` (not `foundation`), and `onNode` is
+a rule member (no import).
+
+Known gaps: `core:ui`'s `ScrubberWithPreview` track is still nameless - its
+real caller is `ReaderScreen.kt`, which the sibling session is actively
+editing (RP-157 area), so the wiring is deferred with this note rather than
+editing a file mid-flight; the speed reader's WPM slider semantics are
+compile-checked only (no speedread pane harness in this row's test, which
+covers the settings components).
+
 ## RP-194 (row 245) - phase evidence stubs + ADR-001 - VERIFIED DONE (row was stale) 2026-10-08
 
 The row claimed "0/14 phase evidence; ADR-001 missing". Current-tree
