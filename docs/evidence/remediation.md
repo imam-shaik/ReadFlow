@@ -8664,6 +8664,39 @@ test covers the slot); annotation-link resolution still runs in
 `lifecycleScope` (an annotation tap that dies pre-resolution is re-parsed
 from the intent on next launch, so nothing is silently lost).
 
+## RP-201 (row 252) - fake switches (N5): disabled + rationale - DONE 2026-10-09
+
+The privacy pane (F13/7.2) showed "Analytics (always off)" and "Crash
+reports (always off)" as live `Switch`es with no-op callbacks - interactive-
+looking controls that do nothing, a textbook N5 "no fake feature" violation
+(edgecase 110). The only always-false switches in the whole tree (grep
+`checked = false`) were these two.
+
+Fix: `SwitchRow` gained `enabled: Boolean = true` and
+`supportingText: String? = null` (Column label + small rationale under it);
+both privacy switches now render `enabled = false` so they announce as
+disabled and cannot be touched, with new resource strings explaining WHY
+they can never turn on (no internet permission / no collection).
+`PrivacyPane` went `private -> internal` for the UI test (same pattern as
+RP-188's `AnnotationsResultBody`). No behaviour changed for the other 8
+SwitchRow callers (defaults preserve the old contract).
+
+Test: `PrivacyPaneTest` (feature:settings first compose test - added
+`testImplementation(libs.compose.ui.test.junit4)`, same harness as
+annotations/reader): both switch nodes (`SemanticsMatcher.expectValue(Role,
+Role.Switch)` - `hasRole` does not exist in this ui-test version, verified
+against core:ui's ColourPickerRoleTest pattern) carry `assertIsNotEnabled`,
+and all four label/rationale strings are displayed.
+
+Mutations 2/2 caught: M1 re-enable the analytics switch (disabled test
+fails); M2 drop the crash rationale (rationale test fails). Reverted clean.
+
+Gate (quiet window): `gradlew :feature:settings:testDebugUnitTest
+:feature:settings:lintDebug :app:assembleDebug` = BUILD SUCCESSFUL, settings
+32 tests/0 failed (fresh 08:11:12), lint clean. Compile fix en route:
+`androidx.compose.ui.test.hasRole` / `onAllNodes` imports don't exist here
+(`onAllNodes` is a rule member; role matching is `SemanticsMatcher`).
+
 ## RP-194 (row 245) - phase evidence stubs + ADR-001 - VERIFIED DONE (row was stale) 2026-10-08
 
 The row claimed "0/14 phase evidence; ADR-001 missing". Current-tree

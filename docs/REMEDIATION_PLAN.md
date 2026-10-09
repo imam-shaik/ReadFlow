@@ -249,7 +249,7 @@
 | RP-198 | MED | Permission flow: every toggle, no explain, no wizard banner, free-text time | Explain→first-reminder only; banner; time picker | permission test | TODO |
 | RP-199 | MED Dep 006/021/048 | One reminder/goal; no every-N-days UI; channel created 3× | Multiple + UI + single creation point | CRUD tests | TODO |
 | RP-200 | MED | Settings pane + goal wizard lost on rotation | `rememberSaveable`/VM-held | rotation tests | TODO |
-| RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | TODO |
+| RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | DONE 2026-10-09 |
 | RP-202 | MED | Unlabelled switches/sliders for TalkBack | `toggleable(role)` + labels | a11y test | TODO |
 | RP-203 | MED | Single-letter day chips; hardcoded contentDescriptions | Full names + resources | a11y test | TODO |
 | RP-204 | MED | Goal UiStates not sealed; Stats reuses Goals VM | Sealed + dedicated `StatsViewModel` | state tests | DONE `d918654` |
