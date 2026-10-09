@@ -104,7 +104,12 @@ class GoalsViewModel @Inject constructor(
      * F12.1: create a goal with a user-chosen reading-day mask (chips in the wizard).
      * F12.2: finish-by-date mode — [targetDateIso] (yyyy-MM-dd) wins over
      * [targetDays], which is then derived so both stay consistent.
+     * RP-196: [startDateIso] (yyyy-MM-dd, null = today) is the goal's start.
      * Reminders default to the same days as the goal (F12.3) unless overridden.
+     * RP-207: an illegal draft is dropped here too — the dialog already gates,
+     * and [GoalEngine.draftError] is the one contract both layers share, so no
+     * other caller can commit a goal that starts in the future, finishes in the
+     * past or has no reading days.
      */
     fun createGoal(
         bookId: String,
@@ -113,9 +118,19 @@ class GoalsViewModel @Inject constructor(
         reminderTimeMinutes: Int? = null,
         readingDaysMask: Int = GoalEngine.defaultDaysMask(),
         targetDateIso: String? = null,
+        startDateIso: String? = null,
     ) {
         viewModelScope.launch {
-            val start = GoalEngine.today()
+            val start = startDateIso?.let { GoalEngine.parseDay(it) } ?: GoalEngine.today()
+            val draft = GoalEngine.GoalDraft(
+                readingDaysMask = readingDaysMask,
+                startDate = start,
+                targetDays = if (targetDateIso == null) targetDays else null,
+                finishDate = targetDateIso?.let { GoalEngine.parseDay(it) },
+                reminderEnabled = reminderTimeMinutes != null,
+                reminderMinutesOfDay = reminderTimeMinutes,
+            )
+            if (GoalEngine.draftError(draft) != null) return@launch
             val days = targetDateIso?.let { iso ->
                 GoalEngine.targetDaysBetween(start, GoalEngine.parseDay(iso))
             } ?: targetDays

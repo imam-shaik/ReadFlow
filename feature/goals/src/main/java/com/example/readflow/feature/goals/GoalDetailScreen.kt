@@ -244,13 +244,17 @@ internal fun GoalDetailContent(
                     } else {
                         0f
                     }
+                    // RP-203: the description comes from resources (D17) — a
+                    // literal here would be untranslatable and untranslated.
+                    val progressDescription = stringResource(
+                        GoalsR.string.goal_progress_cd,
+                        (fraction * 100).toInt(),
+                    )
                     LinearProgressIndicator(
                         progress = { fraction },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics {
-                                contentDescription = "book progress: ${(fraction * 100).toInt()} percent"
-                            },
+                            .semantics { contentDescription = progressDescription },
                     )
                 }
             }

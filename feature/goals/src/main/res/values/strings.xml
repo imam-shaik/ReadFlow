@@ -53,20 +53,30 @@
     <string name="goal_days_every">Every day</string>
     <string name="goal_days_weekdays">Weekdays</string>
     <string name="goal_days_weekends">Weekends</string>
-    <string name="goal_day_m">M</string>
-    <string name="goal_day_t">T</string>
-    <string name="goal_day_w">W</string>
-    <string name="goal_day_t2">T</string>
-    <string name="goal_day_f">F</string>
-    <string name="goal_day_s">S</string>
-    <string name="goal_day_s2">S</string>
+    <!-- RP-203: full weekday names — the chips used to read "M T W T F S S",
+         which TalkBack spoke as single letters. -->
+    <string name="goal_day_monday">Monday</string>
+    <string name="goal_day_tuesday">Tuesday</string>
+    <string name="goal_day_wednesday">Wednesday</string>
+    <string name="goal_day_thursday">Thursday</string>
+    <string name="goal_day_friday">Friday</string>
+    <string name="goal_day_saturday">Saturday</string>
+    <string name="goal_day_sunday">Sunday</string>
     <string name="goal_mode_days">In days</string>
     <string name="goal_mode_date">By date</string>
     <string name="goal_finish_by_date">Finish by</string>
     <string name="goal_finish_by_date_hint">Pick a date</string>
     <string name="goal_pick_date">Pick finish date</string>
+    <string name="goal_pick_start_date">Pick start date</string>
     <string name="goal_date_select">Select</string>
     <string name="goal_finish_on">Finish on %1$s</string>
+    <!-- RP-207: why the wizard's Create button is disabled. One line, named
+         after the field that must change. -->
+    <string name="goal_error_reading_days">Choose at least one reading day</string>
+    <string name="goal_error_target_positive">Enter a number of days greater than zero</string>
+    <string name="goal_error_start_future">The start date cannot be in the future</string>
+    <string name="goal_error_finish_past">The finish date must be today or later</string>
+    <string name="goal_error_reminder_time">Enter a valid reminder time</string>
     <string name="goal_action_back">Back</string>
     <string name="goal_missing">This goal no longer exists.</string>
     <string name="goal_paused">Paused</string>
@@ -77,6 +87,9 @@
     <string name="goal_pages_since">Pages read since start</string>
     <string name="goal_calendar_days_left">Calendar days left</string>
     <string name="goal_reading_days_left">Reading days left</string>
+    <!-- RP-203: was a hardcoded English literal in the progress bar's
+         contentDescription; %1$d is the whole-number percent. -->
+    <string name="goal_progress_cd">Book progress: %1$d%%</string>
     <string name="goal_daily_pages">Pages per day</string>
     <string name="goal_daily_minutes">Minutes per day</string>
     <string name="goal_daily_minutes_unknown">Minutes unknown</string>

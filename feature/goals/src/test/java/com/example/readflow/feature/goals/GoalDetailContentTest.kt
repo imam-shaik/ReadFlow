@@ -3,6 +3,7 @@ package com.example.readflow.feature.goals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import com.example.readflow.model.GoalProgress
@@ -137,5 +138,17 @@ class GoalDetailContentTest {
         // An empty target (no calculation yet) stays empty rather than
         // throwing in the middle of layout.
         assertEquals("", formatGoalDay(""))
+    }
+
+    /**
+     * RP-203 (D17): the progress bar's announced text comes from resources —
+     * it used to be a hardcoded English literal TalkBack could never translate.
+     */
+    @Test
+    fun progressContentDescription_comesFromResources() {
+        setContent()
+
+        // 120 of 352 pages → 34%.
+        compose.onNodeWithContentDescription("Book progress: 34%").assertExists()
     }
 }

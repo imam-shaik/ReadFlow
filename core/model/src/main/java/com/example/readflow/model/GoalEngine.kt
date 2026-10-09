@@ -47,6 +47,84 @@ object GoalEngine {
      */
     const val MAX_CALENDAR_SCAN_DAYS = WEEK_SPAN_DAYS * MAX_SCAN_DAYS
 
+    /** RP-207: total minutes in a day for reminder validation (rule 13). */
+    const val MINUTES_PER_DAY = 24 * 60
+
+    /**
+     * RP-207 + RP-196: the single source of truth for what a goal wizard
+     * may submit. All validation lives here so the VM and UI stay in sync.
+     */
+    enum class DraftError {
+        /** Not a single reading day is selected — the goal could never progress. */
+        NO_READING_DAYS,
+        /** The target duration is not a positive number of days. */
+        TARGET_NOT_POSITIVE,
+        /** The start date is after today (a goal cannot begin in the future). */
+        START_IN_FUTURE,
+        /** The finish line is before today (a goal that is already over at creation). */
+        FINISH_IN_PAST,
+        /** The reminder is on but the time cannot be scheduled. */
+        REMINDER_TIME_INVALID,
+    }
+
+    /** RP-196 + RP-207: a draft goal as the wizard sees it. */
+    data class GoalDraft(
+        val readingDaysMask: Int,
+        val startDate: LocalDate? = null,
+        val targetDays: Int? = null,
+        val finishDate: LocalDate? = null,
+        val reminderEnabled: Boolean = false,
+        val reminderMinutesOfDay: Int? = null,
+    )
+
+    /**
+     * RP-196 + RP-207: the single source of truth for whether a wizard draft
+     * may become a goal. Returns the first failing rule, or null when the
+     * draft is legal.
+     *
+     * The rules run from the structural (nothing readable at all) to the
+     * field the reader is still filling in, so an untyped target never hides a
+     * real problem behind an empty box.
+     */
+    fun draftError(draft: GoalDraft, today: LocalDate = today()): DraftError? {
+        // 1. At least one reading day must be selected.
+        if (draft.readingDaysMask and MASK_EVERY_DAY == 0) {
+            return DraftError.NO_READING_DAYS
+        }
+        // 2. Start date must not be in the future.
+        val start = draft.startDate ?: today
+        if (start.isAfter(today)) {
+            return DraftError.START_IN_FUTURE
+        }
+        // 3. The finish line must not already be behind us. It is either the
+        //    picked date or the day the typed duration ends — with neither
+        //    given yet there is nothing to compare and the target rule below
+        //    reports the missing value instead.
+        val finish = when {
+            draft.finishDate != null -> draft.finishDate
+            draft.targetDays != null && draft.targetDays > 0 -> finishByDate(start, draft.targetDays)
+            else -> null
+        }
+        if (finish != null && finish.isBefore(today)) {
+            return DraftError.FINISH_IN_PAST
+        }
+        // 4. Reminder must be schedulable when enabled.
+        draft.reminderMinutesOfDay?.let { minutes ->
+            if (minutes !in 0 until MINUTES_PER_DAY) {
+                return DraftError.REMINDER_TIME_INVALID
+            }
+        }
+        if (draft.reminderEnabled && draft.reminderMinutesOfDay == null) {
+            return DraftError.REMINDER_TIME_INVALID
+        }
+        // 5. Finally the target itself: no duration (or a non-positive one)
+        //    and no picked date.
+        if (finish == null || (draft.targetDays != null && draft.targetDays <= 0)) {
+            return DraftError.TARGET_NOT_POSITIVE
+        }
+        return null
+    }
+
     fun dayKey(date: LocalDate): String = date.toString()
 
     fun parseDay(key: String): LocalDate = LocalDate.parse(key)

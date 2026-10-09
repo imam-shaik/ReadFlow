@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -63,6 +66,9 @@ private const val GOAL_MODE_DATE = 1
 
 /** Milliseconds per day for the epoch-day conversion of the date picker value. */
 private const val MILLIS_PER_DAY = 24L * 60 * 60 * 1000
+
+/** RP-207: the reminder switch's test hook — its label and switch are siblings. */
+internal const val REMINDER_SWITCH_TAG = "goals_reminder_switch"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,8 +146,16 @@ fun GoalsScreen(
     if (dialogOpen) {
         NewGoalDialog(
             books = state.books,
-            onCreate = { bookId, days, minutes, reminderMinutes, mask, dateIso ->
-                viewModel.createGoal(bookId, days, minutes, reminderMinutes, mask, dateIso)
+            onCreate = { bookId, days, minutes, reminderMinutes, mask, dateIso, startDateIso ->
+                viewModel.createGoal(
+                    bookId = bookId,
+                    targetDays = days,
+                    minutesPerDay = minutes,
+                    reminderTimeMinutes = reminderMinutes,
+                    readingDaysMask = mask,
+                    targetDateIso = dateIso,
+                    startDateIso = startDateIso,
+                )
                 dialogOpen = false
             },
             onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
@@ -215,11 +229,14 @@ private fun GoalCard(
 /**
  * F12.1: reading-day selection now lives in [ReadingDaysPicker.kt] and is shared
  * with the goal-detail editor.
+ *
+ * RP-196: the start date is editable (default today). RP-207: every rule that
+ * can block creation is [GoalEngine.draftError] — one verdict drives the
+ * button, the reason line and the ViewModel's own guard.
  */
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NewGoalDialog(
+internal fun NewGoalDialog(
     books: List<com.example.readflow.model.Book>,
     onCreate: (
         bookId: String,
@@ -228,6 +245,7 @@ private fun NewGoalDialog(
         reminderMinutes: Int?,
         mask: Int,
         dateIso: String?,
+        startDateIso: String?,
     ) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onDismiss: () -> Unit,
@@ -245,6 +263,11 @@ private fun NewGoalDialog(
     var goalMode by remember { mutableStateOf(GOAL_MODE_DAYS) }
     var dateMillis by remember { mutableStateOf<Long?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    // RP-196: editable start, defaulting to today ("I started this last week").
+    var startDateMillis by remember {
+        mutableStateOf(GoalEngine.today().toEpochDay() * MILLIS_PER_DAY)
+    }
+    var showStartDatePicker by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val days = daysText.toIntOrNull()
     // Only the date mode produces a date target — a leftover pick must not
@@ -254,11 +277,6 @@ private fun NewGoalDialog(
     } else {
         null
     }
-    val canCreate = selectedBookId != null &&
-        (
-            (goalMode == GOAL_MODE_DAYS && days != null && days > 0) ||
-                (goalMode == GOAL_MODE_DATE && selectedDateIso != null)
-            )
     val reminderMinutes = if (reminderEnabled) {
         val hour = reminderHour.toIntOrNull()?.coerceIn(0, 23)
         val minute = reminderMinute.toIntOrNull()?.coerceIn(0, 59)
@@ -266,12 +284,37 @@ private fun NewGoalDialog(
     } else {
         null
     }
+    val startDay = java.time.LocalDate.ofEpochDay(startDateMillis / MILLIS_PER_DAY)
+    val startDateIso = startDay.toString()
+    // RP-207: one pure verdict decides the button, the reason line and — in
+    // GoalsViewModel.createGoal — whether the goal is committed at all.
+    val draftError = GoalEngine.draftError(
+        GoalEngine.GoalDraft(
+            readingDaysMask = readingDaysMask,
+            startDate = startDay,
+            targetDays = if (goalMode == GOAL_MODE_DAYS) days else null,
+            finishDate = selectedDateIso?.let { java.time.LocalDate.parse(it) },
+            reminderEnabled = reminderEnabled,
+            reminderMinutesOfDay = reminderMinutes,
+        ),
+    )
+    // Nothing typed yet is not a complaint — the button just stays off.
+    val targetEntered = if (goalMode == GOAL_MODE_DAYS) daysText.isNotBlank() else selectedDateIso != null
+    val shownError = draftError.takeUnless {
+        it == GoalEngine.DraftError.TARGET_NOT_POSITIVE && !targetEntered
+    }
+    val canCreate = selectedBookId != null && draftError == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(GoalsR.string.goals_dialog_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // RP-196: the wizard keeps growing (it now starts with a date) —
+            // the body scrolls so nothing is clipped out of a small dialog.
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 ExposedDropdownMenuBox(
                     expanded = expanded,
                     onExpandedChange = { expanded = it },
@@ -329,6 +372,24 @@ private fun NewGoalDialog(
                         label = { Text(stringResource(GoalsR.string.goal_mode_date)) },
                     )
                 }
+                // RP-196: always visible — the finish previews are counted from
+                // this day, not from "now".
+                OutlinedTextField(
+                    value = startDateIso,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(GoalsR.string.goal_start_date)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        IconButton(onClick = { showStartDatePicker = true }) {
+                            Icon(
+                                Icons.Default.DateRange,
+                                contentDescription = stringResource(GoalsR.string.goal_pick_start_date),
+                            )
+                        }
+                    },
+                )
                 if (goalMode == GOAL_MODE_DAYS) {
                     OutlinedTextField(
                         value = daysText,
@@ -342,7 +403,7 @@ private fun NewGoalDialog(
                                 Text(
                                     stringResource(
                                         GoalsR.string.goal_finish_on,
-                                        GoalEngine.finishByDate(GoalEngine.today(), days).toString(),
+                                        GoalEngine.finishByDate(startDay, days).toString(),
                                     ),
                                 )
                             }
@@ -393,6 +454,7 @@ private fun NewGoalDialog(
                             reminderEnabled = enabled
                             if (enabled) onRequestNotificationPermission()
                         },
+                        modifier = Modifier.testTag(REMINDER_SWITCH_TAG),
                     )
                 }
                 if (reminderEnabled) {
@@ -417,6 +479,15 @@ private fun NewGoalDialog(
                         )
                     }
                 }
+                // RP-207: the reason the button is off, in one red line.
+                if (shownError != null) {
+                    Text(
+                        text = stringResource(draftErrorText(shownError)),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -431,6 +502,7 @@ private fun NewGoalDialog(
                             if (reminderEnabled) reminderMinutes else null,
                             readingDaysMask,
                             selectedDateIso,
+                            startDateIso,
                         )
                     },
                 ) {
@@ -465,4 +537,35 @@ private fun NewGoalDialog(
             DatePicker(state = datePickerState)
         }
     }
+
+    if (showStartDatePicker) {
+        val startDatePickerState = rememberDatePickerState(initialSelectedDateMillis = startDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showStartDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    startDateMillis = startDatePickerState.selectedDateMillis ?: startDateMillis
+                    showStartDatePicker = false
+                }) {
+                    Text(stringResource(GoalsR.string.goal_date_select))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDatePicker = false }) {
+                    Text(stringResource(GoalsR.string.goals_dialog_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = startDatePickerState)
+        }
+    }
+}
+
+/** RP-207: the one line that says what to change. */
+private fun draftErrorText(error: GoalEngine.DraftError): Int = when (error) {
+    GoalEngine.DraftError.NO_READING_DAYS -> GoalsR.string.goal_error_reading_days
+    GoalEngine.DraftError.TARGET_NOT_POSITIVE -> GoalsR.string.goal_error_target_positive
+    GoalEngine.DraftError.START_IN_FUTURE -> GoalsR.string.goal_error_start_future
+    GoalEngine.DraftError.FINISH_IN_PAST -> GoalsR.string.goal_error_finish_past
+    GoalEngine.DraftError.REMINDER_TIME_INVALID -> GoalsR.string.goal_error_reminder_time
 }

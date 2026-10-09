@@ -1047,4 +1047,117 @@ class GoalEngineTest {
         assertEquals(100, summary.pagesRead)
         assertEquals(5, summary.pausedDays)
     }
+
+    // ---- RP-196 / RP-207: what the goal wizard may submit ----
+
+    private val wizardToday = LocalDate.of(2026, 9, 25)
+
+    private fun draft(
+        mask: Int = GoalEngine.MASK_EVERY_DAY,
+        startDate: LocalDate? = null,
+        targetDays: Int? = 7,
+        finishDate: LocalDate? = null,
+        reminderEnabled: Boolean = false,
+        reminderMinutesOfDay: Int? = null,
+    ) = GoalEngine.GoalDraft(
+        readingDaysMask = mask,
+        startDate = startDate,
+        targetDays = targetDays,
+        finishDate = finishDate,
+        reminderEnabled = reminderEnabled,
+        reminderMinutesOfDay = reminderMinutesOfDay,
+    )
+
+    @Test
+    fun draftError_acceptsAWellFormedDraft() {
+        assertNull(GoalEngine.draftError(draft(), wizardToday))
+        // Finish-by-date mode, a back-dated start (RP-196) and a reminder with
+        // a real time are all legal.
+        assertNull(
+            GoalEngine.draftError(
+                draft(finishDate = wizardToday.plusDays(10), targetDays = null),
+                wizardToday,
+            ),
+        )
+        assertNull(GoalEngine.draftError(draft(startDate = wizardToday.minusDays(3)), wizardToday))
+        assertNull(
+            GoalEngine.draftError(
+                draft(reminderEnabled = true, reminderMinutesOfDay = 20 * 60),
+                wizardToday,
+            ),
+        )
+    }
+
+    @Test
+    fun draftError_rejectsAnEmptyReadingDayMask() {
+        assertEquals(GoalEngine.DraftError.NO_READING_DAYS, GoalEngine.draftError(draft(mask = 0), wizardToday))
+    }
+
+    @Test
+    fun draftError_rejectsAFinishInThePast() {
+        // A picked date …
+        assertEquals(
+            GoalEngine.DraftError.FINISH_IN_PAST,
+            GoalEngine.draftError(draft(finishDate = wizardToday.minusDays(1), targetDays = null), wizardToday),
+        )
+        // … and one derived from a start that is already behind.
+        assertEquals(
+            GoalEngine.DraftError.FINISH_IN_PAST,
+            GoalEngine.draftError(draft(startDate = wizardToday.minusDays(5), targetDays = 2), wizardToday),
+        )
+    }
+
+    @Test
+    fun draftError_rejectsAStartDateInTheFuture() {
+        assertEquals(
+            GoalEngine.DraftError.START_IN_FUTURE,
+            GoalEngine.draftError(draft(startDate = wizardToday.plusDays(1)), wizardToday),
+        )
+    }
+
+    @Test
+    fun draftError_rejectsANonPositiveTarget() {
+        assertEquals(GoalEngine.DraftError.TARGET_NOT_POSITIVE, GoalEngine.draftError(draft(targetDays = 0), wizardToday))
+        assertEquals(
+            GoalEngine.DraftError.TARGET_NOT_POSITIVE,
+            GoalEngine.draftError(draft(targetDays = null, finishDate = null), wizardToday),
+        )
+    }
+
+    @Test
+    fun draftError_rejectsAReminderThatCannotBeScheduled() {
+        // On, but the time fields were emptied — the wizard used to drop the
+        // reminder silently and create the goal anyway.
+        assertEquals(
+            GoalEngine.DraftError.REMINDER_TIME_INVALID,
+            GoalEngine.draftError(draft(reminderEnabled = true, reminderMinutesOfDay = null), wizardToday),
+        )
+        // On at an impossible minute of the day.
+        assertEquals(
+            GoalEngine.DraftError.REMINDER_TIME_INVALID,
+            GoalEngine.draftError(draft(reminderEnabled = true, reminderMinutesOfDay = 24 * 60), wizardToday),
+        )
+        // Off — a leftover time must not block creation.
+        assertNull(GoalEngine.draftError(draft(reminderEnabled = false, reminderMinutesOfDay = 999), wizardToday))
+    }
+
+    /**
+     * RP-207: "no duration typed yet" is the field still being filled in, so
+     * it may never mask a real problem — an empty reading-day mask or an
+     * unschedulable reminder has to be the verdict the dialog shows.
+     */
+    @Test
+    fun draftError_reportsTheRealProblemBeforeTheUntypedTarget() {
+        assertEquals(
+            GoalEngine.DraftError.REMINDER_TIME_INVALID,
+            GoalEngine.draftError(
+                draft(targetDays = null, reminderEnabled = true, reminderMinutesOfDay = null),
+                wizardToday,
+            ),
+        )
+        assertEquals(
+            GoalEngine.DraftError.NO_READING_DAYS,
+            GoalEngine.draftError(draft(mask = 0, targetDays = null), wizardToday),
+        )
+    }
 }
