@@ -1,12 +1,15 @@
 package com.example.readflow.feature.goals
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.readflow.model.GoalProgress
+import com.example.readflow.model.GoalStatus
 import com.example.readflow.ui.theme.ReadFlowTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -38,13 +41,15 @@ class GoalDetailContentTest {
         readingDaysLeft: Int = 8,
         dailyTargetPages: Int = 13,
         progressState: GoalProgress? = GoalProgress.ON_TRACK,
+        status: GoalStatus = GoalStatus.ACTIVE,
+        paused: Boolean = false,
     ) {
         compose.setContent {
             ReadFlowTheme {
                 GoalDetailContent(
                     bookTitle = "Atomic Habits",
-                    paused = false,
-                    status = "ACTIVE",
+                    paused = paused,
+                    status = status,
                     startDate = "2026-09-01",
                     targetDate = "2026-11-30",
                     daysSince = 30,
@@ -66,13 +71,25 @@ class GoalDetailContentTest {
         }
     }
 
-    /** The card lives in a LazyColumn — reach the row before asserting it. */
+    /**
+     * The card lives in a LazyColumn: reach the row first, so an item that is
+     * still outside the composition is scrolled into it before asserting.
+     */
     private fun assertShown(text: String) {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText(text))
         compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
     }
 
     private fun assertAbsent(text: String) {
         assertTrue(compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty())
+    }
+
+    /**
+     * The action buttons (pause/extend/edit/mark done) live in the list's last
+     * item — compose it before asserting about its contents either way.
+     */
+    private fun scrollToActions() {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Edit goal"))
     }
 
     @Test
@@ -138,6 +155,38 @@ class GoalDetailContentTest {
         // An empty target (no calculation yet) stays empty rather than
         // throwing in the middle of layout.
         assertEquals("", formatGoalDay(""))
+    }
+
+    /**
+     * RP-208: the status label and the mark-done control are branches on a
+     * typed [GoalStatus] — they used to be string literals compared against
+     * a `status: String` fed by `goal.status.name`.
+     */
+    @Test
+    fun activeGoal_saysActive_andOffersMarkDone() {
+        setContent(status = GoalStatus.ACTIVE)
+
+        assertShown("Active")
+        assertShown("Mark as done")
+    }
+
+    /** RP-208: a finished goal reads "Goal met" and cannot be marked done twice. */
+    @Test
+    fun doneGoal_saysGoalMet_andWithdrawsMarkDone() {
+        setContent(status = GoalStatus.DONE)
+
+        assertShown("Goal met")
+        scrollToActions()
+        assertAbsent("Mark as done")
+    }
+
+    /** RP-208: a paused goal keeps its own label and still offers completion. */
+    @Test
+    fun pausedGoal_saysPaused_andKeepsMarkDone() {
+        setContent(paused = true, status = GoalStatus.PAUSED)
+
+        assertShown("Paused")
+        assertShown("Mark as done")
     }
 
     /**

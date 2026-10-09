@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.model.GoalEngine
+import com.example.readflow.model.GoalStatus
 import com.example.readflow.model.ResultState
 import com.example.readflow.ui.components.EmptyState
 import com.example.readflow.feature.goals.R as GoalsR
@@ -165,7 +166,7 @@ fun GoalsScreen(
 }
 
 @Composable
-private fun GoalCard(
+internal fun GoalCard(
     item: GoalListItem,
     onOpen: () -> Unit,
     onCancel: () -> Unit,
@@ -215,7 +216,7 @@ private fun GoalCard(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                if (item.goal.status.name == "ACTIVE") {
+                if (item.goal.status == GoalStatus.ACTIVE) {
                     TextButton(onClick = onCancel) {
                         Icon(Icons.Default.Delete, contentDescription = null)
                         Text(stringResource(GoalsR.string.goals_cancel))

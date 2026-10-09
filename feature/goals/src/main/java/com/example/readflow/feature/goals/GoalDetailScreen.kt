@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.readflow.feature.goals.R as GoalsR
 import com.example.readflow.model.GoalEngine
 import com.example.readflow.model.GoalProgress
+import com.example.readflow.model.GoalStatus
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
@@ -129,7 +130,7 @@ fun GoalDetailScreen(
                         .padding(padding),
                     bookTitle = state.bookTitle,
                     paused = goal.pausedAt != null,
-                    status = goal.status.name,
+                    status = goal.status,
                     startDate = goal.startDate,
                     targetDate = calc?.targetDate.orEmpty(),
                     daysSince = calc?.daysSinceStart ?: 0,
@@ -199,7 +200,7 @@ internal fun GoalDetailContent(
     modifier: Modifier = Modifier,
     bookTitle: String,
     paused: Boolean,
-    status: String,
+    status: GoalStatus,
     startDate: String,
     targetDate: String,
     daysSince: Int,
@@ -229,7 +230,7 @@ internal fun GoalDetailContent(
                     Text(
                         text = when {
                             paused -> stringResource(GoalsR.string.goal_paused)
-                            status == "DONE" -> stringResource(GoalsR.string.goals_met)
+                            status == GoalStatus.DONE -> stringResource(GoalsR.string.goals_met)
                             else -> stringResource(GoalsR.string.goal_status_active)
                         },
                         style = MaterialTheme.typography.labelLarge,
@@ -337,7 +338,7 @@ internal fun GoalDetailContent(
                 OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(GoalsR.string.goal_edit))
                 }
-                if (status == "ACTIVE" || status == "PAUSED") {
+                if (status == GoalStatus.ACTIVE || status == GoalStatus.PAUSED) {
                     Button(onClick = onMarkDone, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(GoalsR.string.goal_mark_done))
                     }
@@ -475,7 +476,7 @@ private fun GoalDetailContentPreview() {
         GoalDetailContent(
             bookTitle = "The Pragmatic Programmer",
             paused = false,
-            status = "ACTIVE",
+            status = GoalStatus.ACTIVE,
             startDate = "2026-09-27",
             targetDate = "2026-11-12",
             daysSince = 4,
@@ -503,7 +504,7 @@ private fun GoalDetailContentPausedPreview() {
         GoalDetailContent(
             bookTitle = "A Book With A Rather Long Title That Wraps",
             paused = true,
-            status = "PAUSED",
+            status = GoalStatus.PAUSED,
             startDate = "2026-09-27",
             targetDate = "2026-10-31",
             daysSince = 9,
