@@ -195,7 +195,7 @@
 | RP-149 | HIGH | Annotation export ignores tab filter | Use active filter | export test | DONE `5eb3037` |
 | RP-150 | HIGH | F9.1 jump-and-pulse not wired | Row `onClick` → anchor; reader centre + pulse | integration test | DONE 2026-10-08 |
 | RP-151 | HIGH | F9.1 tabs/rows incomplete (no Images/Crops, no colour/date/page/date) | Tabs + metadata + filters + date sort | VM facet tests | DONE `3212aef` |
-| RP-152 | HIGH | Annotation Center is separate route, not sheet/side pane | Modal sheet phone / pane ≥600 dp | adaptive test | TODO |
+| RP-152 | HIGH | Annotation Center is separate route, not sheet/side pane | Modal sheet phone / pane ≥600 dp | adaptive test | DONE `45ad10e` |
 | RP-153 | HIGH | Format filter hard-wired off (`activeFormats = emptySet()`) | Surface in state + visible chip | filter test | DONE `6b6f40e` |
 | RP-154 | HIGH | "Continue reading" section absent | Horizontal recency section | VM section test | DONE `f378b3c` |
 | RP-155 | HIGH | Multi-select lacks add-to-collection; bulk unfavourite | Implement | bulk tests | DONE `edc4d8d` |

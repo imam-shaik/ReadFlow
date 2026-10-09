@@ -6693,6 +6693,121 @@ four restored; restoration run `5/0`.
 - Reminder hours/minutes are still coerced into range (`Hour (0–23)` → `coerceIn`); only an absent or unparseable time is an error, and a leftover out-of-range value with the reminder off is passed as `null` by both the dialog and the ViewModel.
 - `:app:testDebugUnitTest` remains excluded (5 pre-existing Cover failures, documented under RP-211).
 
+### RP-152 — Annotation Center is separate route, not sheet/side pane — DONE 2026-10-09
+
+**Finding.** The per-book Annotation Center was a navigation destination of
+its own: the reader's overflow item ran
+`navController.navigate(AnnotationsRoute(bookId))`, so F9.1's "modal bottom
+sheet on phones, side pane on ≥600 dp" (BUILD_PLAN 310/420) never happened —
+the center always took the whole screen as a full route, pushing the reader
+(and its jump-and-pulse target) out of composition. Exactly one call site
+ever opened it (`AppNavHost`), so the route was presentation, not
+navigation.
+
+**Fix.**
+- New `feature/annotations/AnnotationCenter.kt` — `AnnotationCenterHost(
+  visible, onClose, onJumpToAnnotation, center, content)`: a slot-based host
+  that measures its own window (`BoxWithConstraints`) and picks the
+  presentation. Below `PANE_MIN_WIDTH_DP` (600, the spec breakpoint)
+  `content` fills the window and the center opens as a `ModalBottomSheet`
+  capped by `SHEET_MAX_HEIGHT_DP` (560 — without a cap the screen's
+  fill-max-size scaffold would raise the sheet over the reader it sits on);
+  at or above it, `content` and a `PANE_WIDTH_DP` (360) `Surface` pane share
+  one `Row`. The sheet closes on jump (it covers the anchor it jumps to);
+  the pane stays open (the reader sits beside it). The host owns layout
+  only: the center slot receives `(onClose, onJumpToAnnotation)`, which is
+  what makes the host previewable and testable without a live ViewModel.
+- `AppNavHost` hosts it inside `composable<ReaderRoute>` with a
+  `rememberSaveable` open flag (a rotation mid-sheet comes back open),
+  posts jumps to `AnnotationJumpBus` (RP-150 pulse unchanged) and passes
+  `AnnotationsScreen` as the center slot. `composable<AnnotationsRoute>` and
+  `AnnotationsRoute` in `AppRoutes.kt` are gone.
+- `ReaderScreen.onOpenAnnotations` lost its `bookId` argument
+  (`(String) -> Unit` → `() -> Unit`): the id already travels with the
+  reader route the center is hosted in.
+- `AnnotationsScreen` keeps its contract — the delete/attachments confirms,
+  undo snackbar, export SAF launchers, empty/error presentations (F9.6,
+  RP-156, RP-188) are now what the pane and the sheet render.
+
+**Test evidence.** `AnnotationCenterAdaptiveTest` (6 tests, Robolectric +
+`createComposeRule`): compact → sheet tag present / pane absent with the
+reader still composed; wide (`@Config(qualifiers = "w1024dp-h768dp")`, the
+spec's ≥600 dp window) → pane present at exactly `PANE_WIDTH_DP` / sheet
+absent; `visible = false` → neither presentation at either width; compact
+jump reports the anchor **and** closes; wide jump reports the anchor and
+keeps the pane open. Each test injects the window width it measures
+(`Modifier.size(widthDp, heightDp)`), which is what the branch keys on.
+
+**Pre-existing test-infra bug found while gating (fixed here).**
+`:feature:annotations:testDebugUnitTest` also failed on the *pristine* tree
+(`rp152base2`, RP-152 files removed): `AnnotationsExportSnackbarTest.
+exportSaved_…` and `AnnotationsJumpTest.deleteChip_…` died with
+`kotlinx.coroutines.test.UncaughtExceptionsBeforeTest`, suppressed cause
+`IllegalStateException: Method removeObserver must be called on the main
+thread` at `coil.request.BaseRequestDelegate.complete`. Cause:
+`AnnotationsErrorStateTest.imageAttachmentRow_…` is the only test that
+composes Coil's `AsyncImage` (a `/missing/attachment.png` row), and its
+`Dispatchers.setMain(UnconfinedTestDispatcher())` lets the loader resume
+*inline on Coil's own background thread*, where `LifecycleRegistry.
+removeObserver` throws; that exception enters the shared uncaught-exception
+collector and is rethrown by whichever test enters next — which is why the
+victim changed between runs (export, then jump). Fix: that class now uses
+`StandardTestDispatcher` (queued dispatch → runs on Robolectric's main
+thread, where Coil asserts) and its `waitUntil` pumps
+`mainDispatcher.scheduler.advanceUntilIdle()` each round so the row still
+renders. Not introduced by RP-152: reproduced with RP-152's files removed.
+
+**Mutations — 4/4 killed** (each applied by hand, then restored from
+`.bak` and re-run green): M1 sheet no longer closes on jump →
+`compactJump_…` failed. M2 `if (maxWidth >= PANE_MIN_WIDTH_DP.dp)` →
+`if (true)` (always pane) → `compactWindow_…` + `compactJump_…` failed. M3
+wide `if (visible)` → `if (true)` → `closedCenter_wideWindow…` failed. M4
+pane `width(PANE_WIDTH_DP.dp)` → `width(240.dp)` → `wideWindow_docks…`
+failed. M4 must not mutate the *constant*: the test reads the same
+`PANE_WIDTH_DP`, so a constant mutation would have survived.
+
+**Commands + results.**
+- `gate rp152g1` → EXIT=0 ATTEMPT=1 (2m09s): `:feature:annotations:
+  testDebugUnitTest` 38/0, `:feature:annotations:lintDebug` 0 errors / 2
+  warnings (pre-existing `PluralsCandidate` strings.xml:26,32),
+  `:feature:reader:testDebugUnitTest` 129/0, `:feature:reader:lintDebug`
+  0 errors / 2 warnings (pre-existing `PluralsCandidate` strings.xml:6,
+  `UseKtx` ReaderScreen.kt:500), `:app:assembleDebug`,
+  `checkModuleDependencies`.
+- `gate rp152g2` → EXIT=0 ATTEMPT=1: annotations 38/0 again (after the
+  mutations were restored — stability run 2).
+- `gate rp152fix2` → EXIT=0 ATTEMPT=1: annotations 38/0 immediately after
+  the Coil fix; `rp152m1…m4` each EXIT=1 with only the expected test red.
+- `gate rp152g3` → EXIT=0 ATTEMPT=1 (1m49s): `:app:lintDebug` plus
+  `:app:testDebugUnitTest` for NonNegotiableSource / BackupRules /
+  DeepLinkValidation / DeepLinkManifest / DeepLinkBusSavedState /
+  DocumentBookIndexer — the module's 5 pre-existing Cover failures stay
+  excluded (RP-211).
+- Commit: `45ad10e` (6 files, +377/−30).
+
+**PR gate (edgecase §131).** *Data safety:* no schema, file or annotation
+writes touched; the open flag is UI state only. *Performance:* one
+`BoxWithConstraints` measurement in the reader route, the center composes
+only while open, no I/O. *Document correctness:* untouched.
+*Lifecycle:* `rememberSaveable` restores an open center after rotation and
+process death; `AnnotationsViewModel` still resolves
+`SavedStateHandle["bookId"]` — `ReaderRoute` carries the same arg name.
+*Security:* no new permissions, no private content logged, and the
+standalone route is gone (deep links never used it — they post to the bus
+and open the reader). *UX:* failure/empty/export states unchanged,
+dismissal is reversible from the reader's overflow item, compact jump
+closes the sheet so the pulse is visible. *Testing:* 6 tests + 4 killed
+mutations; gaps below.
+
+**Known gaps / deviations.** The pane reuses `AnnotationsScreen`'s back
+arrow (labelled `annotations_back`) as its close affordance instead of a
+dedicated X. `SHEET_MAX_HEIGHT_DP` is a fixed 560 dp cap, not a fraction of
+the window. `AnnotationsScreen` takes no `modifier` — the host bounds it
+through the pane `Surface` and the sheet's `heightIn` wrapper, which keeps
+the screen's public contract (and every existing test) untouched. No test
+drives a live window resize (width is injected per test), and a real
+foldable/tablet emulator run is still outstanding.
+
 ### RP-109 — selection toolbar, mark restore and the highlight mini-menu (HIGH) — DONE 2026-10-03
 
 **Finding.** F9.2 was only half built: after a long-press the reader could make
