@@ -8618,6 +8618,52 @@ in the sibling session's WIP `GoalRepositoryTest.pause_statusRowNotRecognised`
 cover it); ADR-001-deep-link page limit: `page` has no upper bound beyond
 int range - `goToPage` coerces into the session's real range.
 
+## RP-212 (row 257) - deep-link slot survives death, launchSingleTop, named keys - DONE 2026-10-09
+
+1. Slot lost on death: `DeepLinkBus` was a `@Singleton` whose in-memory
+   `MutableStateFlow` vanished with the process - a notification tap that
+   arrived before the nav graph consumed it was gone after process death.
+   Converted to an activity-scoped `@HiltViewModel` backed by
+   `SavedStateHandle`: the handle is the source of truth (written on every
+   `postBook`, removed on every `consumeBook`), the flow is only the
+   observable mirror; `MainActivity` now holds it via
+   `by viewModels()` (activity-ktx - verified via javap that fragment-ktx's
+   `viewModels` is Fragment-receiver only) and hands the same instance to
+   `AppNavHost`, preserving the existing post/consume contract and the 4
+   existing bus tests (constructor gained the handle).
+2. Restore is re-validated: `restoredOrNull()` applies the RP-190/RP-205
+   id/page rules to whatever the handle holds, so a tampered or stale
+   bundle is dropped AND cleared before it can reach navigation. (It clears
+   the handle inline rather than via `consumeBook()` - it runs during field
+   initialization, before `pending` exists; NPE caught by test 1st run.)
+3. `launchSingleTop = true` on the deep-link `navigate(ReaderRoute(...))` -
+   a re-delivered VIEW intent (`onNewIntent` while reading) no longer stacks
+   a second Reader.
+4. Named keys: `DeepLinkBus.STATE_KEY_BOOK_ID` / `STATE_KEY_PAGE`
+   (`internal const`, documented) - no bare string literals for saved state.
+
+Tests (4 new, `DeepLinkBusSavedStateTest`): pending link survives a bus
+recreated over the saved handle; consume clears saved state so nothing
+resurfaces after death; tampered restored state (bad id + page) is dropped
+and the keys wiped; a rejected post never persists partial state. Existing
+Manifest/Validation bus tests updated for the constructor only.
+
+Mutations 3/3 caught: M1 skip hydration (2 fail: survival + tampered keys);
+M2 `consumeBook` stops clearing the handle (1 fails); M3 hydrate without
+re-validation (1 fails). Reverted clean.
+
+Gate (quiet window): `gradlew :app:testDebugUnitTest :app:assembleDebug
+:app:lintDebug` = BUILD SUCCESSFUL, app 35 tests/0 failed (fresh 07:59:27),
+lint 0 errors/0 warnings. Compile fix en route: `androidx.fragment.app.viewModels`
+does not exist on an Activity (receiver is Fragment) - switched to
+`androidx.activity.viewModels`.
+
+Known gaps: `launchSingleTop` has no automated proof (no nav-compose test
+harness - same harness gap as RP-205; the row's required link-after-death
+test covers the slot); annotation-link resolution still runs in
+`lifecycleScope` (an annotation tap that dies pre-resolution is re-parsed
+from the intent on next launch, so nothing is silently lost).
+
 ## RP-194 (row 245) - phase evidence stubs + ADR-001 - VERIFIED DONE (row was stale) 2026-10-08
 
 The row claimed "0/14 phase evidence; ADR-001 missing". Current-tree

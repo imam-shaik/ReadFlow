@@ -260,7 +260,7 @@
 | RP-209 | LOW | Goals/settings hardcoded strings & locale formatting | Resources + formatting | string lint | TODO |
 | RP-210 | LOW | No previews in goals/settings | `@Preview` | preview compile | TODO |
 | RP-211 | LOW | Indexer swallows `CancellationException`; coverage clamp wrong | Rethrow + correct clamp | indexer test | DONE `7402e69` |
-| RP-212 | LOW | DeepLinkBus slot lost on death; no `launchSingleTop`; bare constants | SavedStateHandle + singleTop + named constants | link-after-death test | TODO |
+| RP-212 | LOW | DeepLinkBus slot lost on death; no `launchSingleTop`; bare constants | SavedStateHandle + singleTop + named constants | link-after-death test | DONE 2026-10-09 |
 
 ---
 
