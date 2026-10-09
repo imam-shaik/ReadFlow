@@ -50,6 +50,8 @@ dependencies {
     // Reminder-health tests build the real ReminderRepository over in-memory Room.
     testImplementation(libs.room.runtime)
     testImplementation(libs.room.ktx)
+    // RP-201: compose UI test for the disabled privacy switches (same harness as annotations/reader).
+    testImplementation(libs.compose.ui.test.junit4)
 }
 android {
     testOptions {

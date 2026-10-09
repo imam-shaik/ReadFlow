@@ -810,9 +810,16 @@ private sealed interface PaneMessage {
     data class REPAIRED(val count: Int) : PaneMessage
 }
 
-/** Privacy screen (F13/§7.2): honest, static statements — nothing leaves the device. */
+/**
+ * Privacy screen (F13/7.2): honest, static statements - nothing leaves the
+ * device.
+ *
+ * RP-201 (N5): the two switches are permanently off AND disabled - a control
+ * that looks togglable but does nothing is a fake feature. The rationale
+ * under each label says why it can never turn on.
+ */
 @Composable
-private fun PrivacyPane() {
+internal fun PrivacyPane() {
     Text(
         text = stringResource(SettingsR.string.settings_privacy_body),
         style = MaterialTheme.typography.bodyMedium,
@@ -820,12 +827,16 @@ private fun PrivacyPane() {
     SwitchRow(
         label = stringResource(SettingsR.string.settings_privacy_analytics),
         checked = false,
-        onCheckedChange = { /* always off (N1): no network exists to send anything */ },
+        onCheckedChange = {},
+        enabled = false,
+        supportingText = stringResource(SettingsR.string.settings_privacy_analytics_rationale),
     )
     SwitchRow(
         label = stringResource(SettingsR.string.settings_privacy_crash),
         checked = false,
-        onCheckedChange = { /* always off (N1) */ },
+        onCheckedChange = {},
+        enabled = false,
+        supportingText = stringResource(SettingsR.string.settings_privacy_crash_rationale),
     )
 }
 
@@ -1088,14 +1099,25 @@ private fun SwitchRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    supportingText: String? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            supportingText?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
