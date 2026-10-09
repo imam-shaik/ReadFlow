@@ -8546,6 +8546,78 @@ Known gaps: the VM never emits Error/PermissionDenied/Unsupported today
 exhaustiveness per spec 4.1; the merged-label a11y string order is
 type/number, colour, meta, quote, note, attachment.
 
+## RP-205 (row 256) - type-safe routes, 3 deep links, inert navDeepLink - DONE 2026-10-08
+
+Spec source of truth: BUILD_PLAN.md:140 lists exactly three links -
+`readflow://book/{bookId}`, `readflow://book/{bookId}/page/{page}`,
+`readflow://annotation/{annotationId}`. At audit time only #1 existed and its
+graph `navDeepLink` was inert (MainActivity consumed VIEW intents into the
+DeepLinkBus, so the graph declaration could never fire).
+
+1. Type-safe routes: new `AppRoutes.kt` with 10 `@Serializable` route shapes
+   (`LibraryRoute`, `GoalsRoute`, `StatsRoute`, `OnboardingRoute`,
+   `SettingsRoute(pane: String? = null)`, `ReaderRoute(bookId, page: Int? = null)`,
+   `AnnotationsRoute`, `SpeedRoute`, `GoalDetailRoute`, `BookDetailRoute`).
+   AppNavHost rewritten to `composable<T>` / `navigate(routeObject)` /
+   `toRoute<T>()`; the `settings?pane={pane}` pattern hack and the
+   `substringBefore('?')` tab-matching hack are gone (Settings is a typed
+   route with a pane argument - "settings not routes" fixed). app gained the
+   `plugins.serialization` alias + `libs.serialization.json` (both already
+   pinned in the catalog; core:data already uses them - no new versions).
+   Tab matching uses the reified `NavDestination.Companion.hasRoute<T>()`
+   (the KClass overloads are library-group/internal in navigation 2.10.2).
+2. Deep link #2 (`book/{id}/page/{page}`): `DeepLinks.BOOK_PAGE_PATTERN`,
+   `bookPageFrom()` (exact 3-segment shape, digits-only page, int-parse
+   overflow-safe, `page >= MIN_PAGE_NUMBER`), `bookPageUri()`; manifest's
+   existing book-host filter covers the deeper path; DeepLinkBus slot became
+   `PendingBook(bookId, page)` (`postBook(id, page)` drops a non-routable
+   page wholesale); AppNavHost navigates `ReaderRoute(bookId, page)`; the
+   reader takes `savedStateHandle["page"]` (constant `PAGE_ARG`), skips the
+   saved-position restore when present, and `goToPage()`s after the restore
+   and any pending annotation jump.
+3. Deep link #3 (`annotation/{id}`): `DeepLinks.ANNOTATION_PATTERN`,
+   `annotationIdFrom()` (same id rules as book), `annotationUri()`; new
+   manifest intent-filter on host `annotation`; MainActivity resolves the
+   owning book via injected `AnnotationRepository` (lifecycleScope), posts
+   `annotationJumpBus.post(id)` (RP-150 pulse on arrival) + the book slot.
+4. Inert `navDeepLink` removed from the READER destination - the bus IS the
+   validated, gate-aware wiring; the dead declaration could never fire and
+   risked double-handling if anyone later called `handleDeepLink`.
+
+Tests (10 new): DeepLinkManifestTest +3 (page link resolves, annotation
+filter resolves, constants/patterns asserted; bus round-trip extended with
+page), DeepLinkValidationTest +4 (page round-trip + isValidPage bounds;
+hostile page links - zero/negative/blank/garbage/overflow/wrong
+segments/wrong host/hostile id; annotation id rules; bus drops invalid
+page), ReaderDeepLinkPageTest +3 (deep page lands on requested page; deep
+page wins over saved position and the saved page never also jumps; without
+the arg the saved position resumes - SavedStateHandle harness with a
+recording fake session).
+
+Mutations 3/3 caught: M1 drop the `goToPage(deepLinkPage)` call (2 reader
+tests fail); M2 don't skip the saved restore when a deep link is present
+(`winsOverTheSavedPosition` fails); M3 `isValidPage` always true (4 app
+tests fail). Reverted clean.
+
+Gate (quiet window): `gradlew :app:testDebugUnitTest
+:feature:reader:testDebugUnitTest :app:assembleDebug :app:lintDebug
+:core:data:compileDebugKotlin` = BUILD SUCCESSFUL. app 31 tests/0 failed
+(fresh 22:22:18), reader 129/0 (fresh 22:23:01), app lint 0 errors/0
+warnings, core:data compiles. Earlier attempts hit: `hasRoute` import
+(companion-declared extensions), `NavBackStackEntry` vs `NavDestination`,
+`LocationJson` being top-level, `postBook` method-reference arity - all
+compile-fixed; one Robolectric `UnsatisfiedLinkError` (native SQLite) run
+failed under sibling contention and passed on re-run.
+
+Known gaps: MainActivity's annotation resolution and the AppNavHost bus
+consumption are compile-checked only (no nav/activity harness - same gap
+RP-205 tracked for RP-150; the parsers, bus, and reader jump are the tested
+seams); `:core:data:testDebugUnitTest` full suite currently has 1 failure
+in the sibling session's WIP `GoalRepositoryTest.pause_statusRowNotRecognised`
+(unrelated to this row - DeepLinks is main-source only there and app tests
+cover it); ADR-001-deep-link page limit: `page` has no upper bound beyond
+int range - `goToPage` coerces into the session's real range.
+
 ## RP-194 (row 245) - phase evidence stubs + ADR-001 - VERIFIED DONE (row was stale) 2026-10-08
 
 The row claimed "0/14 phase evidence; ADR-001 missing". Current-tree
