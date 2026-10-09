@@ -522,12 +522,16 @@ fun SpeedReadingScreen(
                 }
 
                 Column(Modifier.fillMaxWidth()) {
+                    // RP-202 (N7): hoisted - the semantics lambda is not
+                    // composable, so the label must resolve before it runs
+                    // (same rule as the comprehension slider at line ~205).
+                    val wpmLabel = stringResource(SpeedR.string.speed_wpm_format, state.wpm)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = stringResource(SpeedR.string.speed_wpm_format, state.wpm),
+                            text = wpmLabel,
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Text(
@@ -540,6 +544,7 @@ fun SpeedReadingScreen(
                         value = state.wpm.toFloat(),
                         onValueChange = { viewModel.setWpm(it.toInt()) },
                         valueRange = RsvpTimeline.MIN_WPM.toFloat()..RsvpTimeline.MAX_WPM.toFloat(),
+                        modifier = Modifier.semantics { contentDescription = wpmLabel },
                     )
                     // F11 Controls: the spec's plain speed steps - the
                     // ±10/±25 buttons (RP-117) lead, the preset chips follow.

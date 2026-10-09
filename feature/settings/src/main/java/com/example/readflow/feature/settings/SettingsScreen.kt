@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -47,6 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -550,15 +554,12 @@ private fun SpeedPane(
     settings: SettingsRepository.AppSettings,
     viewModel: SettingsViewModel,
 ) {
-    Text(
-        text = stringResource(SettingsR.string.settings_default_wpm) +
+    SettingsSlider(
+        label = stringResource(SettingsR.string.settings_default_wpm) +
             ": ${SpeedTiming.clampWpm(settings.speedDefaultWpm)}",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Slider(
         value = settings.speedDefaultWpm.toFloat(),
-        onValueChange = { viewModel.setDefaultWpm(it.toInt()) },
         valueRange = SpeedTiming.MIN_WPM.toFloat()..SpeedTiming.MAX_WPM.toFloat(),
+        onValueChange = { viewModel.setDefaultWpm(it.toInt()) },
     )
 
     // RP-122 (F11 appearance): how the speed display looks. Every label is
@@ -595,18 +596,15 @@ private fun SpeedPane(
         checked = settings.speedGuideLines,
         onCheckedChange = viewModel::setSpeedGuideLines,
     )
-    Text(
-        text = stringResource(
+    SettingsSlider(
+        label = stringResource(
             SettingsR.string.settings_speed_chunk_width_format,
             settings.speedChunkWidthPercent,
         ),
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Slider(
         value = settings.speedChunkWidthPercent.toFloat(),
-        onValueChange = { viewModel.setSpeedChunkWidthPercent(it.toInt()) },
         valueRange = SettingsRepository.AppSettings.MIN_SPEED_CHUNK_WIDTH_PERCENT.toFloat()..
             SettingsRepository.AppSettings.MAX_SPEED_CHUNK_WIDTH_PERCENT.toFloat(),
+        onValueChange = { viewModel.setSpeedChunkWidthPercent(it.toInt()) },
     )
     val normal = stringResource(SettingsR.string.settings_speed_weight_normal)
     val medium = stringResource(SettingsR.string.settings_speed_weight_medium)
@@ -1007,14 +1005,12 @@ private fun FontScaleSetting(
     settings: SettingsRepository.AppSettings,
     viewModel: SettingsViewModel,
 ) {
-    Text(
-        text = stringResource(SettingsR.string.settings_font_scale) + ": ${settings.fontScalePercent}%",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Slider(
+    SettingsSlider(
+        label = stringResource(SettingsR.string.settings_font_scale) +
+            ": ${settings.fontScalePercent}%",
         value = settings.fontScalePercent.toFloat(),
-        onValueChange = { viewModel.setFontScale(it.toInt()) },
         valueRange = FontScaleRange.MIN.toFloat()..FontScaleRange.MAX.toFloat(),
+        onValueChange = { viewModel.setFontScale(it.toInt()) },
     )
 }
 
@@ -1094,6 +1090,13 @@ private fun LicencesPane() {
 
 // ---- reusable rows -----------------------------------------------------------
 
+/**
+ * RP-202 (N7): the ROW is the switch - `toggleable(role = Role.Switch)` merges
+ * the label (and rationale) into one announced control ("Analytics (always
+ * off), switch, off"). The visual `Switch` inside is presentation only: its
+ * own semantics are cleared so TalkBack never focuses a second, nameless
+ * switch next to the labelled one.
+ */
 @Composable
 private fun SwitchRow(
     label: String,
@@ -1103,7 +1106,14 @@ private fun SwitchRow(
     supportingText: String? = null,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                onValueChange = onCheckedChange,
+                enabled = enabled,
+                role = Role.Switch,
+            ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1117,7 +1127,12 @@ private fun SwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 
@@ -1156,12 +1171,30 @@ private fun DropdownSetting(
     }
 }
 
+@Composable
+internal fun SettingsSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Text(text = label, style = MaterialTheme.typography.bodyMedium)
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        // RP-202 (N7): the visible label rides the control, so TalkBack names
+        // the slider instead of announcing a bare "slider".
+        modifier = Modifier.semantics { contentDescription = label },
+    )
+}
+
 /**
  * A slider that commits on release on a discrete step grid ([stepDelta]) with an
- * optional “unset” affordance ([onClear]) — used for the font-size percent.
+ * optional "unset" affordance ([onClear]) - used for the font-size percent.
  */
 @Composable
-private fun LabeledSlider(
+internal fun LabeledSlider(
     label: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
@@ -1178,13 +1211,15 @@ private fun LabeledSlider(
         onValueChangeFinished = { onCommit(snap(pending, valueRange.start, stepDelta).toInt()) },
         valueRange = valueRange,
         steps = stepsFor(valueRange, stepDelta),
+        // RP-202 (N7): label rides the control for TalkBack.
+        modifier = Modifier.semantics { contentDescription = label },
     )
     TextButton(onClick = onClear) { Text(clearLabel) }
 }
 
 /** Slider with −/+ buttons; discrete when [step] non-null, nudged when null. */
 @Composable
-private fun DoubleStepper(
+internal fun DoubleStepper(
     labelFormat: String,
     value: Double?,
     min: Double,
@@ -1199,8 +1234,11 @@ private fun DoubleStepper(
     // the “follow the book” button restores null.
     val effective = (value ?: defaultFor(min, max)).coerceIn(min, max)
     val snapped = step?.let { snap(effective, it) } ?: effective
+    // RP-202 (N7): hoisted once - the semantics lambda is not composable, so
+    // the label must exist before the Slider's modifier runs (speedread 205).
+    val labelText = labelFormat.format(snapped)
     Text(
-        text = labelFormat.format(snapped),
+        text = labelText,
         style = MaterialTheme.typography.bodyMedium,
     )
     Row(
@@ -1217,6 +1255,7 @@ private fun DoubleStepper(
                 onChange((step?.let { snap(asDouble, it) } ?: asDouble).coerceIn(min, max))
             },
             valueRange = min.toFloat()..max.toFloat(),
+            modifier = Modifier.semantics { contentDescription = labelText },
         )
         TextButton(onClick = { onChange((snapped + (step ?: nudge)).coerceAtMost(max)) }) {
             Text(INCREMENT_SYMBOL)
