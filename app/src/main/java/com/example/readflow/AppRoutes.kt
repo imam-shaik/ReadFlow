@@ -29,9 +29,6 @@ data class SettingsRoute(val pane: String? = null)
 data class ReaderRoute(val bookId: String, val page: Int? = null)
 
 @Serializable
-data class AnnotationsRoute(val bookId: String)
-
-@Serializable
 data class SpeedRoute(val bookId: String)
 
 @Serializable

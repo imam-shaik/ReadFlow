@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -33,6 +34,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.readflow.data.AnnotationJumpBus
 import com.example.readflow.data.repository.SettingsRepository
+import com.example.readflow.feature.annotations.AnnotationCenterHost
 import com.example.readflow.feature.annotations.AnnotationsScreen
 import com.example.readflow.feature.goals.GoalDetailScreen
 import com.example.readflow.feature.goals.GoalsScreen
@@ -176,28 +178,32 @@ fun AppNavHost(
                 )
             }
             composable<ReaderRoute> {
-                ReaderScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenAnnotations = { bookId -> navController.navigate(AnnotationsRoute(bookId)) },
-                    onSpeedRead = { bookId -> navController.navigate(SpeedRoute(bookId)) },
-                    // RP-140 (F7): the reader's Appearance menu item lands on
-                    // the settings appearance pane, not the hub.
-                    onOpenAppearance = {
-                        navController.navigate(SettingsRoute(pane = SETTINGS_PANE_APPEARANCE))
+                // RP-152 (F9.1): the Annotation Center is not a destination
+                // any more — it presents itself over/beside this reader,
+                // chosen by window width inside AnnotationCenterHost.
+                // rememberSaveable so a rotation mid-sheet comes back open.
+                var annotationsOpen by rememberSaveable { mutableStateOf(false) }
+                AnnotationCenterHost(
+                    visible = annotationsOpen,
+                    onClose = { annotationsOpen = false },
+                    // RP-150: the row's tap lands the annotation id in the bus;
+                    // the live reader underneath jumps to the anchor and pulses.
+                    onJumpToAnnotation = { annotationJumpBus.post(it) },
+                    center = { close, jump ->
+                        AnnotationsScreen(onBack = close, onJumpToAnnotation = jump)
                     },
-                )
-            }
-            composable<AnnotationsRoute> {
-                AnnotationsScreen(
-                    onBack = { navController.popBackStack() },
-                    // RP-150 (F9.1): the row's tap lands the annotation id in
-                    // the bus, then pops back to the live reader underneath —
-                    // which jumps to the anchor and pulses it.
-                    onJumpToAnnotation = { annotationId ->
-                        annotationJumpBus.post(annotationId)
-                        navController.popBackStack()
-                    },
-                )
+                ) {
+                    ReaderScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenAnnotations = { annotationsOpen = true },
+                        onSpeedRead = { bookId -> navController.navigate(SpeedRoute(bookId)) },
+                        // RP-140 (F7): the reader's Appearance menu item lands on
+                        // the settings appearance pane, not the hub.
+                        onOpenAppearance = {
+                            navController.navigate(SettingsRoute(pane = SETTINGS_PANE_APPEARANCE))
+                        },
+                    )
+                }
             }
             composable<SpeedRoute> {
                 SpeedReadingScreen(onBack = { navController.popBackStack() })

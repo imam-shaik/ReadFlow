@@ -23,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -49,7 +49,16 @@ class AnnotationsErrorStateTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val mainDispatcher = UnconfinedTestDispatcher()
+    /**
+     * Standard, not unconfined: [imageAttachmentRow_announcesItsPreviewToTalkBack]
+     * composes Coil's AsyncImage, and an unconfined main dispatcher would let
+     * Coil resume *inline on its own background thread* — where
+     * `LifecycleRegistry.removeObserver` throws, poisoning the shared test
+     * scheduler and failing whichever test enters next with
+     * `UncaughtExceptionsBeforeTest`. Queued dispatch puts that completion
+     * back on Robolectric's main thread, where Coil expects it.
+     */
+    private val mainDispatcher = StandardTestDispatcher()
     private val bookId = "b1"
 
     private lateinit var db: ReadFlowDatabase
@@ -176,9 +185,11 @@ class AnnotationsErrorStateTest {
         }
 
         val preview = context.getString(AnnotationsR.string.annotations_attachment_preview_cd)
-        // Room's flow emits off the main dispatcher, so give the list a
-        // bounded window to render the seeded row before asserting.
+        // Room's flow emits off the main dispatcher, and the VM's collectors
+        // now sit on the queued main test dispatcher, so each wait round pumps
+        // that scheduler before the list is inspected again.
         compose.waitUntil(timeoutMillis = 5_000) {
+            mainDispatcher.scheduler.advanceUntilIdle()
             compose
                 .onAllNodes(
                     hasContentDescription(preview),

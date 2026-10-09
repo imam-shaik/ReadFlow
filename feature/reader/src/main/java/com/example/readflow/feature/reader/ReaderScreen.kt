@@ -319,7 +319,10 @@ private fun readerThemeColors(settings: SettingsSnapshot?): Pair<Color, Color> {
 @Composable
 fun ReaderScreen(
     onBack: () -> Unit,
-    onOpenAnnotations: (String) -> Unit,
+    // RP-152 (F9.1): the center presents itself beside/over this screen, so
+    // the reader only has to report the open request - the book id travels
+    // with the reader route the center is hosted in.
+    onOpenAnnotations: () -> Unit,
     onSpeedRead: (String) -> Unit,
     onOpenAppearance: () -> Unit,
     viewModel: ReaderViewModel = hiltViewModel(),
@@ -384,7 +387,7 @@ fun ReaderScreen(
             onPreviousPage = viewModel::previousPage,
             onNextPage = viewModel::nextPage,
             onGoToPage = viewModel::goToPage,
-            onOpenAnnotations = { onOpenAnnotations(viewModel.bookId) },
+            onOpenAnnotations = onOpenAnnotations,
             onSpeedRead = {
                 entryScope.launch {
                     viewModel.flushPositionNow()
