@@ -246,7 +246,7 @@
 | RP-195 | MED | Calc card missing dates/calendar-days/neutral copy | Add fields + strings | VM + screenshot | DONE `5528d60` |
 | RP-196 | MED | Start date not editable (F12.1) | Editable field | wizard test | DONE `67121e2` |
 | RP-197 | MED | Goals never auto-complete on book finish | Wire + summary sheet | finish-flow test | DONE `3c23440` |
-| RP-198 | MED | Permission flow: every toggle, no explain, no wizard banner, free-text time | Explain→first-reminder only; banner; time picker | permission test | TODO |
+| RP-198 | MED | Permission flow: every toggle, no explain, no wizard banner, free-text time | Explain→first-reminder only; banner; time picker | permission test | DONE `a22ded6` |
 | RP-199 | MED Dep 006/021/048 | One reminder/goal; no every-N-days UI; channel created 3× | Multiple + UI + single creation point | CRUD tests | TODO |
 | RP-200 | MED | Settings pane + goal wizard lost on rotation | `rememberSaveable`/VM-held | rotation tests | TODO |
 | RP-201 | MED | Fake switches (N5) | Disabled + rationale | UI test | DONE 2026-10-09 |
