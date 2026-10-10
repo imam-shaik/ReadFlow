@@ -2,12 +2,15 @@
 
 ## Status
 
-**Proposed — pending owner sign-off (drafted 2026-10-03, RP-194).**
-This is the BUILD_PLAN Phase 0 exit-gate artifact (`BUILD_PLAN.md:480`), which
-requires "measured results; owner signs off". The measurements were never
-taken (see Context), so this ADR records **decisions as built** plus an honest
-list of owed measurements — it does not invent numbers. Signing off accepts
-the decisions and the tracked gaps; it does not claim the spike passed.
+**Proposed — owner review 2026-10-03: HOLD pending real spike results.**
+RP-194 drafted this ADR; the owner declined sign-off and requires the engine
+spikes (MP-0.2 PDF, MP-0.3 Readium, MP-0.4 DOCX) to actually run and write
+`spike/results/{pdf,epub,docx}.md` before Phase 0's HUMAN GATE can close
+(`BUILD_PLAN.md:480`, "measured results; owner signs off"). This ADR records
+**decisions as built** plus an honest list of owed measurements — it does not
+invent numbers and must not be marked Accepted until the spike evidence
+exists and the owner re-reviews. (RP-087's dependency removal was decided
+here as option 1 and has since been executed — see §5, `3cc1e2e`.)
 
 ## Context
 
