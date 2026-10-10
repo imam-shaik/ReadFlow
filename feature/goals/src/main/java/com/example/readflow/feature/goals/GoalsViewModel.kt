@@ -28,6 +28,9 @@ data class GoalListItem(
 data class GoalsUiState(
     val goals: ResultState<List<GoalListItem>> = ResultState.Loading,
     val books: List<Book> = emptyList(),
+    /** RP-198 / F12.3: does ANY reminder exist yet — the wizard asks for the
+     *  notification permission only at the app's first reminder (ADR-002). */
+    val remindersExist: Boolean = false,
 )
 
 @HiltViewModel
@@ -96,8 +99,8 @@ class GoalsViewModel @Inject constructor(
 
     /** RP-204: no dashboard here — [StatsViewModel] owns the stats panel. */
     val uiState: StateFlow<GoalsUiState> =
-        combine(goalsWithBooks, booksFlow) { goals, books ->
-            GoalsUiState(goals = goals, books = books)
+        combine(goalsWithBooks, booksFlow, reminderRepository.observeAll()) { goals, books, reminders ->
+            GoalsUiState(goals = goals, books = books, remindersExist = reminders.isNotEmpty())
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GoalsUiState())
 
     /**

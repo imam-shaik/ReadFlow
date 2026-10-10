@@ -172,4 +172,29 @@ class GoalsViewModelTest {
         assertEquals(GoalEngine.dayKey(start), goal!!.startDate)
         assertEquals(10, goal.targetDays)
     }
+
+    /** RP-198 / F12.3: the wizard's "first reminder ever" fact comes from the VM. */
+    @Test
+    fun uiState_remindersExist_reportsTheFirstReminderFact() = runBlocking {
+        val noneYet = withTimeoutOrNull(writeWindowMs) { viewModel.uiState.first { !it.remindersExist } }
+        assertNotNull("an empty reminder table reads as no reminders yet", noneYet)
+
+        val goal = goalRepository.create(
+            bookId = "b1",
+            startDate = GoalEngine.dayKey(GoalEngine.today()),
+            targetDays = 10,
+            readingDaysMask = 0b0111_1111,
+            startPage = 0,
+            minutesPerDay = 30,
+        )
+        ReminderRepository(db.reminderDao()).create(
+            goalId = goal.id,
+            bookId = "b1",
+            timeMinutesOfDay = 1200,
+            daysMask = 0b0111_1111,
+        )
+
+        val withOne = withTimeoutOrNull(writeWindowMs) { viewModel.uiState.first { it.remindersExist } }
+        assertNotNull("one reminder row must flip the first-reminder fact", withOne)
+    }
 }

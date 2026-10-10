@@ -17,8 +17,13 @@
     <string name="goals_cancel">Cancel goal</string>
     <string name="goals_select_book">Select a book</string>
     <string name="goals_dialog_reminder">Daily reading reminder</string>
-    <string name="goals_reminder_hour">Hour (0–23)</string>
-    <string name="goals_reminder_minute">Minute (0–59)</string>
+    <string name="goals_reminder_time">Reminder time</string>
+    <string name="goals_reminder_pick_time">Pick reminder time</string>
+    <string name="goals_reminder_permission_explain">ReadFlow asks for notification permission once, when you create your first reminder.</string>
+    <string name="goals_reminder_permission_continue">Continue</string>
+    <string name="goals_reminder_permission_not_now">Not now</string>
+    <string name="goals_reminder_permission_banner">Notifications are off, so this reminder will be silently skipped.</string>
+    <string name="goals_reminder_permission_open_settings">Open settings</string>
     <string name="stats_title">Stats</string>
     <string name="stats_streak_title">Streak</string>
     <string name="stats_longest_title">Longest</string>
