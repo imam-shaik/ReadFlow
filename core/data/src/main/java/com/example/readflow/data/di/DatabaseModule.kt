@@ -34,6 +34,7 @@ object DatabaseModule {
                 ReadFlowDatabase.MIGRATION_3_4,
                 ReadFlowDatabase.MIGRATION_4_5,
                 ReadFlowDatabase.MIGRATION_5_6,
+                ReadFlowDatabase.MIGRATION_6_7,
             )
             // RP-017: NO fallbackToDestructiveMigrationOnDowngrade() — that call
             // wiped every table when an older build opened a newer DB. The

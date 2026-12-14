@@ -147,6 +147,48 @@ class MigrationTest {
     }
 
     @Test
+    fun migrate6To7_preservesLegacyAnnotation_andAddsNullObjectPayload() = runTest {
+        val dbName = "migration-test-6-7.db"
+        val legacyAnchor = """{"page":2,"rects":[],"quote":null,"ink":[{"points":[{"x":0.1,"y":0.2}],"widthDp":4.0,"colorArgb":-16777216}]}"""
+        freshDatabase(dbName, 6).use { v6 ->
+            v6.execSQL(
+                """
+                INSERT INTO annotations (
+                    id, bookId, type, anchorJson, sortKey, quote, noteText, color,
+                    mediaPath, label, createdAt, updatedAt, deletedAt
+                ) VALUES (
+                    'a1', 'b1', 'IMAGE', '$legacyAnchor', 1.25, 'quoted', 'note', 123,
+                    '/private/media.png', 'label', 100, 200, NULL
+                )
+                """.trimIndent(),
+            )
+        }
+
+        val v7 = helper.runMigrationsAndValidate(dbName, 7, true, ReadFlowDatabase.MIGRATION_6_7)
+        v7.query(
+            "SELECT id, bookId, type, anchorJson, sortKey, quote, noteText, color, " +
+                "mediaPath, label, createdAt, updatedAt, deletedAt, objectPayloadJson " +
+                "FROM annotations WHERE id = 'a1'",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("a1", cursor.getString(0))
+            assertEquals("b1", cursor.getString(1))
+            assertEquals("IMAGE", cursor.getString(2))
+            assertEquals("legacy ink anchor is byte-for-byte unchanged", legacyAnchor, cursor.getString(3))
+            assertEquals(1.25, cursor.getDouble(4), 0.0)
+            assertEquals("quoted", cursor.getString(5))
+            assertEquals("note", cursor.getString(6))
+            assertEquals(123, cursor.getInt(7))
+            assertEquals("/private/media.png", cursor.getString(8))
+            assertEquals("label", cursor.getString(9))
+            assertEquals(100, cursor.getLong(10))
+            assertEquals(200, cursor.getLong(11))
+            assertTrue("live annotation stays live", cursor.isNull(12))
+            assertTrue("legacy row receives no invented payload", cursor.isNull(13))
+        }
+    }
+
+    @Test
     fun migrate1To4_fullChain_keepsBooks_andAppliesEveryStep() = runTest {
         val dbName = "migration-test-1-4.db"
         freshDatabase(dbName, 1).use { v1 ->

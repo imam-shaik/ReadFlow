@@ -3,6 +3,9 @@ package com.example.readflow.data.backup
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.example.readflow.data.files.AnnotationMediaPath
+import com.example.readflow.data.files.AnnotationMediaReferences
+import com.example.readflow.data.files.AnnotationMediaFiles
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.BackupDao
@@ -60,6 +63,7 @@ class BackupManager @Inject constructor(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val mediaStore = AnnotationMediaFiles(fileStore)
 
     // ---- export --------------------------------------------------------------
 
@@ -77,7 +81,7 @@ class BackupManager @Inject constructor(
             collections = backupDao.allCollections(),
             collectionBooks = backupDao.allCollectionBooks(),
             settings = settingsRepository.backupSettings(),
-            mediaNames = referencedMediaNames(annotations),
+            mediaNames = referencedMediaNames(annotations, fileStore.annotationsDir),
         )
     }
 
@@ -92,8 +96,8 @@ class BackupManager @Inject constructor(
         // Cosmetic failures only: a media file that vanished (purged, cleared cache)
         // is skipped instead of failing the whole export.
         val media = snap.mediaNames.mapNotNull { name ->
-            val file = fileStore.annotationsDir.resolve(name)
-            if (file.exists()) BackupCodec.FileMedia(name, file) else null
+            val file = mediaStore.resolve(name)
+            if (file != null && file.exists()) BackupCodec.FileMedia(name, file) else null
         }
         val manifest = BackupManifest(
             createdAt = System.currentTimeMillis(),
@@ -232,10 +236,14 @@ class BackupManager @Inject constructor(
                 val stalePaths = if (mode == RestoreMode.REPLACE) {
                     val purged = localBooks.flatMap {
                         listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
-                    } + backupDao.allAnnotations().mapNotNull { it.mediaPath }
+                    } + backupDao.allAnnotations().flatMap { annotation ->
+                        annotation.ownedMediaPaths(fileStore.annotationsDir)
+                    }
                     val kept = books.flatMap {
                         listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
-                    } + remappedAnnotations.mapNotNull { it.mediaPath }
+                    } + remappedAnnotations.flatMap { annotation ->
+                        annotation.ownedMediaPaths(fileStore.annotationsDir)
+                    }
                     purged.toSet() - kept.toSet()
                 } else {
                     emptySet()
@@ -292,11 +300,29 @@ class BackupManager @Inject constructor(
         clearStaging()
     }
 
-    /** Annotation media extracted to this device — remap stored absolute paths. */
+    /** Legacy annotation media extracted to this device — remap absolute paths. */
     private fun AnnotationEntity.withRemappedMedia(): AnnotationEntity {
         val raw = mediaPath ?: return this
-        val name = raw.substringAfterLast('/')
-        return copy(mediaPath = fileStore.annotationsDir.resolve(name).absolutePath)
+        // A path already owned by this device keeps its relative hierarchy. A
+        // path from another device cannot be canonicalised here; the suffix
+        // below the exporter's annotations/ directory is the portable v2
+        // mapping, with v1's flat basename as the safe fallback.
+        val name = mediaStore.relativeRefFor(raw) ?: legacyMediaRef(raw)
+        val target = AnnotationMediaPath.resolve(fileStore.annotationsDir, name)
+            ?: return copy(mediaPath = null)
+        return copy(mediaPath = target.absolutePath)
+    }
+
+    /** Converts a foreign absolute annotation-media path to a portable ref. */
+    private fun legacyMediaRef(rawPath: String): String {
+        val portablePath = rawPath.replace('\\', '/')
+        val markerIndex = portablePath.lastIndexOf(ANNOTATIONS_PATH_MARKER)
+        val candidate = if (markerIndex >= 0) {
+            portablePath.substring(markerIndex + ANNOTATIONS_PATH_MARKER.length)
+        } else {
+            File(rawPath).name
+        }
+        return AnnotationMediaPath.normalize(candidate) ?: File(rawPath).name
     }
 
     // ---- helpers -------------------------------------------------------------
@@ -307,11 +333,22 @@ class BackupManager @Inject constructor(
      * restored with them reference exactly these basenames).
      */
     private fun applyStagedMedia() {
-        val staged = File(context.cacheDir, RESTORE_MEDIA_DIR).listFiles() ?: return
+        val stagedRoot = File(context.cacheDir, RESTORE_MEDIA_DIR)
+        val staged = stagedRoot.listFiles() ?: return
         fileStore.annotationsDir.mkdirs()
-        staged.forEach { file ->
-            file.copyTo(fileStore.annotationsDir.resolve(file.name), overwrite = true)
+        staged.forEach { file -> publishStagedMedia(file, stagedRoot) }
+    }
+
+    /** Publishes one staged media tree without flattening nested object paths. */
+    private fun publishStagedMedia(file: File, stagedRoot: File) {
+        if (file.isDirectory) {
+            file.listFiles()?.forEach { child -> publishStagedMedia(child, stagedRoot) }
+            return
         }
+        val relative = file.relativeTo(stagedRoot).invariantSeparatorsPath
+        val target = AnnotationMediaPath.resolve(fileStore.annotationsDir, relative) ?: return
+        target.parentFile?.mkdirs()
+        file.copyTo(target, overwrite = true)
     }
 
     private fun clearStaging() {
@@ -327,7 +364,15 @@ class BackupManager @Inject constructor(
      * filesDir (N3 — a row can point anywhere, deletion must not).
      */
     private fun deleteOwnedFiles(paths: Collection<String>) {
-        paths.forEach { fileStore.deleteOwned(it) }
+        paths.forEach { path ->
+            val mediaRef = mediaStore.relativeRefFor(path)
+            if (mediaRef != null) {
+                // Annotation media also prunes empty nested directories.
+                mediaStore.deleteOwned(mediaRef)
+            } else {
+                fileStore.deleteOwned(path)
+            }
+        }
     }
 
     private fun appVersion(): String? =
@@ -355,6 +400,9 @@ class BackupManager @Inject constructor(
 
         private const val FILE_NAME_PREFIX = "readflow-backup-"
         private const val FILE_NAME_PATTERN = "yyyyMMdd-HHmmss"
+
+        /** Path segment used by [FileStore] for app-private annotation media. */
+        private const val ANNOTATIONS_PATH_MARKER = "/annotations/"
 
         private const val BACKUP_DAMAGED_MESSAGE =
             "This backup file is damaged or was not created by ReadFlow."
@@ -417,15 +465,36 @@ internal fun reconcileBookIds(
 }
 
 /**
- * RP-010: export only media the annotations actually reference (basenames) —
- * stale files sitting in the media dir are not backup content. Missing files
- * are skipped later by [BackupManager.exportTo] (cosmetic, documented there).
+ * RP-010 / F14.1: export only media the annotations actually reference.
+ * Legacy media contributes an owned relative path; supported object payloads
+ * contribute their nested portable refs. Missing files are skipped later by
+ * [BackupManager.exportTo] (cosmetic, documented there).
  */
-internal fun referencedMediaNames(annotations: List<AnnotationEntity>): List<String> =
-    annotations.mapNotNull { it.mediaPath }
-        .map { File(it).name }
-        .filter { it.isNotBlank() }
-        .distinct()
+internal fun referencedMediaNames(
+    annotations: List<AnnotationEntity>,
+    annotationsRoot: File,
+): List<String> = annotations
+    .flatMap { annotation ->
+        val legacy = annotation.mediaPath?.let { path ->
+            AnnotationMediaPath.relativeRef(annotationsRoot, path)
+        }?.let(::listOf).orEmpty()
+        val objects = AnnotationMediaReferences.fromPayload(annotation.objectPayloadJson)
+        legacy + objects
+    }
+    .distinct()
+    .sorted()
+
+/** Absolute app-private media files owned by one annotation row. */
+private fun AnnotationEntity.ownedMediaPaths(annotationsRoot: File): Set<String> = buildSet {
+    mediaPath?.let { path ->
+        AnnotationMediaPath.relativeRef(annotationsRoot, path)?.let { ref ->
+            AnnotationMediaPath.resolve(annotationsRoot, ref)?.absolutePath?.let(::add)
+        }
+    }
+    AnnotationMediaReferences.fromPayload(objectPayloadJson).forEach { ref ->
+        AnnotationMediaPath.resolve(annotationsRoot, ref)?.absolutePath?.let(::add)
+    }
+}
 
 /** database.json document — one array per table, stable field order. */
 @Serializable

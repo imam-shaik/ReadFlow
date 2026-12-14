@@ -1,6 +1,8 @@
 package com.example.readflow.data.repository
 
 import androidx.room.withTransaction
+import com.example.readflow.data.files.AnnotationMediaReferences
+import com.example.readflow.data.files.AnnotationMediaFiles
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.BookDao
@@ -53,6 +55,9 @@ class BookRepository @Inject constructor(
      */
     private val goalRepository: GoalRepository? = null,
 ) {
+    /** Shared-reference-aware media lifecycle used by book and annotation purge. */
+    private val annotationMediaFiles = AnnotationMediaFiles(fileStore)
+
     fun observeLibrary(): Flow<List<Book>> =
         combine(bookDao.observeAll(), positionDao.observeProgress()) { books, positions ->
             val byBook = positions.associateBy { it.bookId }
@@ -187,10 +192,14 @@ class BookRepository @Inject constructor(
      */
     suspend fun removeBookCompletely(id: String, deleteNotes: Boolean, storedPath: String?, coverPath: String?, readablePath: String?) {
         // Collect before the rows go (rows are the source of truth for what existed).
-        val mediaPaths = if (deleteNotes) {
-            annotationDao.forBook(id).mapNotNull { it.mediaPath }
+        // Object media is portable and may be nested; legacy media contributes an
+        // absolute path only when it is owned by the annotations directory.
+        val ownedMediaRefs = if (deleteNotes) {
+            annotationDao.forBook(id)
+                .flatMap { annotationMediaFiles.refsFor(it) }
+                .toSet()
         } else {
-            emptyList()
+            emptySet()
         }
         database.withTransaction {
             if (deleteNotes) annotationDao.purgeForBook(id)
@@ -198,8 +207,20 @@ class BookRepository @Inject constructor(
             sessionDao.deleteForBook(id)
             bookDao.deleteById(id)
         }
-        // Files last, guarded (N3) — the transaction already committed.
-        mediaPaths.forEach { path -> fileStore.deleteOwned(path) }
+        // Files last, guarded (N3) — the transaction already committed. A media
+        // file can be shared by another annotation row, so delete it only when
+        // no surviving row still owns the same portable reference.
+        val refsInUse = buildSet {
+            annotationDao.allMediaPaths().forEach { path ->
+                annotationMediaFiles.relativeRefFor(path)?.let(::add)
+            }
+            annotationDao.allObjectPayloads().forEach { payload ->
+                addAll(AnnotationMediaReferences.fromPayload(payload))
+            }
+        }
+        ownedMediaRefs
+            .filterNot { ref -> ref in refsInUse }
+            .forEach { ref -> annotationMediaFiles.deleteOwned(ref) }
         listOfNotNull(storedPath, coverPath, readablePath).forEach { path ->
             fileStore.deleteOwned(path)
         }

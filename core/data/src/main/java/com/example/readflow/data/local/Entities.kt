@@ -92,6 +92,13 @@ data class AnnotationEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val deletedAt: Long?,
+    /**
+     * F14.1 / ADR-013: versioned authoring-object group. Kept separate from
+     * [anchorJson], which remains the document-location contract. Legacy rows
+     * receive NULL during the additive v6 -> v7 migration.
+     */
+    @ColumnInfo(defaultValue = "NULL")
+    val objectPayloadJson: String? = null,
 )
 
 @Serializable

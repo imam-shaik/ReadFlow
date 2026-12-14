@@ -15,6 +15,11 @@ import com.example.readflow.data.repository.GoalReminderScheduler
 import com.example.readflow.data.repository.ReminderChainRepairer
 import com.example.readflow.data.repository.ReminderRepository
 import com.example.readflow.data.repository.SettingsRepository
+import com.example.readflow.model.NormRect
+import com.example.readflow.model.annotation.AnnotationObjectCodec
+import com.example.readflow.model.annotation.AnnotationObjectEnvelope
+import com.example.readflow.model.annotation.ImageObject
+import com.example.readflow.model.annotation.ObjectTransform
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.test.runTest
@@ -63,6 +68,7 @@ class BackupManagerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        FileStore(context).annotationsDir.deleteRecursively()
         db = Room.inMemoryDatabaseBuilder(context, ReadFlowDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -83,6 +89,7 @@ class BackupManagerTest {
     @After
     fun tearDown() {
         db.close()
+        FileStore(context).annotationsDir.deleteRecursively()
     }
 
     private fun book(
@@ -137,7 +144,12 @@ class BackupManagerTest {
         avgWpm = null,
     )
 
-    private fun annotation(id: String, bookId: String, mediaPath: String? = null) = AnnotationEntity(
+    private fun annotation(
+        id: String,
+        bookId: String,
+        mediaPath: String? = null,
+        objectPayloadJson: String? = null,
+    ) = AnnotationEntity(
         id = id,
         bookId = bookId,
         type = "NOTE",
@@ -151,17 +163,38 @@ class BackupManagerTest {
         createdAt = 1L,
         updatedAt = 1L,
         deletedAt = null,
+        objectPayloadJson = objectPayloadJson,
+    )
+
+    private fun objectPayload(mediaRef: String): String = AnnotationObjectCodec.encode(
+        AnnotationObjectEnvelope(
+            objects = listOf(
+                ImageObject(
+                    id = "image",
+                    transform = ObjectTransform.IDENTITY,
+                    zIndex = 0,
+                    bounds = NormRect(0f, 0f, 0.2f, 0.2f),
+                    mediaRef = mediaRef,
+                    opacity = 1f,
+                ),
+            ),
+        ),
     )
 
     /** Builds a real `.readflowbackup` archive in cache and returns its file Uri. */
     private fun archiveUri(
         vararg media: Pair<String, ByteArray>,
         database: DatabaseExport = DatabaseExport(),
+        version: Int = BackupCodec.FORMAT_VERSION,
     ): Uri {
         val bytes = ByteArrayOutputStream()
         BackupCodec.encode(
             bytes,
-            BackupManifest(createdAt = 1L, mediaFiles = media.size),
+            BackupManifest(
+                createdAt = 1L,
+                mediaFiles = media.size,
+                version = version,
+            ),
             json.encodeToString(database),
             "{}",
             media.map { (name, content) -> BackupCodec.BytesMedia(name, content) },
@@ -387,6 +420,146 @@ class BackupManagerTest {
         val snap = manager.snapshot()
 
         assertEquals(listOf("used.png"), snap.mediaNames)
+    }
+
+    @Test
+    fun restore_readsVersionOneArchiveWithoutObjectPayloadColumn() = runTest {
+        val archive = archiveUri(
+            database = DatabaseExport(
+                annotations = listOf(annotation("legacy", "b1")),
+            ),
+            version = BackupCodec.LEGACY_FORMAT_VERSION,
+        )
+
+        val preview = manager.inspect(archive)
+        manager.restore(preview, RestoreMode.MERGE)
+
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("legacy", restored.id)
+        assertNull("legacy row has no invented object payload", restored.objectPayloadJson)
+    }
+
+    @Test
+    fun snapshot_includesNestedObjectMediaReference() = runTest {
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation(
+                    id = "object",
+                    bookId = "b1",
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        val snap = manager.snapshot()
+
+        assertEquals(listOf("book-1/group-1/image.webp"), snap.mediaNames)
+    }
+
+    @Test
+    fun restore_preservesNestedObjectMediaAndPayload() = runTest {
+        val payload = objectPayload("book-1/group-1/image.webp")
+        val archive = archiveUri(
+            "book-1/group-1/image.webp" to "IMAGE".toByteArray(),
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation("object", "b1", objectPayloadJson = payload),
+                ),
+            ),
+        )
+
+        val preview = manager.inspect(archive)
+        manager.restore(preview, RestoreMode.MERGE)
+
+        val nested = liveMediaDir().resolve("book-1/group-1/image.webp")
+        assertTrue("nested media restored", nested.exists())
+        assertEquals("IMAGE", nested.readText())
+        assertEquals(payload, db.backupDao().allAnnotations().single().objectPayloadJson)
+    }
+
+    @Test
+    fun restore_remapsForeignNestedLegacyMediaToItsPortablePath() = runTest {
+        val ref = "book-1/group-1/legacy.png"
+        val archive = archiveUri(
+            ref to "IMAGE".toByteArray(),
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation(
+                        id = "legacy",
+                        bookId = "b1",
+                        mediaPath = "/data/user/0/other.device/files/annotations/$ref",
+                    ),
+                ),
+            ),
+        )
+
+        val preview = manager.inspect(archive)
+        manager.restore(preview, RestoreMode.MERGE)
+
+        val expected = liveMediaDir().resolve(ref)
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals(expected.canonicalFile, File(restored.mediaPath!!).canonicalFile)
+        assertTrue("nested legacy media restored", expected.exists())
+        assertEquals("IMAGE", expected.readText())
+    }
+
+    @Test
+    fun replace_removesStaleNestedMedia_andKeepsIncomingNestedMedia() = runTest {
+        val store = FileStore(context)
+        val keptRef = "kept/group-1/image.webp"
+        val staleRef = "stale/group-1/image.webp"
+        val keptMedia = File(store.annotationsDir, keptRef).apply {
+            parentFile?.mkdirs()
+            writeText("LOCAL")
+        }
+        val staleMedia = File(store.annotationsDir, staleRef).apply {
+            parentFile?.mkdirs()
+            writeText("STALE")
+        }
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("local-kept", "b1", objectPayloadJson = objectPayload(keptRef)),
+                annotation("local-stale", "b1", objectPayloadJson = objectPayload(staleRef)),
+            ),
+        )
+        val incomingPayload = objectPayload(keptRef)
+        val archive = archiveUri(
+            keptRef to "BACKUP".toByteArray(),
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation("incoming-kept", "b2", objectPayloadJson = incomingPayload),
+                ),
+            ),
+        )
+
+        val preview = manager.inspect(archive)
+        manager.restore(preview, RestoreMode.REPLACE)
+
+        assertFalse("stale nested media removed", staleMedia.exists())
+        assertFalse("empty stale media directories pruned", File(store.annotationsDir, "stale").exists())
+        assertTrue("incoming nested media kept", keptMedia.exists())
+        assertEquals("BACKUP", keptMedia.readText())
+        assertEquals(
+            incomingPayload,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun restore_preservesUnsupportedObjectPayloadRaw() = runTest {
+        val raw = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val archive = archiveUri(
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation("future", "b1", objectPayloadJson = raw),
+                ),
+            ),
+        )
+
+        val preview = manager.inspect(archive)
+        manager.restore(preview, RestoreMode.MERGE)
+
+        assertEquals(raw, db.backupDao().allAnnotations().single().objectPayloadJson)
     }
 
     @Test

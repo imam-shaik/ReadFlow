@@ -19,6 +19,7 @@ class AnnotationExportTest {
         quote: String? = null,
         note: String? = null,
         anchorJson: String = "{}",
+        objectPayloadJson: String? = null,
     ) = Annotation(
         id = id,
         bookId = "book",
@@ -29,6 +30,7 @@ class AnnotationExportTest {
         noteText = note,
         createdAt = createdAt,
         updatedAt = createdAt,
+        objectPayloadJson = objectPayloadJson,
     )
 
     private fun pdfAnchor(page: Int): String =
@@ -66,6 +68,24 @@ class AnnotationExportTest {
         assertEquals("id-1", rows[1].id)
         assertEquals("HIGHLIGHT", rows[0].type)
         assertEquals(4.0, rows[0].sortKey, 0.0)
+    }
+
+    @Test
+    fun json_export_preserves_raw_object_payload_verbatim() {
+        val raw = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val objectAnnotation = item(
+            id = "object-1",
+            type = AnnotationType.OBJECT,
+            sortKey = 1.0,
+            createdAt = 1,
+            objectPayloadJson = raw,
+        )
+
+        val rows = AnnotationExport.fromJson(
+            AnnotationExport.toJson(listOf(objectAnnotation), "Book"),
+        )
+
+        assertEquals(raw, rows.single().objectPayloadJson)
     }
 
     @Test

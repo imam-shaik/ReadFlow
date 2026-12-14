@@ -4,11 +4,12 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.example.readflow.data.files.AnnotationMediaReferences
+import com.example.readflow.data.files.AnnotationMediaFiles
 import com.example.readflow.data.files.FileStore
 import com.example.readflow.data.repository.AnnotationRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
-import java.io.File
 
 /**
  * Physically purges soft-deleted annotations and their media (spec F9.6):
@@ -30,15 +31,27 @@ class AnnotationPurgeWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val cutoff = System.currentTimeMillis() - PURGE_DELAY_MS
         val expired = repository.purgeExpired(olderThan = cutoff)
-        val annotationsDir = fileStore.annotationsDir
+        val mediaStore = AnnotationMediaFiles(fileStore)
+
+        // A media file can be referenced by more than one row. Delete it only
+        // when no remaining annotation owns the same portable reference.
+        val refsInUse = buildSet {
+            repository.remainingMediaPaths().forEach { path ->
+                mediaStore.relativeRefFor(path)?.let(::add)
+            }
+            repository.remainingObjectPayloads().forEach { payload ->
+                addAll(AnnotationMediaReferences.fromPayload(payload))
+            }
+        }
+
         expired.forEach { entity ->
-            val mediaPath = entity.mediaPath ?: return@forEach
-            val media = File(mediaPath)
-            val insideAppStorage = runCatching {
-                media.canonicalPath.startsWith(annotationsDir.canonicalPath + File.separatorChar)
-            }.getOrDefault(false)
-            if (insideAppStorage) {
-                runCatching { media.delete() }
+            entity.mediaPath?.let { path ->
+                mediaStore.relativeRefFor(path)?.let { ref ->
+                    if (ref !in refsInUse) mediaStore.deleteOwned(ref)
+                }
+            }
+            AnnotationMediaReferences.fromPayload(entity.objectPayloadJson).forEach { ref ->
+                if (ref !in refsInUse) mediaStore.deleteOwned(ref)
             }
         }
         return Result.success()

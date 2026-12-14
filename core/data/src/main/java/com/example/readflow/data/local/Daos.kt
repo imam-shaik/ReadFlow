@@ -172,6 +172,14 @@ interface AnnotationDao {
     @Query("SELECT * FROM annotations WHERE bookId = :bookId")
     suspend fun forBook(bookId: String): List<AnnotationEntity>
 
+    /** F14.1: every remaining legacy media binding, used by safe purge cleanup. */
+    @Query("SELECT mediaPath FROM annotations WHERE mediaPath IS NOT NULL")
+    suspend fun allMediaPaths(): List<String>
+
+    /** F14.1: every remaining supported/unsupported object payload, kept raw. */
+    @Query("SELECT objectPayloadJson FROM annotations WHERE objectPayloadJson IS NOT NULL")
+    suspend fun allObjectPayloads(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(annotation: AnnotationEntity)
 

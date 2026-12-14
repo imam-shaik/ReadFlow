@@ -6,6 +6,10 @@ import com.example.readflow.data.local.Mappers
 import com.example.readflow.model.Annotation
 import com.example.readflow.model.AnnotationNumbering
 import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.annotation.AnnotationObjectCodec
+import com.example.readflow.model.annotation.AnnotationObjectEnvelope
+import com.example.readflow.model.annotation.AnnotationObjectPayloadResult
+import com.example.readflow.model.annotation.LegacyInkAdapter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -85,6 +89,63 @@ class AnnotationRepository @Inject constructor(
         label: String? = null,
         now: Long = System.currentTimeMillis(),
     ): Annotation {
+        require(type != AnnotationType.OBJECT) {
+            "OBJECT rows require a versioned payload; use createObjectGroup"
+        }
+        return insertNew(
+            bookId = bookId,
+            type = type,
+            anchorJson = anchorJson,
+            sortKey = sortKey,
+            quote = quote,
+            noteText = noteText,
+            color = color,
+            mediaPath = mediaPath,
+            label = label,
+            objectPayloadJson = null,
+            now = now,
+        )
+    }
+
+    /**
+     * F14.1 / ADR-013: creates one displayable authoring group. The row is a
+     * single [AnnotationType.OBJECT] and therefore receives exactly one D9
+     * number regardless of how many objects the envelope contains.
+     */
+    suspend fun createObjectGroup(
+        bookId: String,
+        anchorJson: String,
+        sortKey: Double,
+        envelope: AnnotationObjectEnvelope,
+        quote: String? = null,
+        now: Long = System.currentTimeMillis(),
+    ): Annotation = insertNew(
+        bookId = bookId,
+        type = AnnotationType.OBJECT,
+        anchorJson = anchorJson,
+        sortKey = sortKey,
+        quote = quote,
+        noteText = null,
+        color = null,
+        mediaPath = null,
+        label = null,
+        objectPayloadJson = AnnotationObjectCodec.encode(envelope),
+        now = now,
+    )
+
+    private suspend fun insertNew(
+        bookId: String,
+        type: AnnotationType,
+        anchorJson: String,
+        sortKey: Double,
+        quote: String?,
+        noteText: String?,
+        color: Int?,
+        mediaPath: String?,
+        label: String?,
+        objectPayloadJson: String?,
+        now: Long,
+    ): Annotation {
         val id = UUID.randomUUID().toString()
         val entity = AnnotationEntity(
             id = id,
@@ -100,6 +161,7 @@ class AnnotationRepository @Inject constructor(
             createdAt = now,
             updatedAt = now,
             deletedAt = null,
+            objectPayloadJson = objectPayloadJson,
         )
         annotationDao.insert(entity)
         // Issue #5: global numbering — count every non-deleted annotation before
@@ -117,9 +179,87 @@ class AnnotationRepository @Inject constructor(
                 label = annotation.label,
                 mediaPath = annotation.mediaPath ?: existing.mediaPath,
                 quote = annotation.quote ?: existing.quote,
+                // The generic update contract never owned the authoring payload.
+                // Preserve it byte-for-byte; updateObjectGroup is the only path
+                // that may replace a supported payload and it rejects unknown or
+                // malformed versions before writing.
+                objectPayloadJson = existing.objectPayloadJson,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
+    }
+
+    /**
+     * F14.1 / ADR-013: updates an existing object group without rewriting its
+     * anchor. A legacy `PdfAnchor.ink` row may also receive a new payload:
+     * its original ink remains in the anchor for old readers/exporters.
+     */
+    suspend fun updateObjectGroup(
+        id: String,
+        envelope: AnnotationObjectEnvelope,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val existing = annotationDao.getById(id) ?: return false
+        val isObject = existing.type == AnnotationType.OBJECT.name
+        val isLegacyInk = existing.type == AnnotationType.IMAGE.name && existing.hasLegacyInk()
+        if (!isObject && !isLegacyInk) return false
+        // ADR-013: an unsupported or malformed payload is read-only and must
+        // remain byte-for-byte recoverable. Refuse an in-place overwrite
+        // instead of silently downgrading future data to schema version one.
+        existing.objectPayloadJson?.let { payload ->
+            if (AnnotationObjectCodec.decode(payload) !is AnnotationObjectPayloadResult.Supported) {
+                return false
+            }
+        }
+        annotationDao.update(
+            existing.copy(
+                objectPayloadJson = AnnotationObjectCodec.encode(envelope),
+                updatedAt = now,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Reads object content without mutating the annotation. New OBJECT rows
+     * expose their versioned payload; legacy IMAGE rows expose their ink via
+     * the non-destructive adapter. Unknown future payload versions remain
+     * [AnnotationObjectPayloadResult.UnsupportedVersion] with the raw JSON.
+     */
+    fun objectContent(annotation: Annotation): AnnotationObjectContent? = when (annotation.type) {
+        AnnotationType.OBJECT -> AnnotationObjectContent(
+            source = AnnotationObjectContentSource.NEW_PAYLOAD,
+            result = annotation.objectPayloadJson?.let(AnnotationObjectCodec::decode)
+                ?: AnnotationObjectPayloadResult.Invalid(
+                    rawJson = "",
+                    reason = "OBJECT annotation has no object payload",
+                ),
+        )
+        AnnotationType.IMAGE -> {
+            // A legacy drawing row may already carry a newer object payload
+            // while its original PdfAnchor.ink remains untouched. The explicit
+            // payload wins; the adapter is only the compatibility fallback.
+            val payload = annotation.objectPayloadJson
+            if (payload != null) {
+                AnnotationObjectContent(
+                    source = AnnotationObjectContentSource.NEW_PAYLOAD,
+                    result = AnnotationObjectCodec.decode(payload),
+                )
+            } else {
+                val anchor = runCatching { Mappers.pdfAnchorFromJson(annotation.anchorJson) }.getOrNull()
+                if (anchor == null || anchor.ink.isEmpty()) {
+                    null
+                } else {
+                    AnnotationObjectContent(
+                        source = AnnotationObjectContentSource.LEGACY_INK,
+                        result = AnnotationObjectPayloadResult.Supported(
+                            LegacyInkAdapter.toEnvelope(anchor),
+                        ),
+                    )
+                }
+            }
+        }
+        else -> null
     }
 
     suspend fun softDelete(id: String, now: Long = System.currentTimeMillis()) =
@@ -133,6 +273,12 @@ class AnnotationRepository @Inject constructor(
         expired.forEach { annotationDao.purge(it.id) }
         return expired
     }
+
+    /** Remaining legacy media bindings after a purge, used to avoid shared-file deletion. */
+    suspend fun remainingMediaPaths(): List<String> = annotationDao.allMediaPaths()
+
+    /** Remaining raw object payloads after a purge; unsupported text stays untouched. */
+    suspend fun remainingObjectPayloads(): List<String> = annotationDao.allObjectPayloads()
 
     private fun List<AnnotationEntity>.withNumbers(): List<Annotation> {
         // Pure numbering: identical result to SQL ROW_NUMBER on every API level.
@@ -158,6 +304,22 @@ class AnnotationRepository @Inject constructor(
         createdAt = createdAt,
         updatedAt = updatedAt,
         deletedAt = deletedAt,
+        objectPayloadJson = objectPayloadJson,
         displayNumber = number,
     )
+
+    private fun AnnotationEntity.hasLegacyInk(): Boolean =
+        runCatching { Mappers.pdfAnchorFromJson(anchorJson).ink }.getOrDefault(emptyList()).isNotEmpty()
 }
+
+/** Where an object payload came from; legacy ink is read-only compatibility data. */
+enum class AnnotationObjectContentSource {
+    NEW_PAYLOAD,
+    LEGACY_INK,
+}
+
+/** Decoded object content plus its source, including recoverable failure states. */
+data class AnnotationObjectContent(
+    val source: AnnotationObjectContentSource,
+    val result: AnnotationObjectPayloadResult,
+)

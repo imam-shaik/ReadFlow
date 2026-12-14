@@ -8,14 +8,18 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import com.example.readflow.data.files.AnnotationMediaPath
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 /**
  * F13 backup container (spec: single `.readflowbackup`, zip, integrity hash, versioned).
  *
- * Pure JDK + kotlinx.serialization — no Android types — so the format round-trip
+ * Pure JVM + kotlinx.serialization — no Android types — so the format round-trip
  * and its tamper defences are unit-tested on the JVM (DoD rule 7). The manager
  * layers database/settings snapshots and SAF I/O on top.
  *
@@ -27,8 +31,9 @@ import kotlinx.serialization.json.Json
  * or truncated archive therefore never leaves partial data behind.
  *
  * Entry-name policy: only the exact fixed names this codec writes are accepted
- * (`manifest.json`, `database.json`, `settings.json`, `media/<safe-name>`), which
- * structurally rules out zip-slip traversal. Per-entry and total uncompressed
+ * (`manifest.json`, `database.json`, `settings.json`, and portable relative
+ * paths beneath `media/`), which structurally rules out zip-slip traversal.
+ * Per-entry and total uncompressed
  * sizes are capped (zip-bomb guard) and newer format versions are refused
  * (forward-compat refusal beats silently mis-parsing a newer schema).
  *
@@ -42,8 +47,18 @@ object BackupCodec {
 
     const val FORMAT_ID = "readflow-backup"
 
-    /** v1: manifest + database.json + settings.json + media/<file>. Bump on schema change. */
-    const val FORMAT_VERSION = 1
+    /**
+     * v2 adds nested object-media paths and the v7 annotation object payload.
+     * v1 archives remain readable; a v2 archive is refused by older builds so
+     * they cannot silently restore an OBJECT row without its payload.
+     */
+    const val FORMAT_VERSION = 2
+
+    /**
+     * Version-one archives did not necessarily serialize a `version` field
+     * (their manifest default was omitted). They are still valid input.
+     */
+    const val LEGACY_FORMAT_VERSION = 1
 
     const val ENTRY_MANIFEST = "manifest.json"
     const val ENTRY_DATABASE = "database.json"
@@ -56,10 +71,13 @@ object BackupCodec {
     /** Total uncompressed ceiling across all data entries (zip-bomb guard). */
     const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
 
-    /** Media file-name charset inside media/ — no separators, no traversal, no dotfiles. */
-    private val MEDIA_NAME_PATTERN = Regex("[A-Za-z0-9._-]+")
-
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        // The format version must be present in every new manifest. Without
+        // this, a value equal to the serializer default could be omitted and
+        // an older build could mistake a v2 archive for legacy v1.
+        encodeDefaults = true
+    }
 
     /** One media file carried in the archive, streamed (never fully materialised). */
     interface MediaSource {
@@ -267,27 +285,49 @@ object BackupCodec {
         }
     }
 
-    private fun parseManifest(stream: InputStream): BackupManifest =
-        runCatching {
-            json.decodeFromString<BackupManifest>(stream.readBytes().toString(StandardCharsets.UTF_8))
+    private fun parseManifest(stream: InputStream): BackupManifest {
+        val raw = stream.readBytes().toString(StandardCharsets.UTF_8)
+        val root = runCatching { json.parseToJsonElement(raw) }
+            .getOrElse { throw BackupDamagedException("unreadable manifest", it) }
+        val rootObject = root as? JsonObject
+            ?: throw BackupDamagedException("unreadable manifest")
+        val decoded = runCatching {
+            json.decodeFromJsonElement(BackupManifest.serializer(), rootObject)
         }.getOrElse { throw BackupDamagedException("unreadable manifest", it) }
-            .also {
-                if (it.formatId != FORMAT_ID) throw BackupDamagedException("not a ReadFlow backup")
-                if (it.version > FORMAT_VERSION) throw BackupDamagedException("backup from a newer app version")
-            }
+
+        // A real v1 manifest may omit `version` because it was the serializer
+        // default. Treat that exact legacy shape as v1. A present but invalid
+        // version is malformed, never silently downgraded.
+        val versionElement = rootObject["version"]
+        val version = if (versionElement == null) {
+            LEGACY_FORMAT_VERSION
+        } else {
+            (versionElement as? JsonPrimitive)?.intOrNull
+                ?: throw BackupDamagedException("invalid backup version")
+        }
+        val manifest = decoded.copy(version = version)
+        if (manifest.formatId != FORMAT_ID) throw BackupDamagedException("not a ReadFlow backup")
+        if (manifest.version < LEGACY_FORMAT_VERSION) {
+            throw BackupDamagedException("invalid backup version")
+        }
+        if (manifest.version > FORMAT_VERSION) {
+            throw BackupDamagedException("backup from a newer app version")
+        }
+        return manifest
+    }
 
     private fun validateEntryName(name: String) {
         val ok = name == ENTRY_MANIFEST ||
             name == ENTRY_DATABASE ||
             name == ENTRY_SETTINGS ||
-            (name.startsWith(ENTRY_MEDIA_PREFIX) &&
-                MEDIA_NAME_PATTERN.matches(name.removePrefix(ENTRY_MEDIA_PREFIX)) &&
-                !name.removePrefix(ENTRY_MEDIA_PREFIX).startsWith("."))
+            (name.startsWith(ENTRY_MEDIA_PREFIX) && runCatching {
+                validateMediaName(name.removePrefix(ENTRY_MEDIA_PREFIX))
+            }.isSuccess)
         if (!ok) throw BackupDamagedException("illegal entry name")
     }
 
     private fun validateMediaName(name: String) {
-        if (!MEDIA_NAME_PATTERN.matches(name) || name.startsWith(".")) {
+        if (AnnotationMediaPath.normalize(name) == null) {
             throw BackupDamagedException("illegal media name")
         }
     }
@@ -301,8 +341,9 @@ object BackupCodec {
     }
 
     private fun stagingFor(target: File): File {
-        if (!target.parentFile.exists()) target.parentFile.mkdirs()
-        return File(target.parentFile, target.name + STAGING_SUFFIX)
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        return File(parent, target.name + STAGING_SUFFIX)
     }
 
     private const val STAGING_SUFFIX = ".tmp"

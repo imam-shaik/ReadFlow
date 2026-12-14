@@ -6,11 +6,27 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.InkStroke
+import com.example.readflow.model.NormPoint
+import com.example.readflow.model.PdfAnchor
+import com.example.readflow.model.annotation.AnnotationObjectEnvelope
+import com.example.readflow.model.annotation.AnnotationObjectPayloadResult
+import com.example.readflow.model.annotation.ObjectTransform
+import com.example.readflow.model.annotation.StrokeFamily
+import com.example.readflow.model.annotation.StrokeObject
+import com.example.readflow.model.annotation.StrokePoint
+import com.example.readflow.model.annotation.StrokeSegment
+import com.example.readflow.model.annotation.StrokeStyle
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +85,33 @@ class AnnotationRepositoryTest {
             ),
         )
     }
+
+    private fun envelope(strokeCount: Int = 2): AnnotationObjectEnvelope =
+        AnnotationObjectEnvelope(
+            objects = List(strokeCount) { index ->
+                StrokeObject(
+                    id = "stroke-$index",
+                    transform = ObjectTransform.IDENTITY,
+                    zIndex = index,
+                    style = StrokeStyle(
+                        family = StrokeFamily.BALL,
+                        widthDp = 4f,
+                        colorArgb = 0xFF123456.toInt(),
+                        opacity = 1f,
+                        pressureSensitive = false,
+                    ),
+                    segments = listOf(
+                        StrokeSegment(
+                            id = "segment-$index",
+                            points = listOf(
+                                StrokePoint(0.1f, 0.1f),
+                                StrokePoint(0.2f, 0.2f),
+                            ),
+                        ),
+                    ),
+                )
+            },
+        )
 
     private suspend fun seedThreeMixed() {
         seed("a1", AnnotationType.NOTE, sortKey = 1.0, createdAt = 1L, noteText = "first note")
@@ -177,5 +220,188 @@ class AnnotationRepositoryTest {
         assertEquals(listOf(1, 2), all.map { it.displayNumber })
         val highlights = repository.observe("b1", AnnotationType.HIGHLIGHT).first()
         assertEquals(listOf(2), highlights.map { it.displayNumber })
+    }
+
+    @Test
+    fun objectGroup_isOneRowAndOneGlobalNumber_evenWithManyObjects() = runTest {
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = """{"page":0,"rects":[],"quote":null,"ink":[]}""",
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 12),
+        )
+
+        val all = repository.observeAllTypes("b1").first()
+        assertEquals(1, all.size)
+        assertEquals(AnnotationType.OBJECT, all.single().type)
+        assertEquals(1, created.displayNumber)
+        assertNotNull(all.single().objectPayloadJson)
+    }
+
+    @Test
+    fun genericCreate_rejectsObjectWithoutPayload() = runTest {
+        val error = runCatching {
+            repository.create(
+                bookId = "b1",
+                type = AnnotationType.OBJECT,
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = null,
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
+    fun updateObjectGroup_replacesPayload_andKeepsAnchor() = runTest {
+        val anchor = """{"page":3,"rects":[],"quote":null,"ink":[]}"""
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = anchor,
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 1),
+        )
+
+        assertTrue(repository.updateObjectGroup(created.id, envelope(strokeCount = 3)))
+        val row = db.annotationDao().getById(created.id)!!
+
+        assertEquals(anchor, row.anchorJson)
+        assertNotNull(row.objectPayloadJson)
+        val content = repository.objectContent(repository.get(created.id)!!)!!
+        assertEquals(AnnotationObjectContentSource.NEW_PAYLOAD, content.source)
+        val supported = content.result as AnnotationObjectPayloadResult.Supported
+        assertEquals(3, supported.envelope.objects.size)
+    }
+
+    @Test
+    fun ordinaryUpdate_preservesUnsupportedPayloadRaw() = runTest {
+        val raw = """{"schemaVersion":99,"objects":[]}"""
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "future",
+                bookId = "b1",
+                type = AnnotationType.OBJECT.name,
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = null,
+                noteText = null,
+                color = null,
+                mediaPath = null,
+                label = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+                objectPayloadJson = raw,
+            ),
+        )
+        val annotation = repository.get("future")!!
+
+        repository.update(
+            annotation.copy(
+                noteText = "edited",
+                objectPayloadJson = """{"schemaVersion":98,"objects":[]}""",
+            ),
+        )
+
+        assertEquals(raw, db.annotationDao().getById("future")!!.objectPayloadJson)
+        val content = repository.objectContent(repository.get("future")!!)!!
+        assertTrue(content.result is AnnotationObjectPayloadResult.UnsupportedVersion)
+    }
+
+    @Test
+    fun ordinaryUpdate_cannotReplaceSupportedObjectPayload() = runTest {
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = "{}",
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 1),
+        )
+        val original = db.annotationDao().getById(created.id)!!.objectPayloadJson
+
+        repository.update(
+            repository.get(created.id)!!.copy(
+                objectPayloadJson = """{"schemaVersion":1,"objects":[]}""",
+            ),
+        )
+
+        assertEquals(original, db.annotationDao().getById(created.id)!!.objectPayloadJson)
+    }
+
+    @Test
+    fun updateObjectGroup_refusesUnsupportedOrMalformedPayload_andPreservesRawText() = runTest {
+        val unsupported = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val malformed = """{"schemaVersion":1,"objects":"""
+        listOf("unsupported" to unsupported, "malformed" to malformed).forEach { (id, raw) ->
+            db.annotationDao().insert(
+                AnnotationEntity(
+                    id = id,
+                    bookId = "b1",
+                    type = AnnotationType.OBJECT.name,
+                    anchorJson = "{}",
+                    sortKey = 1.0,
+                    quote = null,
+                    noteText = null,
+                    color = null,
+                    mediaPath = null,
+                    label = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    deletedAt = null,
+                    objectPayloadJson = raw,
+                ),
+            )
+
+            assertFalse(repository.updateObjectGroup(id, envelope(strokeCount = 1)))
+            assertEquals(raw, db.annotationDao().getById(id)!!.objectPayloadJson)
+        }
+    }
+
+    @Test
+    fun legacyInk_isReadThroughAdapter_andCanReceiveNewPayloadWithoutAnchorRewrite() = runTest {
+        val legacyAnchor = PdfAnchor(
+            page = 2,
+            rects = emptyList(),
+            quote = null,
+            ink = listOf(
+                InkStroke(
+                    points = listOf(NormPoint(0.1f, 0.2f), NormPoint(0.3f, 0.4f)),
+                    widthDp = 5f,
+                    colorArgb = 0xFFAABBCC.toInt(),
+                ),
+            ),
+        )
+        val legacyJson = Json.encodeToString(legacyAnchor)
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "legacy",
+                bookId = "b1",
+                type = AnnotationType.IMAGE.name,
+                anchorJson = legacyJson,
+                sortKey = 1.0,
+                quote = null,
+                noteText = null,
+                color = null,
+                mediaPath = null,
+                label = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+            ),
+        )
+
+        val content = repository.objectContent(repository.get("legacy")!!)!!
+        assertEquals(AnnotationObjectContentSource.LEGACY_INK, content.source)
+        val supported = content.result as AnnotationObjectPayloadResult.Supported
+        assertEquals(1, supported.envelope.objects.size)
+
+        assertTrue(repository.updateObjectGroup("legacy", envelope(strokeCount = 1)))
+        val row = db.annotationDao().getById("legacy")!!
+        assertEquals(legacyJson, row.anchorJson)
+        assertNotNull(row.objectPayloadJson)
+        val updatedContent = repository.objectContent(repository.get("legacy")!!)!!
+        assertEquals(AnnotationObjectContentSource.NEW_PAYLOAD, updatedContent.source)
+        val updatedEnvelope = (updatedContent.result as AnnotationObjectPayloadResult.Supported).envelope
+        assertEquals(1, updatedEnvelope.objects.size)
     }
 }

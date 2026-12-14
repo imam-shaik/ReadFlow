@@ -2,7 +2,22 @@ package com.example.readflow.model
 
 import kotlinx.serialization.Serializable
 
-enum class AnnotationType { HIGHLIGHT, UNDERLINE, STRIKE, NOTE, IMAGE, CROP, BOOKMARK }
+enum class AnnotationType {
+    HIGHLIGHT,
+    UNDERLINE,
+    STRIKE,
+    NOTE,
+    IMAGE,
+    CROP,
+    BOOKMARK,
+
+    /**
+     * F14.1 / ADR-013: one displayable authoring group containing typed
+     * vector/shape/text/media objects. Individual objects do not receive
+     * separate Annotation Center numbers.
+     */
+    OBJECT,
+}
 
 @Serializable
 data class NormRect(val l: Float, val t: Float, val r: Float, val b: Float)
@@ -64,4 +79,10 @@ data class Annotation(
     /** Book-wide display number 1..N in reading order, across all types (D9 as amended by ADR-004). Not persisted. */
     val displayNumber: Int = 0,
     val detached: Boolean = false,
+    /**
+     * F14.1 / ADR-013: raw, versioned authoring-object payload. It is kept as
+     * text so an unsupported future schema can be preserved and exported
+     * without pretending that this build understands it.
+     */
+    val objectPayloadJson: String? = null,
 )

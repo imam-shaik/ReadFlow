@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         CollectionEntity::class,
         CollectionBookCrossRef::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class ReadFlowDatabase : RoomDatabase() {
@@ -40,7 +40,7 @@ abstract class ReadFlowDatabase : RoomDatabase() {
          * `PRAGMA user_version` against it before Room ever opens the file.
          * `DowngradeTest` locks the two together.
          */
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
 
         /**
          * v1 → v2 (WS-6.3): indexing progress columns on `books`. Additive
@@ -102,6 +102,18 @@ abstract class ReadFlowDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE goals ADD COLUMN completedDaysTaken INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE goals ADD COLUMN completedPagesRead INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE goals ADD COLUMN completedPausedDays INTEGER DEFAULT NULL")
+            }
+        }
+
+        /**
+         * F14.1 / ADR-013: v6 -> v7 adds the versioned authoring-object
+         * payload as one nullable TEXT column. The migration is deliberately
+         * additive: every legacy annotation row keeps its original columns
+         * byte-for-byte and `PdfAnchor.ink` is not rewritten.
+         */
+        val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE annotations ADD COLUMN objectPayloadJson TEXT DEFAULT NULL")
             }
         }
     }

@@ -3,6 +3,8 @@ package com.example.readflow.data.backup
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -15,22 +17,24 @@ import org.junit.Test
  */
 class BackupCodecTest {
 
-    private fun manifest(hash: String = "") = BackupManifest(
+    private fun manifest(hash: String = "", version: Int = BackupCodec.FORMAT_VERSION) = BackupManifest(
         createdAt = 1_700_000_000_000L,
         appVersion = "0.1.0",
         books = 1,
         annotations = 2,
         mediaFiles = 1,
         payloadHash = hash,
+        version = version,
     )
 
     private fun encode(
         databaseJson: String = """{"books":[{"id":"b1"}]}""",
         settingsJson: String = """{"theme":"DARK"}""",
         media: List<BackupCodec.MediaSource> = emptyList(),
+        version: Int = BackupCodec.FORMAT_VERSION,
     ): ByteArray {
         val out = ByteArrayOutputStream()
-        BackupCodec.encode(out, manifest(), databaseJson, settingsJson, media)
+        BackupCodec.encode(out, manifest(version = version), databaseJson, settingsJson, media)
         return out.toByteArray()
     }
 
@@ -58,6 +62,71 @@ class BackupCodecTest {
         assertEquals("""{"books":[{"id":"b1"}]}""", java.io.File(dbDir, "database.json").readText())
         assertEquals("""{"theme":"DARK"}""", java.io.File(settingsDir, "settings.json").readText())
         assertEquals(byteArrayOf(1, 2, 3).toList(), mediaDir.resolve("crop-b1-a1.png").readBytes().toList())
+    }
+
+    @Test
+    fun `nested object media keeps its relative path`() {
+        val bytes = encode(
+            media = listOf(
+                BackupCodec.BytesMedia("book-1/group-1/image.webp", byteArrayOf(4, 5, 6)),
+            ),
+        )
+        val verified = BackupCodec.verify(ByteArrayInputStream(bytes))
+        val mediaDir = kmkdirs("nested-media")
+
+        BackupCodec.extract(
+            ByteArrayInputStream(bytes),
+            verified,
+            databaseTarget = java.io.File(kmkdirs("nested-db"), "database.json"),
+            settingsTarget = java.io.File(kmkdirs("nested-settings"), "settings.json"),
+            mediaDir = mediaDir,
+        )
+
+        val extracted = mediaDir.resolve("book-1/group-1/image.webp")
+        assertTrue(extracted.exists())
+        assertEquals(byteArrayOf(4, 5, 6).toList(), extracted.readBytes().toList())
+    }
+
+    @Test
+    fun `version one archives remain readable`() {
+        val bytes = encode(version = 1)
+
+        val verified = BackupCodec.verify(ByteArrayInputStream(bytes))
+
+        assertEquals(1, verified.version)
+    }
+
+    @Test
+    fun `legacy manifest without version field is read as version one`() {
+        val bytes = archiveWithoutManifestVersion(encode())
+
+        val verified = BackupCodec.verify(ByteArrayInputStream(bytes))
+
+        assertEquals(BackupCodec.LEGACY_FORMAT_VERSION, verified.version)
+    }
+
+    @Test
+    fun `new manifest always serializes its current format version`() {
+        val text = manifestText(encode())
+
+        assertTrue("new archive declares version 2", text.contains("\"version\":2"))
+    }
+
+    @Test
+    fun `nested media traversal is rejected`() {
+        assertThrows(BackupDamagedException::class.java) {
+            encode(media = listOf(BackupCodec.BytesMedia("book/../outside.webp", byteArrayOf(1))))
+        }
+    }
+
+    @Test
+    fun `dotfile media is rejected`() {
+        assertThrows(BackupDamagedException::class.java) {
+            encode(media = listOf(BackupCodec.BytesMedia(".hidden", byteArrayOf(1))))
+        }
+        assertThrows(BackupDamagedException::class.java) {
+            encode(media = listOf(BackupCodec.BytesMedia("book/.hidden/image.webp", byteArrayOf(1))))
+        }
     }
 
     @Test
@@ -155,6 +224,42 @@ class BackupCodecTest {
     private fun manifestJson(payloadHash: String): String {
         val json = kotlinx.serialization.json.Json
         return json.encodeToString(manifest(hash = payloadHash))
+    }
+
+    /** Returns the manifest text from an encoded archive. */
+    private fun manifestText(bytes: ByteArray): String {
+        java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == BackupCodec.ENTRY_MANIFEST) {
+                    return zip.readBytes().toString(Charsets.UTF_8)
+                }
+            }
+        }
+        error("manifest entry missing")
+    }
+
+    /** Rewrites an archive with the legacy manifest shape that omitted version. */
+    private fun archiveWithoutManifestVersion(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        java.util.zip.ZipInputStream(ByteArrayInputStream(bytes)).use { input ->
+            java.util.zip.ZipOutputStream(out).use { output ->
+                while (true) {
+                    val entry = input.nextEntry ?: break
+                    output.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                    if (entry.name == BackupCodec.ENTRY_MANIFEST) {
+                        val root = Json.parseToJsonElement(input.readBytes().toString(Charsets.UTF_8))
+                            as JsonObject
+                        val legacy = JsonObject(root.filterKeys { key -> key != "version" })
+                        output.write(Json.encodeToString(JsonObject.serializer(), legacy).toByteArray())
+                    } else {
+                        input.copyTo(output)
+                    }
+                    output.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
     }
 
     private fun kmkdirs(name: String): java.io.File =

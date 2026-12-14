@@ -29,6 +29,12 @@ object AnnotationExport {
         val label: String? = null,
         val pageLabel: String? = null,
         val createdAt: Long,
+        /**
+         * F14.1 / ADR-013: raw versioned authoring payload. The JSON export
+         * carries it verbatim so malformed or newer payloads remain
+         * recoverable instead of being silently discarded.
+         */
+        val objectPayloadJson: String? = null,
     )
 
     /**
@@ -62,6 +68,7 @@ object AnnotationExport {
                 note = item.noteText,
                 label = item.label,
                 pageLabel = pageLabelOf(item),
+                objectPayloadJson = item.objectPayloadJson,
                 createdAt = item.createdAt,
             )
         }
