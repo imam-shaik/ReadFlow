@@ -1,5 +1,5 @@
 # ReadFlow — Build Plan for an AI Coding Agent
-### Fully offline Android reader: PDF · EPUB · DOCX/DOC · highlights · notes · crop · speed reading · goals & reminders
+### Fully offline Android reader: PDF · EPUB · DOCX/DOC · highlights · notes · vector authoring · crop · speed reading · goals & reminders
 
 > Document status: v1.2, written 24 Sep 2026 (research-verified; full four-blueprint cross-check in §15). "ReadFlow" and `com.example.readflow` are **placeholders** — the owner can rename (see §13).
 > Sources: the owner's blueprints (`Design.txt`, `detail imp.txt`, `edgecase check…`, `imp engineering.txt`) as base; audited, corrected and made executable. **Verified live versions (Sep 2026):** Readium Kotlin Toolkit **3.3.0** (BSD-3, 3 Jun 2026; 3.2.0 added animated EPUB page turns); AndroidX PDF **1.0.0-beta01** (26 Aug 2026; `pdf-viewer-fragment`, `pdf-core`, `pdf-ink`, `pdf-ocr-play-services`, `pdf-compose`); Compose Animation **1.12.0** stable. Where this document disagrees with the blueprints, this document wins (list in §0.3).
@@ -34,7 +34,7 @@
 
 ## 1. Product summary
 
-A premium, fully offline Android reading app. The user **imports** the books they want (PDF, EPUB, DOCX, DOC). Only imported books appear in the library. Each book has a reading experience with page/percent progress, a per-book **Annotation Center** (numbered highlights, notes, images, crops, bookmarks), a modern speed-reading mode, and reading goals with day-selectable reminders.
+A premium, fully offline Android reading app. The user **imports** the books they want (PDF, EPUB, DOCX, DOC). Only imported books appear in the library. Each book has a reading experience with page/percent progress, a per-book **Annotation Center** (numbered highlights, notes, vector drawings, shapes, typed text, images, stickers, crops, bookmarks), a modern speed-reading mode, and reading goals with day-selectable reminders. Writing and annotation tools are capability-aware: PDF supports full page-space authoring; EPUB/DOCX use stable locator-attached objects rather than drifting free-floating overlays.
 
 ### 1.1 Non-negotiables
 | ID | Rule | Enforcement |
@@ -76,8 +76,9 @@ A premium, fully offline Android reading app. The user **imports** the books the
 | R18 | Production-grade, audited, nothing missed | §10 audit, §9 gates | 13–14 |
 | R19 | Research current best practice | §3 (decisions cite current platform facts) | 0 |
 | R20 | Detailed plan for an AI agent | this document | — |
+| R21 | Integrate Noteshelf-style writing/annotation behavior while preserving ReadFlow's engines and data | F14, F15, D19–D21, ADR-013–015 | 15–19 |
 
-Features **added by the audit** (not requested, but expected in a professional reader): in-book search, table of contents, bookmarks, themes & typography, collections/favourites, reading statistics & streaks, backup/restore, annotation export, tablet/foldable layouts, password-protected PDFs, tap-zone customisation, keep-awake/brightness, crash recovery. Deferred: text-to-speech, OCR, widgets, app lock (§12).
+Features **added by the audit** (not requested, but expected in a professional reader): in-book search, table of contents, bookmarks, themes & typography, collections/favourites, reading statistics & streaks, backup/restore, annotation export, tablet/foldable layouts, password-protected PDFs, tap-zone customisation, keep-awake/brightness, crash recovery. The later owner request for Noteshelf-style authoring promotes offline vector objects, typed text/media, Markdown paste, and offline recognition into F14/F15. Still deferred: text-to-speech, widgets, app lock (§12).
 
 ---
 
@@ -103,6 +104,9 @@ Features **added by the audit** (not requested, but expected in a professional r
 | D16 | Bundle offline fonts with permissive licences (e.g. Literata, Atkinson Hyperlegible, an OFL dyslexia-friendly face, Inter). Record each licence in `docs/licenses/`. | Offline typography. |
 | D17 | English UI at V1, but **all strings in resources**, RTL-safe layouts, locale-aware number/date formatting. | Localisation-ready. |
 | D18 | Logging: local ring buffer + "Export diagnostics" file. No remote logging. | N1. |
+| D19 | **Generic authoring objects remain an app-private sidecar.** Room v7 adds a nullable, versioned object payload; `AnnotationType.OBJECT` groups independently selectable strokes/shapes/text/media while counting once in D9 numbering. Legacy `PdfAnchor.ink` remains readable through a non-destructive adapter (ADR-013). | Extends F9 without changing its public contracts or risking original files (N3). |
+| D20 | **Annotation capabilities are engine-owned.** PDF objects use normalized page space; EPUB/DOCX objects are locator-attached and must not persist unstable floating coordinates. The reader palette contains only actions the active engine can honor (ADR-014). | Keeps N6, prevents drift after reflow/conversion, and forbids fake controls (N5). |
+| D21 | **Printed OCR and handwriting recognition are separate, bundled, fully offline capabilities.** No runtime model download, cloud request, or generative-AI scope. Dependency/model selection is an evidence-gated ADR (ADR-015). | Preserves N1/N9/D12 while making recognition honest and testable. |
 
 ---
 
@@ -213,13 +217,14 @@ data class ReadingPositionEntity(
 @Entity(tableName = "annotations", indices = [Index("bookId","type","sortKey")])
 data class AnnotationEntity(
     @PrimaryKey val id: String, val bookId: String,
-    val type: String,          // HIGHLIGHT | UNDERLINE | STRIKE | NOTE | IMAGE | CROP | BOOKMARK
+    val type: String,          // HIGHLIGHT | UNDERLINE | STRIKE | NOTE | IMAGE | CROP | BOOKMARK | OBJECT
     val anchorJson: String,    // PdfAnchor | ReflowAnchor (see below)
     val sortKey: Double,       // reading-order key: pdf page + y; reflow totalProgression — drives display number (D9)
     val quote: String?, val noteText: String?, val color: Int?,
     val mediaPath: String?,    // images/crops: annotations/{bookId}/{id}.webp
     val label: String?,        // chapter / bookmark name
-    val createdAt: Long, val updatedAt: Long, val deletedAt: Long?    // soft delete for Undo
+    val createdAt: Long, val updatedAt: Long, val deletedAt: Long?,   // soft delete for Undo
+    val objectPayloadJson: String? = null, // v7: versioned typed authoring group; NULL for legacy rows
 )
 
 data class PdfAnchor(val page: Int, val rects: List<NormRect>, val quote: String?)          // rects in 0..1 page space
@@ -248,6 +253,8 @@ data class SessionEntity(@PrimaryKey val id: String, val bookId: String, val sta
 
 **Re-anchoring (reflow):** if a Locator no longer resolves (rare: converted-DOCX regeneration), search the book for `quotePrefix+quote+quoteSuffix`, then `quote`; if not found mark the annotation "detached" (kept, shown with a warning, still exportable).
 
+**Generic authoring payload (D19 / ADR-013):** Room v7 adds nullable `objectPayloadJson`. It is a versioned envelope of typed objects (stroke, shape, typed text, image, sticker), stable object ids, explicit transforms, and deterministic z-order. One `OBJECT` row is one displayable authoring group and therefore receives one D9 number; individual objects remain independently selectable. The v6 → v7 migration is additive and does not rewrite legacy `PdfAnchor.ink`. Unknown newer payload versions are preserved read-only and exported raw, never decoded as another type. PDF geometry is normalized page space; EPUB/DOCX objects are locator-attached per D20 and never persist unstable floating coordinates.
+
 ---
 
 ## 6. Feature specifications
@@ -273,7 +280,7 @@ Each feature lists behaviour, edge cases and **acceptance criteria (AC)**. The a
 
 ### F3 PDF reading (R2) — behind `PdfEngine`
 Continuous scroll and single-page paged modes; fit-width / fit-height / actual; pinch + double-tap zoom (min 1×, max ≥5×, smooth); lazy render of current ±2 pages with an LRU bitmap cache sized from `ActivityManager.memoryClass`; tiled rendering when zoomed; text selection via long-press; internal links; outline → TOC; password prompt; large page sizes (posters) down-scaled; rotation preserves position; dark-mode "invert" filter as optional setting (default off, images preserved when possible). **Large-book strategy (2 000-page PDF):** metadata + thumbnail immediately, page 1 on open, nearby pages lazily, text index and OCR progressively — never render/store all pages, never block library display (imp eng §77–78). **No silent fallback:** if selection/text extraction is unavailable for a given PDF, tell the user ("No selectable text — this is a scanned document"), never pretend it succeeded (edgecase §111).
-**AC:** 500-page, 80 MB PDF opens to first page < 1 s (warm) and scrolls without dropped-frame spikes > 32 ms (benchmark); memory stays under budget (§7.4); scanned (image-only) PDF opens and reads, selection shows "No selectable text — OCR planned" (OCR is §12).
+**AC:** 500-page, 80 MB PDF opens to first page < 1 s (warm) and scrolls without dropped-frame spikes > 32 ms (benchmark); memory stays under budget (§7.4); scanned (image-only) PDF opens and reads, selection shows "No selectable text — OCR is not enabled yet" until F15 passes its offline-model gate.
 
 ### F4 EPUB reading (R2)
 Readium navigator: paginated + scroll, EPUB 2/3, fixed-layout, RTL, TOC, internal/external links (external links shown in a confirm dialog and opened in the system browser — the app itself has no network), embedded fonts, footnote popups where the toolkit supports them, image tap-to-zoom. Preferences (font, size, spacing, margins, theme, justification, hyphenation) map to Readium preferences and persist per user (and optionally per book).
@@ -356,6 +363,32 @@ Show: *start date, target date, **days since you started**, pages read since sta
 ### F13 Settings, themes, typography, backup (R15)
 Themes: Light, Dark, Sepia, AMOLED black, Paper, High-contrast, Auto (system) — each contrast-checked ≥ 4.5:1 body text. Typography: font family, size (sp), line height, letter/word spacing, paragraph spacing, margins, justification, hyphenation, column width; live preview; per-book override. Reading: keep-awake, in-reader brightness slider (window brightness only), orientation lock, tap-zone config, volume-key turn, haptics, animation level. Library: default sort/view. **Settings IA (detail §64):** Reading · Gestures · Speed Reading · Annotations · Notifications · Privacy · Storage · Accessibility — each a sub-screen, not one long list. **Privacy screen:** local-only mode statement, analytics (always off), crash reports (always off), "document content never shared without permission". **Accessibility settings:** text size, high contrast, reduced motion, larger controls, screen-reader optimization, reader spacing (Design §76). **Backup/restore:** "Export backup" → single `.readflowbackup` (zip: DB export JSON + annotation media + settings [+ optionally book files, size shown]); "Import backup" merges/replaces with a preview; integrity hash; versioned. Android Auto Backup rules: include DB/settings, exclude book files/caches. About: licences screen listing all OSS licences (required by Readium/others), privacy statement ("no data leaves your device"). **File-missing UX:** if the original is unavailable (only relevant if link-mode ever ships, or SAF restore): "This document is no longer accessible. Your notes and reading history are still saved." with Relink / Remove actions (Design §112). **First-run experience:** short welcome — "Welcome to ReadFlow. Your private reading space." + Import your first document; optional 3–4-screen onboarding (library / reading / goals / done) with Skip; never a long tutorial (Design §116–117). **Splash:** system splash → logo, short, no long animated intro (Design §122). **Developer diagnostics screen** (debug builds + "Export diagnostics" in release): engine status, DB size/migration version, storage free space, cache size, index state, notification next-alarm time (edgecase §106). **AC:** backup → wipe → restore reproduces library, positions, annotations (numbers/anchors) exactly (instrumented test).
 
+### F14 Vector writing and professional annotation authoring (R21)
+> Behavioral scope was mapped by clean-room analysis of the installed Noteshelf APK (`docs/evidence/noteshelf-clean-room-2026-12-14.md`). No proprietary code, branding, artwork, or assets are reused. The decisions are ADR-013 (objects), ADR-014 (engine capabilities), and ADR-015 (recognition).
+
+**F14.1 Versioned object model and sidecar persistence:** `AnnotationType.OBJECT` owns a typed, versioned envelope of strokes, shapes, typed text, images, and stickers. Each object has a stable id, explicit transform, and deterministic z-order; one row is one authoring group and receives one D9 display number. Geometry, hit testing, bounds, ordering, and legacy-ink adaptation are pure Kotlin and test-first. Room v7 adds an additive nullable payload column; legacy `PdfAnchor.ink` remains readable and is never rewritten by migration. Unknown newer payload versions stay preserved and read-only (ADR-013).
+
+**F14.2 Pen, highlighter, and eraser:** vector strokes persist as points plus named style properties. Independent pen families cover ball, pencil, calligraphy/fountain, and felt/marker; highlighters cover flat and round behavior. Color, width, opacity, and pressure are configurable with named presets; devices without pressure fall back to speed/width heuristics without changing the stored format. Eraser modes are partial-segment erase, whole-stroke erase, and tool-family-only erase (for example pencil-only). A partial erase preserves the un-erased stroke and is undoable. Undo/redo is an ordered editing-session stack with redo invalidation after a new branch; persisted annotations are never rewritten by undo history.
+
+**F14.3 Selection and transforms:** tap selects the topmost object; long-press/drag opens a contextual handle bar. Freeform and rectangular lasso select strokes, shapes, text, images, and stickers, with multi-select. Selected objects support move, resize from corners/edges, rotate, delete, duplicate, copy/paste, bring-to-front, and send-to-back. Hit testing and bounds are deterministic; z-order ties break by stable object id. Every transform is reversible and survives process death.
+
+**F14.4 Shapes, typed text, images, and stickers:** built-in geometric shapes (line, arrow, rectangle, rounded rectangle, ellipse, triangle) have editable fill/stroke, bounds, and transform. Typed text supports plain text plus a constrained Markdown-lite subset, font family/size/weight/italic, color, alignment, and background; it remains editable after creation. Images come from the system Photo Picker or camera intent without storage/camera permissions, are EXIF-stripped/downscaled into app-private media, and have a recoverable missing-media state. Stickers are a bundled, redistributable local set; remote sticker catalogs are out of scope.
+
+**F14.5 Format-safe anchoring (D20):** PDF supports the complete page-space object workflow in normalized page coordinates. EPUB and DOCX support locator-attached typed text/media and existing text decorations; they never persist unstable free-floating x/y overlays. A locator that no longer resolves is kept, marked detached, shown with a warning, and remains exportable. DOCX re-anchoring accounts for converter regeneration. The reader palette is derived from truthful engine capabilities and contains no dead/fake controls.
+
+**F14.6 Professional authoring palette:** the bottom palette is compact, thumb-reachable, and grouped by Pen/Highlighter/Eraser/Text/Shape/Insert/Lasso/Undo/Redo. Tool options open a compact bottom sheet with color, width, opacity, and family-specific controls. The active tool and recent settings persist locally. Every interactive control has a purpose-based accessibility label, ≥48 dp target, selected/disabled state semantics, and a preview; dark/light and compact/expanded layouts are checked.
+
+**F14.7 Annotation Center organization:** the existing numbered center remains the source of truth and adds a folder-style hierarchy without changing D9: built-in sections for Highlights, Notes, Drawings, Objects, and Media, plus user folders that may contain annotation-row ids. Folders support create/rename/delete/move and an Undo window; deleting a folder never deletes its annotations. Search, color/type/date filters, jump-and-pulse, item actions (copy/share/edit/color/delete), and export remain available. Unsupported payload versions appear read-only with an explanation.
+
+**F14.8 Clipboard and export:** “Insert from Clipboard” parses a pure Markdown-lite subset (headings, bold, italic, inline code, fenced/indented code, unordered/ordered lists, block quotes, and links) into editable typed text/objects. Unsafe or unknown syntax falls back to escaped plain text rather than executable markup. Exports include object groups, folder paths, stable ids/display numbers, and an object summary. Annotated PDF/PNG exports create new files and never modify the source (N3). Raw unsupported payload is preserved in JSON export.
+
+**AC:** vector ink survives process death/zoom/rotation and exports without source-file changes; partial erase retains the rest of a stroke; undo/redo restores create, erase, transform, order, and delete operations; lasso selects mixed object types deterministically; PDF typed text/shapes/images/stickers persist and restore; EPUB/DOCX locator objects re-anchor or become detached without floating coordinates; clipboard Markdown round-trips and unknown syntax becomes plain text; one authoring group has one contiguous D9 number; folder move/delete is recoverable; malformed/newer payload never crashes and is preserved raw; the authoring palette contains only capabilities the active engine supports.
+
+### F15 Offline printed OCR and handwriting recognition (R21)
+Printed OCR and handwriting recognition are separate local capabilities (ADR-015). Printed OCR recognizes a scanned PDF page or imported image into selectable/searchable text; handwriting recognition converts strokes into an editable text draft while retaining the original ink. Both are fully bundled/offline: no runtime model download, cloud request, telemetry, or generative rewrite. A follow-up dependency/model ADR must record exact versions, licences/checksums, transitive dependencies, APK-size delta, API-28 compatibility, offline proof, memory/latency budgets, and fixture accuracy before any dependency is added. Results are user-confirmed, low confidence is visible/editable, original page/ink is retained, and document content never enters diagnostics. The controls remain hidden/off until their independent phase gate passes.
+
+**AC:** printed and handwritten fixture suites meet documented accuracy thresholds; airplane-mode/device-without-GMS tests pass; no network request or content-bearing log occurs; unsupported devices fail gracefully; OCR text can be selected/copied/searched; handwriting becomes editable text without deleting strokes; originals remain recoverable.
+
 ---
 
 ### 6.1 Speed-reading algorithms (reference implementation targets)
@@ -392,7 +425,7 @@ Timer is driven by **elapsed-realtime deadlines** (not `delay()` accumulation) t
 No `INTERNET` permission (N1). WebView (Readium) configured: file/content access off except app-controlled asset loader, JavaScript only for bundled scripts, `blockNetworkLoads = true`, `shouldInterceptRequest` rejects anything not `appassets`/local. Privacy screen states plainly what is stored where. Backup files are user-created and user-stored. No advertising ID, no device identifiers.
 
 ### 7.3 Security hardening
-Safe ZIP extraction (canonical-path check, entry/size/ratio caps); XML XXE-disabled parsers; sanitise converted HTML (allow-list tags/attrs, strip scripts/handlers/external refs); intent-filter inputs treated as untrusted (validate MIME by content); FileProvider paths minimal; `android:allowBackup` controlled by explicit rules; no exported components except launcher/intent-filters/receivers that need it (verify `exported` flags); R8 on; no secrets in repo; signing keys outside VCS; dependency licence + vulnerability scan in CI. **Dependency evaluation rule (edgecase §108):** before adding any library, evaluate licence, maintenance, security history, Android compatibility, APK size, transitive deps, performance, API stability, offline behaviour — no "random GitHub dependency". Record every dependency + licence in `docs/licenses/`. **Feature flags (edgecase §107):** risky/incremental features behind local DataStore flags (no network): `PDF_NEW_ENGINE`, `EPUB_NEW_LAYOUT`, `OCR`, `SPEED_ADAPTIVE`, `TWO_PAGE_MODE` — default off until ACs pass; unfinished features never ship as live UI buttons (edgecase §110 "No Fake Features", enforced by N5). **Logging:** ring buffer only; never log document content, quotes, notes, or file paths outside app-private storage (edgecase §90).
+Safe ZIP extraction (canonical-path check, entry/size/ratio caps); XML XXE-disabled parsers; sanitise converted HTML (allow-list tags/attrs, strip scripts/handlers/external refs); intent-filter inputs treated as untrusted (validate MIME by content); FileProvider paths minimal; `android:allowBackup` controlled by explicit rules; no exported components except launcher/intent-filters/receivers that need it (verify `exported` flags); R8 on; no secrets in repo; signing keys outside VCS; dependency licence + vulnerability scan in CI. **Dependency evaluation rule (edgecase §108):** before adding any library, evaluate licence, maintenance, security history, Android compatibility, APK size, transitive deps, performance, API stability, offline behaviour — no "random GitHub dependency". Record every dependency + licence in `docs/licenses/`. **Feature flags (edgecase §107):** risky/incremental features behind local DataStore flags (no network): `PDF_NEW_ENGINE`, `EPUB_NEW_LAYOUT`, `OCR`, `HANDWRITING_RECOGNITION`, `SPEED_ADAPTIVE`, `TWO_PAGE_MODE` — default off until ACs pass; unfinished features never ship as live UI buttons (edgecase §110 "No Fake Features", enforced by N5). **Logging:** ring buffer only; never log document content, quotes, notes, or file paths outside app-private storage (edgecase §90).
 
 ### 7.4 Performance budgets (measure on the reference devices, §8.3)
 | Metric | Budget |
@@ -521,6 +554,25 @@ Baseline profiles, macrobenchmarks, leak hunt, memory budgets, security review (
 **Phase 14 — QA & release (HUMAN GATE)**
 Run the golden E2E flows on the device matrix, fix, produce signed APKs/AAB (owner supplies keystore), release notes, store assets, privacy text, `docs/USER_GUIDE.md`, final §10 audit with evidence links. **Exit:** §10 fully checked.
 
+#### Post-V1 annotation-authoring track (R21)
+
+Phases 15–19 are an additive extension. They preserve the Phases 0–14 gates and existing ReadFlow behavior; they do not reopen or weaken completed work. Phase 15 may start on an isolated integration branch only after a clean baseline proves `assembleDebug testDebugUnitTest lint` green. Evidence for each phase is written to `docs/evidence/phase-{15..19}.md` before the next phase begins.
+
+**Phase 15 — Versioned object foundation (F14.1, D19, ADR-013)**
+Pure-Kotlin object envelope and variants; transform math, hit testing, bounds, deterministic z-order, legacy-ink adapter; Room v7 additive migration and repository contracts; backup format/version handling; nested-media lifecycle and migration tests; capability contract scaffolding. **Exit:** model tests prove version round-trip/unknown-version preservation/legacy equivalence; v6→v7 migration and backup round-trip are green; no existing annotation contract regresses; evidence recorded.
+
+**Phase 16 — PDF authoring vertical slice (F14.2–F14.4, F14.6, D20)**
+Capability-driven reader palette; persistent pen/highlighter strokes; partial/whole/tool-family erase; bounded undo/redo; selection and transforms; lasso; shapes; typed text; images/stickers; PDF create/select/move/scale/rotate/order/persist/restore/export. **Exit:** full PDF object lifecycle survives process death; partial erase and undo/redo pass; no dead capabilities; original PDF hash unchanged; PDF export creates a new file; evidence recorded.
+
+**Phase 17 — EPUB/DOCX locator authoring (F14.5, D20)**
+Locator-attached typed text/media, text-decoration integration, converter-aware re-anchoring, detached state, capability-aware reflow palette. **Exit:** no reflow floating coordinates are persisted; locator objects re-anchor or become visible/exportable when detached; DOCX regeneration test passes; evidence recorded.
+
+**Phase 18 — Annotation Center, Markdown paste, and exports (F14.7–F14.8)**
+Folder-style Annotation Center hierarchy; user folders with recoverable move/delete; item actions; Markdown-lite clipboard parser with plain-text fallback; object-aware Markdown/JSON/HTML/PDF/PNG export and backup media coverage. **Exit:** D9 numbers remain contiguous across folders; folder operations are undoable; Markdown round-trip and hostile-input tests pass; unsupported payload is preserved raw; evidence recorded.
+
+**Phase 19 — Offline recognition (F15, D21, ADR-015)**
+Candidate evaluation and dependency/model ADR; bundled printed OCR and handwriting recognition implemented as separate capabilities; fixture accuracy, unsupported-device, privacy/offline, and user-confirmation tests; controls enabled only after their gates pass. **Exit:** approved ADR/licence evidence; no runtime model download/network request; both fixture suites meet thresholds; original content retained; evidence recorded.
+
 ### 9.3 Definition of Done (every feature)
 1. Behaviour matches spec + ACs demonstrated (test or recorded manual step). 2. Unit/UI tests added; CI green. 3. Works after process death and rotation. 4. TalkBack + 200 % font checked. 5. Reduced motion respected. 6. Dark/light + tablet layout checked. 7. Empty/loading/error states designed. 8. No new permission/network access. 9. No jank regressions (benchmark where relevant). 10. Docs/ADR updated.
 
@@ -563,6 +615,11 @@ Do not begin any other phase.
 - [ ] Images (camera/gallery, EXIF stripped); Crop (PDF sharp re-render; reflow capture); crops appear in panel
 - [ ] Delete + Undo everywhere; purge cleans media; bulk delete confirm
 - [ ] Export: image cards, Markdown/JSON/HTML/PDF; originals unchanged (hash test)
+- [ ] Vector authoring: persistent pen/highlighter strokes, partial erase, undo/redo, lasso, transforms, z-order, shapes, typed text, images/stickers (F14)
+- [ ] Object groups keep one D9 number; folder moves/deletes are recoverable; unsupported payload versions stay preserved (F14.1/F14.7)
+- [ ] Capability-aware palette: full PDF page-space authoring; stable locator-attached EPUB/DOCX objects; no dead controls or floating reflow coordinates (F14.5/F14.6)
+- [ ] Markdown-lite clipboard paste round-trips and unknown syntax falls back to plain text (F14.8)
+- [ ] Printed OCR and handwriting recognition are separate, bundled, fully offline, user-confirmed, and retain originals (F15)
 
 **Speed reading**
 - [ ] RSVP + ORP (fixed centre guide), dynamic chunking (1/2/3/5 words), guided pacer/focus bars, optional bolded-anchors/cruise, auto-scroll; 50–3000 WPM with tiered presets
@@ -604,14 +661,18 @@ Do not begin any other phase.
 | K6 | Annotation drift on reflow after converter changes | Low / High | Store quote+prefix/suffix; re-anchor; converter versioning; "detached" state |
 | K7 | Memory pressure on low-end devices with big PDFs | Med / High | LRU cache from `memoryClass`, tile rendering, low-end test device, leak checks |
 | K8 | Speed-reading claims misleading users | Med / Med | Effective-WPM metric, honest copy, no absolute claims |
-| K9 | Scope creep (AI, sync, OCR) delaying V1 | High / High | §12 deferred list; phases gated |
+| K9 | Scope creep (AI, sync, OCR) delaying the core release | High / High | Core V1 scope remains locked; OCR/recognition are a separately gated post-V1 track; sync/AI stay deferred |
 | K10 | Play policy/target-SDK changes | Low / Med | Re-check deadlines before Phase 14; API 36 target from start |
 | K11 | AI agent hallucinating APIs/versions | Med / Med | AGENTS.md rule 3; evidence files; compile-and-test loop |
+| K12 | Generic object payload corrupts or loses existing annotations | Med / High | Additive Room v7; non-destructive legacy adapter; migration/backup tests; unknown versions preserved raw |
+| K13 | Reflow objects drift after typography or DOCX converter changes | High / High | PDF-only page geometry; locator/quote attachment; detached state; converter-version re-anchor tests (D20) |
+| K14 | Partial erase/transform/undo corrupts vector geometry | Med / High | Pure transform/hit-test/ordering functions; immutable source points; bounded command history; property/round-trip tests |
+| K15 | Bundled recognition violates offline/size/API-floor constraints | Med / High | Separate capabilities; dependency/model ADR; offline proof; disabled flag until gate passes (ADR-015) |
 
 ---
 
 ## 12. Deferred (post-V1, still offline-first)
-V1.1: **OCR for scanned PDFs** (bundled on-device ML model, not the Play-Services-downloaded variant, so it works with no network/GMS), **text-to-speech "Listen"** (Android offline TTS voices), export **annotated PDF** (flattened), PDF free-text boxes, home-screen widget (continue reading / streak), app lock (biometric), Quick Settings tile, app shortcuts, comic formats (CBZ), Markdown/TXT/RTF import, multiple goals dashboards.
+V1.1: **text-to-speech "Listen"** (Android offline TTS voices), home-screen widget (continue reading / streak), app lock (biometric), Quick Settings tile, app shortcuts, comic formats (CBZ), Markdown/TXT/RTF import, multiple goals dashboards. Printed OCR, handwriting recognition, PDF typed text/objects, and object-aware annotated exports are no longer deferred: they are specified by F14/F15 and gated by Phases 15–19.
 Later: on-device AI helpers (summaries/Q&A) only if a small local model is acceptable and strictly opt-in; peer-to-peer or file-based sync; Wear OS reminders.
 **Explicitly out of scope:** DRM (LCP/Adobe) decryption, cloud accounts, ads, analytics.
 
@@ -624,6 +685,7 @@ Later: on-device AI helpers (summaries/Q&A) only if a small local model is accep
 4. **minSdk** [28 = Android 9+; lowering to 26 is possible only if the PDF engine allows — AndroidX PDF requires 28].
 5. **Distribution** — sideload APK only, or also Google Play (needs API 36, 16 KB, Data Safety, closed testing for new personal accounts)? [both artifacts built].
 6. **Legacy `.doc` importance** [best-effort; DOCX is the priority].
+7. **Audio notes in “all options”** [deferred until explicitly approved: recording requires `RECORD_AUDIO`, a new permission ADR, foreground-service/background behavior, and a local media lifecycle]. Cloud sync and generative AI remain excluded by N1/D12 unless the owner relaxes those decisions.
 
 ---
 
@@ -650,14 +712,15 @@ Later: on-device AI helpers (summaries/Q&A) only if a small local model is accep
 | 17 | Fully offline | N1, D12 | No INTERNET permission; CI manifest guard; WebView network blocked |
 | 18 | Professional audit, cross-check every feature | §10, §9 gates | 50+ checklist items; phase exit gates; DoD per feature |
 | 19 | Detailed plan, skip nothing | this document | Spec IDs (N/D/F/R), per-phase prompts, fixture corpus, ACs |
+| 20 | Integrate Noteshelf-style writing/annotation behavior without replacing ReadFlow's engines | F14/F15, D19–D21, ADR-013–015 | Clean-room evidence; capability-aware PDF/EPUB/DOCX vertical slices; offline recognition gate |
 
-**Nothing in your brief is uncovered.** Deferred items (OCR, TTS, widgets, AI) are listed in §12 and are explicitly out of V1.
+**Nothing in your brief is uncovered.** OCR and handwriting recognition are now covered by the gated F15 track; TTS, widgets, sync, and generative AI remain listed in §12 and are explicitly outside the core release.
 
 ---
 
 ## 15. Four-blueprint section-by-section coverage proof
 
-Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓DEF** = explicitly deferred to §12 · **✓N/A** = deliberately excluded with reason (N1/D12/scope) · **✓§0.3** = plan intentionally overrides blueprint (list in §0.3)
+Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓P1** = covered by the gated post-V1 annotation track (F14/F15, Phases 15–19) · **✓DEF** = explicitly deferred to §12 · **✓N/A** = deliberately excluded with reason (N1/D12/scope) · **✓§0.3** = plan intentionally overrides blueprint (list in §0.3)
 
 ### 15.1 `detail imp.txt` — all 88 sections
 | § | Title | Coverage |
@@ -716,7 +779,7 @@ Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓DEF** = explicitly
 | 52 | Duplicate detection | ✓V1 F1.2 SHA-256 |
 | 53 | Corrupted documents | ✓V1 N10, §7.7 |
 | 54 | Huge PDF support | ✓V1 F3 large-book strategy, §7.4 |
-| 55 | Scanned PDF / OCR | ✓V1 F3 (no-selection message); OCR ✓DEF §12 |
+| 55 | Scanned PDF / OCR | ✓V1 F3 (no-selection message); OCR ✓P1 F15 Phase 19 |
 | 56 | AI features (non-mandatory) | ✓N/A D12 (no AI/cloud in V1; owner R17) |
 | 57 | AI agent architecture | ✓N/A D12 |
 | 58 | Example AI request | ✓N/A D12 |
@@ -758,7 +821,7 @@ Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓DEF** = explicitly
 | 6–10 | Domain models, format, status, location, progress | ✓V1 §5, F6 |
 | 11–15 | Annotation architecture/location/rect/numbering/db | ✓V1 D8, D9, §5, F9 |
 | 16–22 | Tables, Room, DAO, storage, import, worker, dedupe | ✓V1 §5, F1, Phase 2–3 |
-| 23–27 | Engine abstraction, capability, PDF, render, OCR | ✓V1 §4.3, D3; OCR ✓DEF |
+| 23–27 | Engine abstraction, capability, PDF, render, OCR | ✓V1 §4.3, D3; OCR ✓P1 F15 Phase 19 |
 | 28–30 | EPUB, DOC/DOCX, internal representation | ✓V1 D4, D5 |
 | 31–34 | Reader UI/state/events/flow | ✓V1 F7, §4.1 |
 | 35–37 | Library/filters/book detail | ✓V1 F1.4–5 |
@@ -792,7 +855,7 @@ Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓DEF** = explicitly
 | § | Title | Coverage |
 |---|---|---|
 | 1–6 | Import rules/edges/dedupe/original protection/remove/app-data | ✓V1 F1.1–6, N2–N3 |
-| 7–14 | PDF edges/memory/rotation/zoom/selection/coords/OCR edges | ✓V1 F3, D8; OCR ✓DEF |
+| 7–14 | PDF edges/memory/rotation/zoom/selection/coords/OCR edges | ✓V1 F3, D8; OCR ✓P1 F15 Phase 19 |
 | 15–19 | EPUB rules/edges/CSS/reflow/annotation edges | ✓V1 F4, K6 re-anchor |
 | 20–22 | DOC/DOCX edges/pagination/unsupported | ✓V1 F5, banner, D5 |
 | 23–27 | Position/progress/completion/session edges | ✓V1 F6, F10 |
@@ -875,12 +938,12 @@ Legend: **✓V1** = implemented in V1 (spec ID cited) · **✓DEF** = explicitly
 | 146 | Final design quality bar | ✓V1 §7.1, §10 |
 
 ### 15.5 Coverage summary
-| Blueprint | Sections | ✓V1 | ✓DEF (§12) | ✓N/A (D12/N1/scope, with reason) | Uncovered |
-|---|---|---|---|---|---|
-| `detail imp.txt` | 88 | 79 | 3 | 6 (AI/cloud) | **0** |
-| `imp engineering.txt` | 113 | 104 | 2 | 7 (AI + widgets/wear) | **0** |
-| `edgecase…txt` | 133 | 122 | 0 | 11 (AI tests / network features) | **0** |
-| `Design.txt` | 146 | 136 | 0 | 10 (AI UI) | **0** |
-| **Total** | **480** | **441** | **5** | **34** | **0** |
+| Blueprint | Sections | ✓V1 | ✓P1 (F15 OCR) | ✓DEF (§12) | ✓N/A (D12/N1/scope, with reason) | Uncovered |
+|---|---|---|---|---|---|---|
+| `detail imp.txt` | 88 | 79 | 1 | 2 | 6 (AI/cloud) | **0** |
+| `imp engineering.txt` | 113 | 104 | 1 | 1 | 7 (AI + widgets/wear) | **0** |
+| `edgecase…txt` | 133 | 122 | 1 | 0 | 10 (AI tests / network features) | **0** |
+| `Design.txt` | 146 | 136 | 0 | 0 | 10 (AI UI) | **0** |
+| **Total** | **480** | **441** | **3** | **3** | **33** | **0** |
 
 **All 480 blueprint sections are accounted for.** Items marked ✓N/A are excluded only because owner requirements N1 (fully offline) and R17/D12 (no AI/cloud in V1) forbid the network dependency they require — each is listed in §12 as a post-V1 candidate if the owner later relaxes offline-only.
