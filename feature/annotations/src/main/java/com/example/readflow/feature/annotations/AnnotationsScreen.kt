@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.FormatStrikethrough
@@ -293,6 +294,7 @@ fun AnnotationsScreen(
                 AnnotationType.IMAGE to stringResource(AnnotationsR.string.annotations_filter_image),
                 AnnotationType.CROP to stringResource(AnnotationsR.string.annotations_filter_crop),
                 AnnotationType.BOOKMARK to stringResource(AnnotationsR.string.annotations_filter_bookmark),
+                AnnotationType.OBJECT to stringResource(AnnotationsR.string.annotations_filter_object),
             )
             LazyRow(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
@@ -660,10 +662,11 @@ private fun AnnotationRow(
     } else {
         null
     }
-    val capturePreview: (@Composable () -> Unit)? = if (hasCapture && mediaPath != null) {
+    val capturePath = mediaPath.takeIf { hasCapture }
+    val capturePreview: (@Composable () -> Unit)? = if (capturePath != null) {
         {
             AsyncImage(
-                model = java.io.File(mediaPath),
+                model = java.io.File(capturePath),
                 // RP-188: an attached capture must not be silent for TalkBack.
                 contentDescription = stringResource(
                     AnnotationsR.string.annotations_attachment_preview_cd,
@@ -719,6 +722,7 @@ private fun AnnotationType.rowIcon(): ImageVector = when (this) {
     AnnotationType.IMAGE -> Icons.Default.Image
     AnnotationType.CROP -> Icons.Default.Crop
     AnnotationType.BOOKMARK -> Icons.Default.Bookmark
+    AnnotationType.OBJECT -> Icons.Default.Draw
 }
 
 /** RP-176: type labels come from resources, never from `enum .name`. */
@@ -730,6 +734,7 @@ private fun AnnotationType.toLabelRes(): Int = when (this) {
     AnnotationType.IMAGE -> AnnotationsR.string.annotations_type_image
     AnnotationType.CROP -> AnnotationsR.string.annotations_type_crop
     AnnotationType.BOOKMARK -> AnnotationsR.string.annotations_type_bookmark
+    AnnotationType.OBJECT -> AnnotationsR.string.annotations_type_object
 }
 
 /**

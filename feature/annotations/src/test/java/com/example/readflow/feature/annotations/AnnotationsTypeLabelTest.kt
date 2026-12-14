@@ -146,6 +146,7 @@ class AnnotationsTypeLabelTest {
         AnnotationType.IMAGE -> AnnotationsR.string.annotations_type_image
         AnnotationType.CROP -> AnnotationsR.string.annotations_type_crop
         AnnotationType.BOOKMARK -> AnnotationsR.string.annotations_type_bookmark
+        AnnotationType.OBJECT -> AnnotationsR.string.annotations_type_object
     }
 
     /** The main list — the filter LazyRows are horizontal scrollables. */
