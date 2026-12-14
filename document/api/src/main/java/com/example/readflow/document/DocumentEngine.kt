@@ -73,6 +73,14 @@ interface DocumentSession : AutoCloseable {
     val progress: StateFlow<ProgressSnapshot>
 
     /**
+     * F14.1 / ADR-014: truthful authoring capabilities for this open session.
+     * The default denies every capability, so an engine that has not explicitly
+     * implemented a behaviour cannot accidentally expose a dead palette action.
+     */
+    val annotationCapabilities: AnnotationCapabilities
+        get() = AnnotationCapabilities.NONE
+
+    /**
      * Engine-owned reader surface for toolkit-rendered formats (EPUB — F4/N6).
      * Null when the engine renders through [renderRegion] (PDF). `feature/reader`
      * embeds it in a plain container; no engine type crosses the boundary.
