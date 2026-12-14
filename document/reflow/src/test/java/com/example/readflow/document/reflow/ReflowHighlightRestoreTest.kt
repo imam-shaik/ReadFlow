@@ -137,6 +137,35 @@ class ReflowHighlightRestoreTest {
     }
 
     /**
+     * F14.1 / ADR-014: the reflow session reports the behaviours Readium can
+     * already honour. Page-space authoring remains closed until Phase 16, and
+     * locator-attached objects remain closed until Phase 17.
+     */
+    @Test
+    fun `session reports truthful selection and decoration capabilities`(): Unit = runBlocking {
+        val session = EpubSession(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            bookId = "book",
+            file = File("unused.epub"),
+            password = null,
+        )
+        try {
+            val capabilities = session.annotationCapabilities
+
+            assertTrue(capabilities.textSelection)
+            assertTrue(capabilities.selectedTextAvailable)
+            assertTrue(capabilities.nativeHighlight)
+            assertTrue(capabilities.nativeUnderline)
+            assertFalse(capabilities.pageSpaceVectorAuthoring)
+            assertFalse(capabilities.locatorAttachedText)
+            assertFalse(capabilities.locatorAttachedMedia)
+            assertFalse(capabilities.objectExport)
+        } finally {
+            session.close()
+        }
+    }
+
+    /**
      * RP-109 (F9.2 / ADR-006): Readium 3.3.0 ships `Highlight` and `Underline`
      * decoration styles only, so the engine renders both and honestly refuses
      * strike — returning false instead of drawing an underline under a

@@ -3,6 +3,7 @@ package com.example.readflow.document.reflow
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.fragment.app.FragmentFactory
+import com.example.readflow.document.AnnotationCapabilities
 import com.example.readflow.document.DocumentEngineFactory
 import com.example.readflow.document.DocumentSession
 import com.example.readflow.document.HighlightStyle
@@ -113,6 +114,18 @@ internal class EpubSession(
     internal val host: ReflowReaderFragmentHost by hostDelegate
 
     override val readerFragmentHost: ReaderFragmentHost? get() = host
+
+    /**
+     * F14.1 / ADR-014: Readium owns EPUB/DOCX text selection and renders native
+     * fill and underline decorations. The authoring-object capabilities remain
+     * false until the locator-attached implementation in Phase 17.
+     */
+    override val annotationCapabilities: AnnotationCapabilities = AnnotationCapabilities(
+        textSelection = true,
+        selectedTextAvailable = true,
+        nativeHighlight = true,
+        nativeUnderline = true,
+    )
 
     private var positionsList: List<Locator> = emptyList()
     private val _progress = MutableStateFlow(ProgressSnapshot.empty())
