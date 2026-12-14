@@ -15,6 +15,7 @@ import com.example.readflow.data.repository.GoalReminderScheduler
 import com.example.readflow.data.repository.ReminderChainRepairer
 import com.example.readflow.data.repository.ReminderRepository
 import com.example.readflow.data.repository.SettingsRepository
+import com.example.readflow.model.AppError
 import com.example.readflow.model.NormRect
 import com.example.readflow.model.annotation.AnnotationObjectCodec
 import com.example.readflow.model.annotation.AnnotationObjectEnvelope
@@ -343,6 +344,74 @@ class BackupManagerTest {
     }
 
     @Test
+    fun objectPayloadConflictPolicy_appliesConservativeMatrix() {
+        val supported = objectPayload("book-1/group-1/image.webp")
+        val incomingSupported = objectPayload("book-2/group-2/image.webp")
+        val unsupported = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val malformed = """{"schemaVersion":1,"objects":"""
+
+        assertEquals(
+            "supported incoming replaces supported local",
+            incomingSupported,
+            resolveObjectPayloadConflict(supported, incomingSupported),
+        )
+        assertEquals(
+            "absent incoming cannot downgrade supported local",
+            supported,
+            resolveObjectPayloadConflict(supported, null),
+        )
+        assertEquals(
+            "unsupported incoming cannot downgrade supported local",
+            supported,
+            resolveObjectPayloadConflict(supported, unsupported),
+        )
+        assertEquals(
+            "malformed incoming cannot downgrade supported local",
+            supported,
+            resolveObjectPayloadConflict(supported, malformed),
+        )
+        assertEquals(
+            "unsupported local is always preserved",
+            unsupported,
+            resolveObjectPayloadConflict(unsupported, incomingSupported),
+        )
+        assertEquals(
+            "unsupported local survives malformed incoming",
+            unsupported,
+            resolveObjectPayloadConflict(unsupported, malformed),
+        )
+        assertEquals(
+            "malformed local is always preserved",
+            malformed,
+            resolveObjectPayloadConflict(malformed, incomingSupported),
+        )
+        assertEquals(
+            "malformed local survives unsupported incoming",
+            malformed,
+            resolveObjectPayloadConflict(malformed, unsupported),
+        )
+        assertEquals(
+            "null local accepts supported incoming",
+            incomingSupported,
+            resolveObjectPayloadConflict(null, incomingSupported),
+        )
+        assertEquals(
+            "null local accepts unsupported incoming",
+            unsupported,
+            resolveObjectPayloadConflict(null, unsupported),
+        )
+        assertEquals(
+            "null local accepts malformed incoming",
+            malformed,
+            resolveObjectPayloadConflict(null, malformed),
+        )
+        assertNull(
+            "null local accepts null incoming",
+            resolveObjectPayloadConflict(null, null),
+        )
+    }
+
+    @Test
     fun inspect_stagesMedia_withoutTouchingLiveFiles() = runTest {
         val liveFile = File(liveMediaDir(), "m.png").apply { writeText("LIVE") }
 
@@ -352,6 +421,38 @@ class BackupManagerTest {
         val staged = File(context.cacheDir, BackupManager.RESTORE_MEDIA_DIR).resolve("m.png")
         assertEquals("preview media extracted to staging", "BACKUP", staged.readText())
         assertEquals("preview counts extracted media", 1, preview.mediaFiles)
+    }
+
+    @Test
+    fun inspect_newerBackupFormat_mapsToUnsupported() = runTest {
+        val archive = archiveUri(version = BackupCodec.FORMAT_VERSION + 1)
+
+        val error = runCatching { manager.inspect(archive) }.exceptionOrNull()
+
+        assertTrue("newer format is unsupported, not corrupt", error is AppError.Unsupported)
+    }
+
+    @Test
+    fun inspect_damagedArchive_mapsToCorrupt() = runTest {
+        val damaged = File(context.cacheDir, "damaged.readflowbackup").apply {
+            writeBytes("definitely not a backup".toByteArray())
+        }
+
+        val error = runCatching { manager.inspect(Uri.fromFile(damaged)) }.exceptionOrNull()
+
+        assertTrue("damaged archive is corrupt", error is AppError.Corrupt)
+    }
+
+    @Test
+    fun inspect_truncatedArchive_mapsToCorrupt() = runTest {
+        val archive = archiveUri()
+        val archiveFile = File(context.cacheDir, "test.readflowbackup")
+        val bytes = archiveFile.readBytes()
+        archiveFile.writeBytes(bytes.copyOf(bytes.size / 2))
+
+        val error = runCatching { manager.inspect(archive) }.exceptionOrNull()
+
+        assertTrue("truncated archive is corrupt", error is AppError.Corrupt)
     }
 
     @Test
@@ -560,6 +661,116 @@ class BackupManagerTest {
         manager.restore(preview, RestoreMode.MERGE)
 
         assertEquals(raw, db.backupDao().allAnnotations().single().objectPayloadJson)
+    }
+
+    @Test
+    fun merge_sameId_newerLocalSupportedPayload_olderIncomingWithoutPayload_preservesLocalRaw() = runTest {
+        val localPayload = """{"schemaVersion":1, "objects":[]}"""
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    noteText = "local note",
+                    updatedAt = 200L,
+                    objectPayloadJson = localPayload,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    noteText = "incoming note",
+                    updatedAt = 100L,
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("local supported payload survives absent incoming payload", localPayload, restored.objectPayloadJson)
+        assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
+        assertEquals("incoming row timestamp is restored", 100L, restored.updatedAt)
+    }
+
+    @Test
+    fun merge_sameId_supportedLocal_malformedIncoming_preservesLocalRaw() = runTest {
+        val localPayload = objectPayload("book-1/group-1/image.webp")
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    noteText = "local note",
+                    objectPayloadJson = localPayload,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    noteText = "incoming note",
+                    objectPayloadJson = """{"schemaVersion":1,"objects":""",
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("malformed incoming payload cannot replace supported local", localPayload, restored.objectPayloadJson)
+        assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
+    }
+
+    @Test
+    fun merge_sameId_unsupportedLocal_supportedIncoming_preservesLocalRaw() = runTest {
+        val localRaw = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    noteText = "local note",
+                    objectPayloadJson = localRaw,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    noteText = "incoming note",
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("unsupported local payload remains verbatim", localRaw, restored.objectPayloadJson)
+        assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
+    }
+
+    @Test
+    fun replace_sameId_supportedLocal_malformedIncoming_preservesLocalRaw() = runTest {
+        val localPayload = objectPayload("book-1/group-1/image.webp")
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    noteText = "local note",
+                    objectPayloadJson = localPayload,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    noteText = "incoming note",
+                    objectPayloadJson = """{"schemaVersion":1,"objects":""",
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("replace cannot downgrade the local supported payload", localPayload, restored.objectPayloadJson)
+        assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
     }
 
     @Test

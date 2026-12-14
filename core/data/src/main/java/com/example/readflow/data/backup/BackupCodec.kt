@@ -311,7 +311,7 @@ object BackupCodec {
             throw BackupDamagedException("invalid backup version")
         }
         if (manifest.version > FORMAT_VERSION) {
-            throw BackupDamagedException("backup from a newer app version")
+            throw BackupUnsupportedException("backup from a newer app version")
         }
         return manifest
     }
@@ -366,5 +366,15 @@ data class BackupManifest(
 /** Result of a verified extraction. */
 data class ExtractedBackup(val mediaFiles: Int)
 
-/** Every parse/tamper/version failure maps to this; callers surface a human message. */
-class BackupDamagedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** Every parse/tamper failure maps to this; callers surface a human message. */
+open class BackupDamagedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * A readable backup whose format is newer than this app understands.
+ *
+ * This remains a [BackupDamagedException] for codec-call compatibility, while
+ * allowing the manager to distinguish an unsupported version from a damaged
+ * archive and surface the correct typed error.
+ */
+class BackupUnsupportedException(message: String, cause: Throwable? = null) :
+    BackupDamagedException(message, cause)

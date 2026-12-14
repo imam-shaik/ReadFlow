@@ -24,12 +24,16 @@ import com.example.readflow.data.repository.SettingsRepository
 import com.example.readflow.data.repository.backupSettings
 import com.example.readflow.data.repository.restoreSettings
 import com.example.readflow.model.AppError
+import com.example.readflow.model.annotation.AnnotationObjectCodec
+import com.example.readflow.model.annotation.AnnotationObjectPayloadResult
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.zip.ZipException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -139,11 +143,7 @@ class BackupManager @Inject constructor(
                 ?: throw IllegalStateException("couldn't open backup")
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            throw when (e) {
-                is BackupDamagedException -> AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
-                is kotlinx.serialization.SerializationException -> AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
-                else -> AppError.Io("Couldn't read the backup file.", cause = e)
-            }
+            throw backupImportError(e)
         }
         try {
             val dbFile = File(context.cacheDir, RESTORE_DATABASE_FILE)
@@ -165,11 +165,7 @@ class BackupManager @Inject constructor(
             )
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            throw if (e is BackupDamagedException) {
-                AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
-            } else {
-                AppError.Io("Couldn't read the backup file.", cause = e)
-            }
+            throw backupImportError(e)
         }
     }
 
@@ -199,6 +195,10 @@ class BackupManager @Inject constructor(
                 // before any purge: id reconciliation AND the RP-011 stale-file
                 // set both need them as they were.
                 val localBooks = backupDao.allBooks()
+                // Capture every local annotation before a REPLACE purge. Same-id
+                // restores use this snapshot to avoid downgrading a supported
+                // object payload (or losing an unsupported raw payload).
+                val localAnnotations = backupDao.allAnnotations()
                 val idMap = if (mode == RestoreMode.MERGE) {
                     reconcileBookIds(export.books, localBooks)
                 } else {
@@ -223,7 +223,17 @@ class BackupManager @Inject constructor(
                     }
                 }
                 val positions = export.positions.map { it.copy(bookId = remapBookId(it.bookId)) }
-                val remappedAnnotations = annotations.map { it.copy(bookId = remapBookId(it.bookId)) }
+                val localAnnotationsById = localAnnotations.associateBy { it.id }
+                val remappedAnnotations = annotations.map { incoming ->
+                    val local = localAnnotationsById[incoming.id]
+                    incoming.copy(
+                        bookId = remapBookId(incoming.bookId),
+                        objectPayloadJson = resolveObjectPayloadConflict(
+                            localPayload = local?.objectPayloadJson,
+                            incomingPayload = incoming.objectPayloadJson,
+                        ),
+                    )
+                }
                 val sessions = export.sessions.map { it.copy(bookId = remapBookId(it.bookId)) }
                 val goals = export.goals.map { it.copy(bookId = remapBookId(it.bookId)) }
                 val reminders = export.reminders.map {
@@ -236,7 +246,7 @@ class BackupManager @Inject constructor(
                 val stalePaths = if (mode == RestoreMode.REPLACE) {
                     val purged = localBooks.flatMap {
                         listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
-                    } + backupDao.allAnnotations().flatMap { annotation ->
+                    } + localAnnotations.flatMap { annotation ->
                         annotation.ownedMediaPaths(fileStore.annotationsDir)
                     }
                     val kept = books.flatMap {
@@ -327,6 +337,17 @@ class BackupManager @Inject constructor(
 
     // ---- helpers -------------------------------------------------------------
 
+    /** Maps codec/archive failures to the typed errors promised by [inspect]. */
+    private fun backupImportError(error: Throwable): AppError = when (error) {
+        is BackupUnsupportedException -> AppError.Unsupported(BACKUP_UNSUPPORTED_MESSAGE)
+        is BackupDamagedException -> AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
+        is kotlinx.serialization.SerializationException ->
+            AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
+        is EOFException -> AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
+        is ZipException -> AppError.Corrupt(BACKUP_DAMAGED_MESSAGE)
+        else -> AppError.Io("Couldn't read the backup file.", cause = error)
+    }
+
     /**
      * RP-010: a confirmed restore publishes staged media into the live dir —
      * same-name files are overwritten (the restored copy wins; the DB rows
@@ -406,6 +427,9 @@ class BackupManager @Inject constructor(
 
         private const val BACKUP_DAMAGED_MESSAGE =
             "This backup file is damaged or was not created by ReadFlow."
+
+        private const val BACKUP_UNSUPPORTED_MESSAGE =
+            "This backup was created by a newer version of ReadFlow. Update ReadFlow to restore it."
     }
 }
 
@@ -462,6 +486,36 @@ internal fun reconcileBookIds(
             if (localId == book.id) null else book.id to localId
         }
         .toMap()
+}
+
+/**
+ * Resolves the object-payload side of a same-id annotation conflict.
+ *
+ * The matrix is deliberately conservative:
+ * - no local payload accepts any incoming payload verbatim;
+ * - a supported local payload is replaced only by another supported payload;
+ * - an unsupported or malformed local payload is always preserved verbatim.
+ *
+ * Consequently an absent, unsupported, or malformed incoming payload cannot
+ * downgrade a local supported payload, and unsupported local bytes survive
+ * exactly as stored. Other annotation fields are restored independently.
+ */
+internal fun resolveObjectPayloadConflict(
+    localPayload: String?,
+    incomingPayload: String?,
+): String? {
+    if (localPayload == null) return incomingPayload
+
+    val localResult = AnnotationObjectCodec.decode(localPayload)
+    if (localResult !is AnnotationObjectPayloadResult.Supported) return localPayload
+
+    if (incomingPayload == null) return localPayload
+    val incomingResult = AnnotationObjectCodec.decode(incomingPayload)
+    return if (incomingResult is AnnotationObjectPayloadResult.Supported) {
+        incomingPayload
+    } else {
+        localPayload
+    }
 }
 
 /**

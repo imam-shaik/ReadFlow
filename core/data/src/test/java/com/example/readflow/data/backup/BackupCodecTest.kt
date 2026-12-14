@@ -211,9 +211,12 @@ class BackupCodecTest {
     fun `newer format version is refused`() {
         val out = ByteArrayOutputStream()
         BackupCodec.encode(out, manifest().copy(version = BackupCodec.FORMAT_VERSION + 1), "{}", "{}", emptyList())
-        assertThrows(BackupDamagedException::class.java) {
+
+        val error = assertThrows(BackupDamagedException::class.java) {
             BackupCodec.verify(ByteArrayInputStream(out.toByteArray()))
         }
+
+        assertTrue("newer format has a specific classification", error is BackupUnsupportedException)
     }
 
     @Test
