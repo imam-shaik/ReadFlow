@@ -31,6 +31,10 @@ data class AnnotationObjectEnvelope(
      * called, so a future app can preserve them without interpreting them.
      */
     fun validate() {
+        require(schemaVersion == CURRENT_SCHEMA_VERSION) {
+            "annotation object schemaVersion $schemaVersion is not supported"
+        }
+
         val duplicateId = objects.groupingBy { it.id }.eachCount().entries
             .firstOrNull { it.value > 1 }
         require(duplicateId == null) {
@@ -250,7 +254,9 @@ data class ImageObject(
         require(bounds.isFinite() && bounds.width() >= 0f && bounds.height() >= 0f) {
             "image bounds are invalid"
         }
-        require(mediaRef.isNotBlank()) { "image media reference must not be blank" }
+        require(AnnotationMediaReference.isCanonical(mediaRef)) {
+            "image media reference must be a canonical portable relative reference"
+        }
         require(opacity in 0f..1f) { "image opacity must be in 0..1" }
     }
 }
@@ -269,7 +275,9 @@ data class StickerObject(
         require(bounds.isFinite() && bounds.width() >= 0f && bounds.height() >= 0f) {
             "sticker bounds are invalid"
         }
-        require(mediaRef.isNotBlank()) { "sticker media reference must not be blank" }
+        require(AnnotationMediaReference.isCanonical(mediaRef)) {
+            "sticker media reference must be a canonical portable relative reference"
+        }
         require(opacity in 0f..1f) { "sticker opacity must be in 0..1" }
     }
 }

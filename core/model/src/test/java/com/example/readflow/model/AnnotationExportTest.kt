@@ -89,6 +89,24 @@ class AnnotationExportTest {
     }
 
     @Test
+    fun row_keeps_existing_positional_constructor_source_compatibility() {
+        val row = AnnotationExport.Row(
+            "id",
+            1,
+            "NOTE",
+            0.5,
+            null,
+            null,
+            null,
+            null,
+            42L,
+        )
+
+        assertEquals(42L, row.createdAt)
+        assertNull(row.objectPayloadJson)
+    }
+
+    @Test
     fun empty_list_renders_valid_outputs() {
         assertTrue(AnnotationExport.toMarkdown(emptyList(), "B").contains("0 items"))
         assertTrue(AnnotationExport.fromJson(AnnotationExport.toJson(emptyList(), "B")).isEmpty())

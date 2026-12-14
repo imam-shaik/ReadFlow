@@ -118,6 +118,19 @@ class AnnotationObjectModelTest {
     }
 
     @Test
+    fun `encoding rejects schema version newer than the current version`() {
+        val envelope = AnnotationObjectEnvelope(
+            schemaVersion = 2,
+            objects = emptyList(),
+        )
+
+        val error = runCatching { AnnotationObjectCodec.encode(envelope) }.exceptionOrNull()
+
+        assertNotNull(error)
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
     fun `newer schema is preserved as unsupported instead of being decoded as version one`() {
         val raw = """{"schemaVersion":99,"objects":[]}"""
 
@@ -126,6 +139,18 @@ class AnnotationObjectModelTest {
         assertTrue(result is AnnotationObjectPayloadResult.UnsupportedVersion)
         result as AnnotationObjectPayloadResult.UnsupportedVersion
         assertEquals(99, result.schemaVersion)
+        assertEquals(raw, result.rawJson)
+    }
+
+    @Test
+    fun `version two raw payload remains unsupported and is preserved verbatim`() {
+        val raw = """{"schemaVersion":2,"objects":[]}"""
+
+        val result = AnnotationObjectCodec.decode(raw)
+
+        assertTrue(result is AnnotationObjectPayloadResult.UnsupportedVersion)
+        result as AnnotationObjectPayloadResult.UnsupportedVersion
+        assertEquals(2, result.schemaVersion)
         assertEquals(raw, result.rawJson)
     }
 
