@@ -227,4 +227,103 @@ class MigrationTest {
             assertEquals(1, c.getInt(5))
         }
     }
+
+    @Test
+    fun migrate1To7_fullChain_preservesLegacyRows_andInkAnchor() = runTest {
+        val dbName = "migration-test-1-7-full-chain.db"
+        val legacyAnchor =
+            """{"page":2,"rects":[],"quote":null,"ink":[{"points":[{"x":0.1,"y":0.2}],"widthDp":4.0,"colorArgb":-16777216}]}"""
+        freshDatabase(dbName, 1).use { v1 ->
+            v1.execSQL(
+                """
+                INSERT INTO books (
+                    id, title, author, format, sha256, sizeBytes, storedPath, readablePath,
+                    coverPath, totalPages, totalWords, status, favorite, importedAt,
+                    lastOpenedAt, languageTag, indexState
+                ) VALUES (
+                    'legacy-book', 'Legacy Paper', 'Ada Reader', 'PDF', 'legacy-sha256', 987654,
+                    '/legacy/paper.pdf', NULL, NULL, 321, 65432, 'READING', 1, 1000,
+                    2000, 'en', 'READY'
+                )
+                """.trimIndent(),
+            )
+            v1.execSQL(
+                """
+                INSERT INTO annotations (
+                    id, bookId, type, anchorJson, sortKey, quote, noteText, color,
+                    mediaPath, label, createdAt, updatedAt, deletedAt
+                ) VALUES (
+                    'legacy-annotation', 'legacy-book', 'IMAGE', '$legacyAnchor', 12.5,
+                    'Quoted passage', 'Ink note', -16777216, '/legacy/media.png', 'Sketch',
+                    3000, 4000, NULL
+                )
+                """.trimIndent(),
+            )
+        }
+
+        val v7 = helper.runMigrationsAndValidate(
+            dbName,
+            7,
+            true,
+            ReadFlowDatabase.MIGRATION_1_2,
+            ReadFlowDatabase.MIGRATION_2_3,
+            ReadFlowDatabase.MIGRATION_3_4,
+            ReadFlowDatabase.MIGRATION_4_5,
+            ReadFlowDatabase.MIGRATION_5_6,
+            ReadFlowDatabase.MIGRATION_6_7,
+        )
+
+        v7.query(
+            "SELECT title, author, format, sha256, sizeBytes, storedPath, totalPages, " +
+                "totalWords, status, favorite, importedAt, lastOpenedAt, languageTag, " +
+                "indexState, indexProgress, indexProgressTotal, deletedAt, purgeNotes " +
+                "FROM books WHERE id = 'legacy-book'",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Legacy Paper", cursor.getString(0))
+            assertEquals("Ada Reader", cursor.getString(1))
+            assertEquals("PDF", cursor.getString(2))
+            assertEquals("legacy-sha256", cursor.getString(3))
+            assertEquals(987654, cursor.getLong(4))
+            assertEquals("/legacy/paper.pdf", cursor.getString(5))
+            assertEquals(321, cursor.getInt(6))
+            assertEquals(65432, cursor.getInt(7))
+            assertEquals("READING", cursor.getString(8))
+            assertEquals(1, cursor.getInt(9))
+            assertEquals(1000, cursor.getLong(10))
+            assertEquals(2000, cursor.getLong(11))
+            assertEquals("en", cursor.getString(12))
+            assertEquals("READY", cursor.getString(13))
+            assertTrue("v2 indexing columns remain empty", cursor.isNull(14))
+            assertTrue(cursor.isNull(15))
+            assertTrue("v4 soft-delete marker remains empty", cursor.isNull(16))
+            assertEquals("v4 purge-notes default survives the full chain", 1, cursor.getInt(17))
+        }
+
+        v7.query(
+            "SELECT id, bookId, type, anchorJson, sortKey, quote, noteText, color, " +
+                "mediaPath, label, createdAt, updatedAt, deletedAt, objectPayloadJson " +
+                "FROM annotations WHERE id = 'legacy-annotation'",
+        ).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("legacy-annotation", cursor.getString(0))
+            assertEquals("legacy-book", cursor.getString(1))
+            assertEquals("IMAGE", cursor.getString(2))
+            assertEquals(
+                "legacy PdfAnchor.ink JSON survives byte-for-byte",
+                legacyAnchor,
+                cursor.getString(3),
+            )
+            assertEquals(12.5, cursor.getDouble(4), 0.0)
+            assertEquals("Quoted passage", cursor.getString(5))
+            assertEquals("Ink note", cursor.getString(6))
+            assertEquals(-16777216, cursor.getInt(7))
+            assertEquals("/legacy/media.png", cursor.getString(8))
+            assertEquals("Sketch", cursor.getString(9))
+            assertEquals(3000, cursor.getLong(10))
+            assertEquals(4000, cursor.getLong(11))
+            assertTrue("live legacy annotation stays live", cursor.isNull(12))
+            assertTrue("legacy row receives no invented object payload", cursor.isNull(13))
+        }
+    }
 }
