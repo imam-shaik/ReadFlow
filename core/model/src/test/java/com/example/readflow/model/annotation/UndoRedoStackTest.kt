@@ -138,4 +138,43 @@ class UndoRedoStackTest {
         assertEquals(original.redoStack.size, decoded.redoStack.size)
         assertEquals(original.maxSize, decoded.maxSize)
     }
+
+    @Test
+    fun `command carries the target group and the row existence of both states`() {
+        val command = UndoRedoCommand.fromChange(
+            before = envelope1,
+            after = envelope2,
+            targetId = "row-1",
+            forwardTargetExists = false,
+            backwardTargetExists = true,
+        )
+
+        assertEquals("row-1", command.targetId)
+        assertFalse("forward state removes the group row", command.forwardTargetExists)
+        assertTrue("backward state restores the group row", command.backwardTargetExists)
+    }
+
+    @Test
+    fun `target fields survive a serialisation round trip`() {
+        val json = Json { encodeDefaults = true }
+        val original = UndoRedoStack.empty().push(
+            UndoRedoCommand.fromChange(
+                before = envelope1,
+                after = envelope2,
+                targetId = "row-7",
+                forwardTargetExists = false,
+                backwardTargetExists = true,
+            ),
+        )
+
+        val decoded = json.decodeFromString(
+            UndoRedoStack.serializer(),
+            json.encodeToString(UndoRedoStack.serializer(), original),
+        )
+
+        val command = decoded.undoStack.single()
+        assertEquals("row-7", command.targetId)
+        assertFalse(command.forwardTargetExists)
+        assertTrue(command.backwardTargetExists)
+    }
 }

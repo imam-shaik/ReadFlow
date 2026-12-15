@@ -159,6 +159,49 @@ class PartialEraseTest {
         assertTrue("new has erased", erased.erasedSegmentIds.contains("s1-seg1"))
     }
 
+    @Test
+    fun `eraser radius is normalised per axis`() {
+        // The transformed stroke spans 0.44..0.56 on both axes. The hit sits
+        // 0.08 below its lower edge.
+        val hit = NormPoint(0.5f, 0.64f)
+
+        val onSquarePage = PartialErase.findSegmentsToErase(
+            strokes = listOf(stroke1),
+            hitPoint = hit,
+            radiusPx = 100f,
+            canvasWidth = 1000f,
+            canvasHeight = 1000f,
+        )
+        assertEquals("square page: the radius reaches the stroke", 1, onSquarePage.size)
+
+        val onTallPage = PartialErase.findSegmentsToErase(
+            strokes = listOf(stroke1),
+            hitPoint = hit,
+            radiusPx = 100f,
+            canvasWidth = 1000f,
+            canvasHeight = 2000f,
+        )
+        assertTrue(
+            "tall page: the same pixel radius reaches less far vertically",
+            onTallPage.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `negative radius is rejected`() {
+        val failed = runCatching {
+            PartialErase.findSegmentsToErase(
+                strokes = listOf(stroke1),
+                hitPoint = NormPoint(0.5f, 0.5f),
+                radiusPx = -1f,
+                canvasWidth = 1000f,
+                canvasHeight = 1000f,
+            )
+        }.isFailure
+
+        assertTrue("negative radius must be rejected", failed)
+    }
+
     private fun stroke(
         id: String,
         family: StrokeFamily,

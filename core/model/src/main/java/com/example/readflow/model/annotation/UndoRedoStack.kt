@@ -80,19 +80,37 @@ data class UndoRedoStack(
  * [backward] is the envelope delta to apply for "undo".
  * Both are full envelope replacements for simplicity and determinism;
  * the repository applies them via compare-and-set on the payload column.
+ *
+ * [targetId] names the authoring group (the annotation row) the command
+ * belongs to. It is empty for commands that are not bound to a row.
+ * [forwardTargetExists] and [backwardTargetExists] record whether the group
+ * row itself survives the corresponding state: deleting the last object of a
+ * group removes the row, and undoing that delete has to restore it.
  */
 @Serializable
 data class UndoRedoCommand(
     val forward: AnnotationObjectEnvelope,
     val backward: AnnotationObjectEnvelope,
+    val targetId: String = "",
+    val forwardTargetExists: Boolean = true,
+    val backwardTargetExists: Boolean = true,
     val timestamp: Long = System.currentTimeMillis(),
 ) {
     /** Creates a command from the old envelope (before) and new envelope (after). */
     companion object {
-        fun fromChange(before: AnnotationObjectEnvelope, after: AnnotationObjectEnvelope): UndoRedoCommand {
+        fun fromChange(
+            before: AnnotationObjectEnvelope,
+            after: AnnotationObjectEnvelope,
+            targetId: String = "",
+            forwardTargetExists: Boolean = true,
+            backwardTargetExists: Boolean = true,
+        ): UndoRedoCommand {
             return UndoRedoCommand(
                 forward = after,
                 backward = before,
+                targetId = targetId,
+                forwardTargetExists = forwardTargetExists,
+                backwardTargetExists = backwardTargetExists,
             )
         }
     }

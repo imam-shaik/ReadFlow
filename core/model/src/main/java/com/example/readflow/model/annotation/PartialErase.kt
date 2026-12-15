@@ -59,7 +59,12 @@ object PartialErase {
         mode: EraseMode = EraseMode.PARTIAL,
         toolFamily: StrokeFamily? = null,
     ): List<EraseHit> {
-        val radiusNorm = radiusPx / canvasWidth.coerceAtLeast(1f)
+        require(radiusPx >= 0f && radiusPx.isFinite()) { "eraser radius must be finite and non-negative" }
+        // The eraser is a circle in PIXELS. Page space is normalized per axis,
+        // so the radius has to be normalized per axis as well — otherwise the
+        // eraser would be an ellipse on every page that is not square.
+        val radiusX = radiusPx / canvasWidth.coerceAtLeast(1f)
+        val radiusY = radiusPx / canvasHeight.coerceAtLeast(1f)
 
         return strokes
             .filter { stroke ->
@@ -71,7 +76,7 @@ object PartialErase {
                 if (transformedBounds == null) return@mapNotNull null
 
                 // Quick bounds check before point-level test
-                val expandedBounds = transformedBounds.expand(radiusNorm)
+                val expandedBounds = transformedBounds.expand(radiusX, radiusY)
                 if (!pointInRect(hitPoint, expandedBounds)) return@mapNotNull null
 
                 // Get the source bounds for this stroke (in local 0..1 space)
@@ -89,9 +94,9 @@ object PartialErase {
                             sourceBounds = sourceBounds,
                             transform = stroke.transform,
                         )
-                        val dx = transformed.x - hitPoint.x
-                        val dy = transformed.y - hitPoint.y
-                        dx * dx + dy * dy <= radiusNorm * radiusNorm
+                        val dx = (transformed.x - hitPoint.x) / radiusX.coerceAtLeast(MIN_NORMALIZED_RADIUS)
+                        val dy = (transformed.y - hitPoint.y) / radiusY.coerceAtLeast(MIN_NORMALIZED_RADIUS)
+                        dx * dx + dy * dy <= 1f
                     }) {
                         segmentsToErase.add(segment.id)
                         anyPointHit = true
@@ -139,7 +144,15 @@ object PartialErase {
     private fun pointInRect(point: NormPoint, rect: NormRect): Boolean =
         point.x >= rect.l && point.x <= rect.r && point.y >= rect.t && point.y <= rect.b
 
-    /** Expands a rect by delta on all sides. */
-    private fun NormRect.expand(delta: Float): NormRect =
-        NormRect(l - delta, t - delta, r + delta, b + delta)
+    /** Expands a rect by a per-axis delta on all sides. */
+    private fun NormRect.expand(deltaX: Float, deltaY: Float): NormRect =
+        NormRect(l - deltaX, t - deltaY, r + deltaX, b + deltaY)
 }
+
+/**
+ * Smallest normalized radius used for the hit test.
+ *
+ * A zero radius would make every point infinitely far away in that axis; the
+ * floor keeps a hairline eraser usable.
+ */
+private const val MIN_NORMALIZED_RADIUS: Float = 1e-6f
