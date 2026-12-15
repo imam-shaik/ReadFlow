@@ -205,7 +205,7 @@ object AnnotationObjectGeometry {
         )
     }
 
-    private fun strokeSourceBounds(annotationObject: StrokeObject): NormRect? = boundsOfPoints(
+    internal fun strokeSourceBounds(annotationObject: StrokeObject): NormRect? = boundsOfPoints(
         annotationObject.segments
             .asSequence()
             .filterNot { it.id in annotationObject.erasedSegmentIds }
