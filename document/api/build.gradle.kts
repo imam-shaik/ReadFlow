@@ -15,6 +15,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            // Robolectric: the annotation-object renderer paints through
+            // android.graphics, so its behaviour is only observable on a real
+            // (shadow) canvas.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -26,4 +35,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // Robolectric for the android.graphics-based object renderer tests.
+    testImplementation(libs.robolectric)
 }

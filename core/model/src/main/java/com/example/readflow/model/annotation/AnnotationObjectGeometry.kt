@@ -137,6 +137,16 @@ object AnnotationObjectGeometry {
         objects.sortedWith(compareByDescending<AnnotationObject> { it.zIndex }.thenByDescending { it.id })
 
     /**
+     * Stable painting order: bottom to top, then object id ascending.
+     *
+     * The order is the reverse of [orderedForRendering]: among objects with
+     * the same z-index the higher id is the topmost one, so it has to be
+     * painted last.
+     */
+    fun orderedForPainting(objects: List<AnnotationObject>): List<AnnotationObject> =
+        objects.sortedWith(compareBy<AnnotationObject> { it.zIndex }.thenBy { it.id })
+
+    /**
      * Moves selected objects to the visual front and renumbers every z-index
      * contiguously. Unknown ids are ignored. Relative order is retained.
      */
