@@ -3,14 +3,18 @@ package com.example.readflow.data.repository
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.readflow.data.local.AnnotationDao
 import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.InkStroke
 import com.example.readflow.model.NormPoint
+import com.example.readflow.model.NormRect
 import com.example.readflow.model.PdfAnchor
+import com.example.readflow.model.annotation.AnnotationObjectCodec
 import com.example.readflow.model.annotation.AnnotationObjectEnvelope
 import com.example.readflow.model.annotation.AnnotationObjectPayloadResult
+import com.example.readflow.model.annotation.ImageObject
 import com.example.readflow.model.annotation.ObjectTransform
 import com.example.readflow.model.annotation.StrokeFamily
 import com.example.readflow.model.annotation.StrokeObject
@@ -254,6 +258,52 @@ class AnnotationRepositoryTest {
     }
 
     @Test
+    fun createObjectGroup_rejectsUnsupportedSchemaBeforePersistence() = runTest {
+        val error = runCatching {
+            repository.createObjectGroup(
+                bookId = "b1",
+                anchorJson = "{}",
+                sortKey = 1.0,
+                envelope = AnnotationObjectEnvelope(
+                    schemaVersion = 2,
+                    objects = emptyList(),
+                ),
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(db.annotationDao().forBook("b1").isEmpty())
+    }
+
+    @Test
+    fun createObjectGroup_rejectsUnsafeMediaReferenceBeforePersistence() = runTest {
+        val unsafeEnvelope = AnnotationObjectEnvelope(
+            objects = listOf(
+                ImageObject(
+                    id = "image",
+                    transform = ObjectTransform.IDENTITY,
+                    zIndex = 0,
+                    bounds = NormRect(0f, 0f, 0.2f, 0.2f),
+                    mediaRef = "content://media/external/images/1",
+                    opacity = 1f,
+                ),
+            ),
+        )
+
+        val error = runCatching {
+            repository.createObjectGroup(
+                bookId = "b1",
+                anchorJson = "{}",
+                sortKey = 1.0,
+                envelope = unsafeEnvelope,
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(db.annotationDao().forBook("b1").isEmpty())
+    }
+
+    @Test
     fun updateObjectGroup_replacesPayload_andKeepsAnchor() = runTest {
         val anchor = """{"page":3,"rects":[],"quote":null,"ink":[]}"""
         val created = repository.createObjectGroup(
@@ -272,6 +322,70 @@ class AnnotationRepositoryTest {
         assertEquals(AnnotationObjectContentSource.NEW_PAYLOAD, content.source)
         val supported = content.result as AnnotationObjectPayloadResult.Supported
         assertEquals(3, supported.envelope.objects.size)
+    }
+
+    @Test
+    fun updateObjectGroup_rejectsUnsupportedSchemaAndPreservesTheExistingRow() = runTest {
+        val anchor = """{"page":3,"rects":[],"quote":null,"ink":[]}"""
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = anchor,
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 1),
+            now = 100L,
+        )
+        val before = db.annotationDao().getById(created.id)!!
+
+        val error = runCatching {
+            repository.updateObjectGroup(
+                id = created.id,
+                envelope = AnnotationObjectEnvelope(
+                    schemaVersion = 2,
+                    objects = emptyList(),
+                ),
+                now = 999L,
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        val after = db.annotationDao().getById(created.id)!!
+        assertEquals(before.objectPayloadJson, after.objectPayloadJson)
+        assertEquals(before.anchorJson, after.anchorJson)
+        assertEquals(before.updatedAt, after.updatedAt)
+    }
+
+    @Test
+    fun updateObjectGroup_rejectsUnsafeMediaReferenceAndPreservesTheExistingRow() = runTest {
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = """{"page":3,"rects":[],"quote":null,"ink":[]}""",
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 1),
+            now = 100L,
+        )
+        val before = db.annotationDao().getById(created.id)!!
+        val unsafeEnvelope = AnnotationObjectEnvelope(
+            objects = listOf(
+                ImageObject(
+                    id = "image",
+                    transform = ObjectTransform.IDENTITY,
+                    zIndex = 0,
+                    bounds = NormRect(0f, 0f, 0.2f, 0.2f),
+                    mediaRef = "content://media/external/images/1",
+                    opacity = 1f,
+                ),
+            ),
+        )
+
+        val error = runCatching {
+            repository.updateObjectGroup(created.id, unsafeEnvelope, now = 999L)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        val after = db.annotationDao().getById(created.id)!!
+        assertEquals(before.objectPayloadJson, after.objectPayloadJson)
+        assertEquals(before.anchorJson, after.anchorJson)
+        assertEquals(before.updatedAt, after.updatedAt)
     }
 
     @Test
@@ -358,6 +472,89 @@ class AnnotationRepositoryTest {
     }
 
     @Test
+    fun updateObjectGroup_rejectsMissingObjectPayload() = runTest {
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "missing",
+                bookId = "b1",
+                type = AnnotationType.OBJECT.name,
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = null,
+                noteText = null,
+                color = null,
+                mediaPath = null,
+                label = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+                objectPayloadJson = null,
+            ),
+        )
+
+        assertFalse(repository.updateObjectGroup("missing", envelope(strokeCount = 1)))
+        assertNull(db.annotationDao().getById("missing")!!.objectPayloadJson)
+    }
+
+    @Test
+    fun updateObjectGroup_rejectsOversizedPayloadAndPreservesRawText() = runTest {
+        val raw = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1)
+        db.annotationDao().insert(
+            AnnotationEntity(
+                id = "oversized",
+                bookId = "b1",
+                type = AnnotationType.OBJECT.name,
+                anchorJson = "{}",
+                sortKey = 1.0,
+                quote = null,
+                noteText = null,
+                color = null,
+                mediaPath = null,
+                label = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+                objectPayloadJson = raw,
+            ),
+        )
+
+        assertFalse(repository.updateObjectGroup("oversized", envelope(strokeCount = 1)))
+        assertEquals(raw, db.annotationDao().getById("oversized")!!.objectPayloadJson)
+    }
+
+    @Test
+    fun updateObjectGroup_compareAndSet_doesNotOverwriteConcurrentRestore() = runTest {
+        val created = repository.createObjectGroup(
+            bookId = "b1",
+            anchorJson = "{}",
+            sortKey = 1.0,
+            envelope = envelope(strokeCount = 1),
+            now = 100L,
+        )
+        val unsupported = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val interleavingDao = InterleavingAnnotationDao(db.annotationDao())
+        interleavingDao.afterGet = {
+            val current = db.annotationDao().getById(created.id)!!
+            db.backupDao().restoreAnnotations(
+                listOf(current.copy(objectPayloadJson = unsupported)),
+            )
+        }
+        val interleavedRepository = AnnotationRepository(interleavingDao)
+
+        assertFalse(
+            interleavedRepository.updateObjectGroup(
+                created.id,
+                envelope(strokeCount = 2),
+                now = 999L,
+            ),
+        )
+        assertEquals(
+            unsupported,
+            db.annotationDao().getById(created.id)!!.objectPayloadJson,
+        )
+    }
+
+    @Test
     fun legacyInk_isReadThroughAdapter_andCanReceiveNewPayloadWithoutAnchorRewrite() = runTest {
         val legacyAnchor = PdfAnchor(
             page = 2,
@@ -403,5 +600,21 @@ class AnnotationRepositoryTest {
         assertEquals(AnnotationObjectContentSource.NEW_PAYLOAD, updatedContent.source)
         val updatedEnvelope = (updatedContent.result as AnnotationObjectPayloadResult.Supported).envelope
         assertEquals(1, updatedEnvelope.objects.size)
+    }
+
+    /** Runs one restore between the repository read and its compare-and-set write. */
+    private class InterleavingAnnotationDao(
+        private val delegate: AnnotationDao,
+    ) : AnnotationDao by delegate {
+        var afterGet: (suspend () -> Unit)? = null
+
+        override suspend fun getById(id: String): AnnotationEntity? {
+            val result = delegate.getById(id)
+            afterGet?.let { callback ->
+                afterGet = null
+                callback()
+            }
+            return result
+        }
     }
 }

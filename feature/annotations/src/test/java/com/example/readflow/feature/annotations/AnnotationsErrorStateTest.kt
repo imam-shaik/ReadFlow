@@ -1,17 +1,27 @@
 package com.example.readflow.feature.annotations
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import coil.EventListener
+import coil.ImageLoader
+import coil.compose.LocalImageLoader
+import coil.request.ErrorResult
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.example.readflow.data.files.FileStore
+import com.example.readflow.data.local.AnnotationEntity
 import com.example.readflow.data.local.ReadFlowDatabase
 import com.example.readflow.data.repository.AnnotationPdfExporter
 import com.example.readflow.data.repository.AnnotationRepository
@@ -27,12 +37,16 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Base64
 import com.example.readflow.feature.annotations.R as AnnotationsR
 
 /**
@@ -83,6 +97,7 @@ class AnnotationsErrorStateTest {
         viewModel?.viewModelScope?.cancel()
         viewModel = null
         db.close()
+        FileStore(context).annotationsDir.deleteRecursively()
         Dispatchers.resetMain()
     }
 
@@ -150,6 +165,115 @@ class AnnotationsErrorStateTest {
             .assertIsDisplayed()
     }
 
+    /**
+     * Coil 2.7's singleton `AsyncImage` has no `ImageLoader` parameter, so the
+     * deprecated `LocalImageLoader` provider is the only way to observe the
+     * real load result. It is used in this test only; production code keeps
+     * the app's single shared loader.
+     */
+    @Suppress("DEPRECATION")
+    @Test
+    fun legacyCaptureAndUnreadablePayload_areBothVisibleAndAccessible() {
+        val quote = "legacy capture with unreadable payload"
+        val preview = context.getString(AnnotationsR.string.annotations_attachment_preview_cd)
+        val readOnlyMessage = context.getString(
+            AnnotationsR.string.annotations_object_read_only_malformed,
+        )
+        // A REAL capture: the row points at a valid PNG inside app-private
+        // storage, so the preview really loads instead of only exposing the
+        // semantics node of a failed request.
+        val capture = File(FileStore(context).annotationsDir, "legacy-capture.png").apply {
+            parentFile?.mkdirs()
+            writeBytes(Base64.getDecoder().decode(VALID_PNG_BASE64))
+        }
+        assertNotNull(
+            "the fixture must be a decodable image",
+            BitmapFactory.decodeFile(capture.absolutePath),
+        )
+        runBlocking {
+            db.annotationDao().insert(
+                AnnotationEntity(
+                    id = "combined",
+                    bookId = bookId,
+                    type = AnnotationType.IMAGE.name,
+                    anchorJson = "{}",
+                    sortKey = 1.0,
+                    quote = quote,
+                    noteText = null,
+                    color = null,
+                    mediaPath = capture.absolutePath,
+                    label = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    deletedAt = null,
+                    objectPayloadJson = "not-json",
+                ),
+            )
+        }
+        val vm = AnnotationsViewModel(
+            savedStateHandle = SavedStateHandle(mapOf("bookId" to bookId)),
+            appContext = context,
+            repository = annotationRepository,
+            bookRepository = BookRepository(
+                db.bookDao(),
+                db.readingPositionDao(),
+                db.annotationDao(),
+                db.sessionDao(),
+                db.collectionDao(),
+                db,
+                FileStore(context),
+            ),
+            fileStore = FileStore(context),
+            pdfExporter = AnnotationPdfExporter(),
+        )
+        viewModel = vm
+        // The test loader records the load result, so the assertion proves the
+        // preview really decoded the capture.
+        val loadResults = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val loader = ImageLoader.Builder(context)
+            .eventListener(object : EventListener {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    loadResults += "success"
+                }
+
+                override fun onError(request: ImageRequest, result: ErrorResult) {
+                    loadResults += "error"
+                }
+            })
+            .build()
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalImageLoader provides loader) {
+                    AnnotationsScreen(onBack = {}, onJumpToAnnotation = {}, viewModel = vm)
+                }
+            }
+
+            compose.waitUntil(timeoutMillis = 10_000) {
+                mainDispatcher.scheduler.advanceUntilIdle()
+                compose.onAllNodes(
+                    hasContentDescription(preview),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithText(
+                        readOnlyMessage,
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNodes().isNotEmpty() &&
+                    loadResults.isNotEmpty()
+            }
+
+            assertEquals(
+                "the capture must really load, not fail",
+                listOf("success"),
+                loadResults.toList(),
+            )
+            compose.onNodeWithContentDescription(preview, useUnmergedTree = true).assertExists()
+            compose.onNodeWithText(readOnlyMessage, useUnmergedTree = true).assertExists()
+            compose.onNodeWithText(quote).assertIsDisplayed()
+        } finally {
+            loader.shutdown()
+        }
+    }
+
     @Test
     fun imageAttachmentRow_announcesItsPreviewToTalkBack() {
         // Seed before the VM exists so its first emission already has the row.
@@ -202,5 +326,15 @@ class AnnotationsErrorStateTest {
         compose.onNodeWithContentDescription(preview, useUnmergedTree = true).assertExists()
         // ...and the merged row label names the attachment for TalkBack.
         compose.onNodeWithContentDescription(preview, substring = true).assertIsDisplayed()
+    }
+
+    private companion object {
+        /**
+         * A real 1x1 PNG. The fixture must be a decodable image, otherwise the
+         * capture test would only prove that a failed request still exposes a
+         * semantics node.
+         */
+        const val VALID_PNG_BASE64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
     }
 }

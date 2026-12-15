@@ -295,6 +295,12 @@ sealed interface AnnotationObjectPayloadResult {
         val rawJson: String,
         val reason: String,
     ) : AnnotationObjectPayloadResult
+
+    /** The payload exceeds the bounded size that this build may parse. */
+    data class TooLarge(
+        val rawJson: String,
+        val maximumBytes: Int,
+    ) : AnnotationObjectPayloadResult
 }
 
 /**
@@ -303,6 +309,27 @@ sealed interface AnnotationObjectPayloadResult {
  * unsupported state (ADR-013).
  */
 object AnnotationObjectCodec {
+    /**
+     * Maximum UTF-8 payload size that this build may parse or write.
+     *
+     * Android's default CursorWindow is 2 MiB. A half-MiB supported payload
+     * leaves ample room for the rest of an annotation row and the cursor's own
+     * metadata, so a valid vector group remains readable through Room. The byte bound also
+     * prevents a restored hostile payload from causing an unbounded JSON-tree
+     * allocation. Oversized data remains raw, exportable, and read-only.
+     */
+    const val MAX_RAW_JSON_BYTES: Int = 512 * 1024
+
+    /**
+     * Maximum raw payload that may enter Room or a restored backup.
+     *
+     * This is larger than the supported-payload limit so a recoverable
+     * `TooLarge` row can still be read and exported, but remains below Android's
+     * default 2 MiB CursorWindow. Larger raw text is rejected before a database
+     * mutation instead of creating a row that Room cannot read back.
+     */
+    const val MAX_STORABLE_RAW_JSON_BYTES: Int = 1024 * 1024
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -310,10 +337,23 @@ object AnnotationObjectCodec {
 
     fun encode(envelope: AnnotationObjectEnvelope): String {
         envelope.validate()
-        return json.encodeToString(AnnotationObjectEnvelope.serializer(), envelope)
+        val encoded = json.encodeToString(AnnotationObjectEnvelope.serializer(), envelope)
+        val encodedBytes = encoded.utf8ByteCount()
+        require(encodedBytes <= MAX_RAW_JSON_BYTES) {
+            "annotation object payload exceeds $MAX_RAW_JSON_BYTES UTF-8 bytes"
+        }
+        return encoded
     }
 
     fun decode(rawJson: String): AnnotationObjectPayloadResult {
+        // The character check is an allocation-free upper bound. Only a string
+        // already below that bound is measured in UTF-8 bytes.
+        if (rawJson.length > MAX_RAW_JSON_BYTES || rawJson.utf8ByteCount() > MAX_RAW_JSON_BYTES) {
+            return AnnotationObjectPayloadResult.TooLarge(
+                rawJson = rawJson,
+                maximumBytes = MAX_RAW_JSON_BYTES,
+            )
+        }
         val root = runCatching { json.parseToJsonElement(rawJson) }.getOrElse { error ->
             return AnnotationObjectPayloadResult.Invalid(
                 rawJson = rawJson,
@@ -352,4 +392,16 @@ object AnnotationObjectCodec {
             )
         }
     }
+
+    /**
+     * True when raw payload text is small enough to persist in an annotation
+     * row and read back through Android's CursorWindow.
+     */
+    fun isStorable(rawJson: String): Boolean {
+        if (rawJson.length > MAX_STORABLE_RAW_JSON_BYTES) return false
+        return rawJson.utf8ByteCount() <= MAX_STORABLE_RAW_JSON_BYTES
+    }
 }
+
+/** UTF-8 size used for the persistence-safe payload boundary. */
+private fun String.utf8ByteCount(): Int = toByteArray(Charsets.UTF_8).size

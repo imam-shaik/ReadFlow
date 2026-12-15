@@ -1,6 +1,8 @@
 package com.example.readflow.data.files
 
 import com.example.readflow.data.local.AnnotationEntity
+import com.example.readflow.model.AnnotationType
+import com.example.readflow.model.annotation.AnnotationMediaReference
 import com.example.readflow.model.annotation.AnnotationObjectCodec
 import com.example.readflow.model.annotation.AnnotationObjectPayloadResult
 import com.example.readflow.model.annotation.ImageObject
@@ -92,34 +94,44 @@ object AnnotationMediaReferences {
     }
 }
 
+/**
+ * Conservative ownership classification for destructive media operations.
+ *
+ * A supported payload exposes every media reference it owns. A malformed,
+ * unsupported, oversized, or missing OBJECT payload does not: its layout may
+ * reference any app-private media file. Destructive cleanup must therefore
+ * retain potentially owned media until a newer build can interpret the row.
+ */
+object AnnotationMediaOwnership {
+    /** True when this row's media ownership cannot be determined safely. */
+    fun hasUnknownOwnership(annotation: AnnotationEntity): Boolean {
+        val payload = annotation.objectPayloadJson
+        if (payload == null) {
+            return annotation.type == AnnotationType.OBJECT.name
+        }
+        return AnnotationObjectCodec.decode(payload) !is AnnotationObjectPayloadResult.Supported
+    }
+
+    /** True when any row's media ownership cannot be determined safely. */
+    fun hasUnknownOwnership(annotations: Iterable<AnnotationEntity>): Boolean =
+        annotations.any(::hasUnknownOwnership)
+}
+
 /** Pure path validation shared by media ownership, backup, and restore. */
 object AnnotationMediaPath {
     /** Maximum portable path length; long names are rejected before file I/O. */
-    const val MAX_RELATIVE_PATH_LENGTH: Int = 512
+    const val MAX_RELATIVE_PATH_LENGTH: Int = AnnotationMediaReference.MAX_LENGTH
 
     /** Maximum directory depth for one object-media reference. */
-    const val MAX_PATH_SEGMENTS: Int = 8
-
-    private val SEGMENT_PATTERN = Regex("[A-Za-z0-9._-]+")
+    const val MAX_PATH_SEGMENTS: Int = AnnotationMediaReference.MAX_SEGMENTS
 
     /**
      * Returns the canonical relative form, or null when [value] is absolute,
      * traverses upwards, contains an unsafe segment, or exceeds the limits.
+     * The model owns the portable-reference contract so persisted payloads and
+     * file ownership cannot drift apart.
      */
-    fun normalize(value: String): String? {
-        if (value.isBlank() || value.length > MAX_RELATIVE_PATH_LENGTH) return null
-        if (value.startsWith('/') || value.contains('\\')) return null
-        val segments = value.split('/')
-        if (segments.isEmpty() || segments.size > MAX_PATH_SEGMENTS) return null
-        if (segments.any { segment ->
-                segment.isBlank() || segment == "." || segment == ".." || segment.startsWith(".") ||
-                    !SEGMENT_PATTERN.matches(segment)
-            }
-        ) {
-            return null
-        }
-        return segments.joinToString("/")
-    }
+    fun normalize(value: String): String? = AnnotationMediaReference.normalize(value)
 
     /** Resolves [mediaRef] beneath [root], rejecting canonical-path escapes. */
     fun resolve(root: File, mediaRef: String): File? {

@@ -1,5 +1,7 @@
 package com.example.readflow.data.files
 
+import com.example.readflow.data.local.AnnotationEntity
+import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.annotation.AnnotationObjectCodec
 import com.example.readflow.model.annotation.AnnotationObjectEnvelope
 import com.example.readflow.model.annotation.ImageObject
@@ -9,6 +11,7 @@ import com.example.readflow.model.NormRect
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +30,8 @@ class AnnotationMediaFilesTest {
     @Test
     fun `rejects absolute traversal and malformed references`() {
         assertNull(AnnotationMediaPath.normalize("/outside.png"))
+        assertNull(AnnotationMediaPath.normalize("content://media/external/1"))
+        assertNull(AnnotationMediaPath.normalize("C:/outside.png"))
         assertNull(AnnotationMediaPath.normalize("../outside.png"))
         assertNull(AnnotationMediaPath.normalize("book/../outside.png"))
         assertNull(AnnotationMediaPath.normalize("book\\outside.png"))
@@ -101,4 +106,58 @@ class AnnotationMediaFilesTest {
 
         assertTrue(refs.isEmpty())
     }
+
+    @Test
+    fun `unreadable object payload has unknown media ownership`() {
+        val unsupported = annotation(
+            type = AnnotationType.OBJECT,
+            payload = """{"schemaVersion":99,"objects":[{"mediaRef":"book/future.webp"}]}""",
+        )
+        val malformed = annotation(
+            type = AnnotationType.OBJECT,
+            payload = "not-json",
+        )
+        val oversized = annotation(
+            type = AnnotationType.OBJECT,
+            payload = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1),
+        )
+        val missing = annotation(type = AnnotationType.OBJECT, payload = null)
+
+        assertTrue(AnnotationMediaOwnership.hasUnknownOwnership(unsupported))
+        assertTrue(AnnotationMediaOwnership.hasUnknownOwnership(malformed))
+        assertTrue(AnnotationMediaOwnership.hasUnknownOwnership(oversized))
+        assertTrue(AnnotationMediaOwnership.hasUnknownOwnership(missing))
+    }
+
+    @Test
+    fun `supported payload and ordinary legacy image have known media ownership`() {
+        val supported = annotation(
+            type = AnnotationType.OBJECT,
+            payload = """{"schemaVersion":1,"objects":[]}""",
+        )
+        val legacyCapture = annotation(type = AnnotationType.IMAGE, payload = null)
+
+        assertFalse(AnnotationMediaOwnership.hasUnknownOwnership(supported))
+        assertFalse(AnnotationMediaOwnership.hasUnknownOwnership(legacyCapture))
+    }
+
+    private fun annotation(
+        type: AnnotationType,
+        payload: String?,
+    ) = AnnotationEntity(
+        id = "annotation",
+        bookId = "book",
+        type = type.name,
+        anchorJson = "{}",
+        sortKey = 1.0,
+        quote = null,
+        noteText = null,
+        color = null,
+        mediaPath = null,
+        label = null,
+        createdAt = 1L,
+        updatedAt = 1L,
+        deletedAt = null,
+        objectPayloadJson = payload,
+    )
 }

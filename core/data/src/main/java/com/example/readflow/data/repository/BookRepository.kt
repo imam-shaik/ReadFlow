@@ -1,6 +1,7 @@
 package com.example.readflow.data.repository
 
 import androidx.room.withTransaction
+import com.example.readflow.data.files.AnnotationMediaOwnership
 import com.example.readflow.data.files.AnnotationMediaReferences
 import com.example.readflow.data.files.AnnotationMediaFiles
 import com.example.readflow.data.files.FileStore
@@ -16,6 +17,7 @@ import com.example.readflow.data.local.SessionDao
 import com.example.readflow.data.local.CollectionBookCrossRef
 import com.example.readflow.data.local.CollectionDao
 import com.example.readflow.data.local.CollectionEntity
+import com.example.readflow.model.AnnotationType
 import com.example.readflow.model.Book
 import com.example.readflow.model.BookStatus
 import com.example.readflow.model.BookCollection
@@ -210,17 +212,23 @@ class BookRepository @Inject constructor(
         // Files last, guarded (N3) — the transaction already committed. A media
         // file can be shared by another annotation row, so delete it only when
         // no surviving row still owns the same portable reference.
+        val ownershipRows = annotationDao.allObjectOwnershipRows(AnnotationType.OBJECT.name)
         val refsInUse = buildSet {
             annotationDao.allMediaPaths().forEach { path ->
                 annotationMediaFiles.relativeRefFor(path)?.let(::add)
             }
-            annotationDao.allObjectPayloads().forEach { payload ->
-                addAll(AnnotationMediaReferences.fromPayload(payload))
+            ownershipRows.forEach { row ->
+                addAll(AnnotationMediaReferences.fromPayload(row.objectPayloadJson))
             }
         }
-        ownedMediaRefs
-            .filterNot { ref -> ref in refsInUse }
-            .forEach { ref -> annotationMediaFiles.deleteOwned(ref) }
+        // Unknown future payloads may own media that this build cannot decode.
+        // Retain potentially owned files rather than treating unknown ownership
+        // as permission to delete them.
+        if (!AnnotationMediaOwnership.hasUnknownOwnership(ownershipRows)) {
+            ownedMediaRefs
+                .filterNot { ref -> ref in refsInUse }
+                .forEach { ref -> annotationMediaFiles.deleteOwned(ref) }
+        }
         listOfNotNull(storedPath, coverPath, readablePath).forEach { path ->
             fileStore.deleteOwned(path)
         }

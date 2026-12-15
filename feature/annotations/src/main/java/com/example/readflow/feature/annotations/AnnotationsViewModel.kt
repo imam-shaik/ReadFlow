@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,6 +39,11 @@ data class AnnotationsUiState(
     val dateFilter: AnnotationDateFilter = AnnotationDateFilter.ANY,
     val sort: AnnotationSort = AnnotationSort.READING_ORDER,
     val items: ResultState<List<Annotation>> = ResultState.Loading,
+    /**
+     * F14.1: payload interpretation is hoisted out of composition. The map
+     * contains only rows that need a visible read-only explanation.
+     */
+    val objectReadOnlyReasons: Map<String, ObjectPayloadReadOnlyReason> = emptyMap(),
     val counts: Map<AnnotationType, Int> = emptyMap(),
     /** F9.6 (RP-156): ids covered by the open undo window (1..n). */
     val pendingUndoIds: List<String> = emptyList(),
@@ -47,6 +53,12 @@ data class AnnotationsUiState(
     val exportInFlight: Boolean = false,
     val exportReady: File? = null,
     val exportFailed: Boolean = false,
+)
+
+/** Repository rows plus their off-main-thread payload classification. */
+private data class ClassifiedAnnotations(
+    val annotations: List<Annotation>,
+    val objectReadOnlyReasons: Map<String, ObjectPayloadReadOnlyReason>,
 )
 
 /**
@@ -135,6 +147,22 @@ class AnnotationsViewModel @Inject constructor(
             if (query.isBlank()) repository.observe(bookId, filter)
             else repository.search(bookId, query, filter)
         }
+        .map { annotations ->
+            // JSON classification is domain work and may inspect a hostile
+            // restored payload. Keep it off the main thread and publish only
+            // the immutable reasons needed by the UI.
+            withContext(Dispatchers.Default) {
+                val reasons = annotations.mapNotNull { annotation ->
+                    annotation.objectPayloadReadOnlyReason()?.let { reason ->
+                        annotation.id to reason
+                    }
+                }.toMap()
+                ClassifiedAnnotations(
+                    annotations = annotations,
+                    objectReadOnlyReasons = reasons,
+                )
+            }
+        }
 
     val uiState: StateFlow<AnnotationsUiState> =
         combine(
@@ -151,7 +179,7 @@ class AnnotationsViewModel @Inject constructor(
             sortFlow,
         ) { values ->
             @Suppress("UNCHECKED_CAST")
-            val items = values[0] as List<Annotation>
+            val classified = values[0] as ClassifiedAnnotations
             @Suppress("UNCHECKED_CAST")
             val counts = values[3] as Map<AnnotationType, Int>
             val query = values[1] as String
@@ -160,7 +188,7 @@ class AnnotationsViewModel @Inject constructor(
             val colour = values[8] as Int?
             val dateFilter = values[9] as AnnotationDateFilter
             val sort = values[10] as AnnotationSort
-            val visible = items.withFacets(
+            val visible = classified.annotations.withFacets(
                 colour = colour,
                 dateFilter = dateFilter,
                 sort = sort,
@@ -177,11 +205,12 @@ class AnnotationsViewModel @Inject constructor(
                 dateFilter = dateFilter,
                 sort = sort,
                 items = when {
-                    visible.isEmpty() && items.isEmpty() && facetsIdle ->
+                    visible.isEmpty() && classified.annotations.isEmpty() && facetsIdle ->
                         ResultState.Empty(EmptyReason.NO_ANNOTATIONS)
                     visible.isEmpty() -> ResultState.Empty(EmptyReason.NO_RESULTS)
                     else -> ResultState.Success(visible)
                 },
+                objectReadOnlyReasons = classified.objectReadOnlyReasons,
                 counts = counts,
                 pendingUndoIds = undo?.ids.orEmpty(),
                 undoRevision = undo?.revision ?: 0,

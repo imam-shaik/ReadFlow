@@ -171,21 +171,17 @@ class AnnotationRepository @Inject constructor(
     }
 
     suspend fun update(annotation: Annotation) {
-        val existing = annotationDao.getById(annotation.id) ?: return
-        annotationDao.update(
-            existing.copy(
-                noteText = annotation.noteText,
-                color = annotation.color,
-                label = annotation.label,
-                mediaPath = annotation.mediaPath ?: existing.mediaPath,
-                quote = annotation.quote ?: existing.quote,
-                // The generic update contract never owned the authoring payload.
-                // Preserve it byte-for-byte; updateObjectGroup is the only path
-                // that may replace a supported payload and it rejects unknown or
-                // malformed versions before writing.
-                objectPayloadJson = existing.objectPayloadJson,
-                updatedAt = System.currentTimeMillis(),
-            ),
+        // The generic update contract never owns the authoring payload. The
+        // SQL update touches only ordinary fields, so a concurrent restore
+        // cannot be overwritten by a stale full-row copy.
+        annotationDao.updateFields(
+            id = annotation.id,
+            noteText = annotation.noteText,
+            color = annotation.color,
+            label = annotation.label,
+            mediaPath = annotation.mediaPath,
+            quote = annotation.quote,
+            now = System.currentTimeMillis(),
         )
     }
 
@@ -203,21 +199,29 @@ class AnnotationRepository @Inject constructor(
         val isObject = existing.type == AnnotationType.OBJECT.name
         val isLegacyInk = existing.type == AnnotationType.IMAGE.name && existing.hasLegacyInk()
         if (!isObject && !isLegacyInk) return false
-        // ADR-013: an unsupported or malformed payload is read-only and must
-        // remain byte-for-byte recoverable. Refuse an in-place overwrite
-        // instead of silently downgrading future data to schema version one.
+        // ADR-013: a missing OBJECT payload is already presented as read-only.
+        // A legacy IMAGE row remains eligible only through its explicit ink
+        // compatibility path above.
+        if (isObject && existing.objectPayloadJson == null) return false
+        // ADR-013: an unsupported, malformed, or oversized payload is read-only
+        // and must remain byte-for-byte recoverable. Refuse an in-place
+        // overwrite instead of silently downgrading future data to version one.
         existing.objectPayloadJson?.let { payload ->
             if (AnnotationObjectCodec.decode(payload) !is AnnotationObjectPayloadResult.Supported) {
                 return false
             }
         }
-        annotationDao.update(
-            existing.copy(
-                objectPayloadJson = AnnotationObjectCodec.encode(envelope),
-                updatedAt = now,
-            ),
+        val encoded = AnnotationObjectCodec.encode(envelope)
+        // Compare-and-set closes the read/write race with a concurrent restore:
+        // the write succeeds only if the validated payload is still current.
+        val updated = annotationDao.updateObjectPayloadIfUnchanged(
+            id = id,
+            expectedType = existing.type,
+            expectedPayload = existing.objectPayloadJson,
+            newPayload = encoded,
+            now = now,
         )
-        return true
+        return updated == 1
     }
 
     /**
@@ -277,8 +281,9 @@ class AnnotationRepository @Inject constructor(
     /** Remaining legacy media bindings after a purge, used to avoid shared-file deletion. */
     suspend fun remainingMediaPaths(): List<String> = annotationDao.allMediaPaths()
 
-    /** Remaining raw object payloads after a purge; unsupported text stays untouched. */
-    suspend fun remainingObjectPayloads(): List<String> = annotationDao.allObjectPayloads()
+    /** Remaining rows that may own object media, including missing OBJECT payloads. */
+    suspend fun remainingMediaOwnershipRows(): List<AnnotationEntity> =
+        annotationDao.allObjectOwnershipRows(AnnotationType.OBJECT.name)
 
     private fun List<AnnotationEntity>.withNumbers(): List<Annotation> {
         // Pure numbering: identical result to SQL ROW_NUMBER on every API level.

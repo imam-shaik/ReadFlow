@@ -118,6 +118,25 @@ class BookRepositoryAnnotationMediaTest {
     }
 
     @Test
+    fun `media owned by an unknown future payload survives book removal`() = runTest {
+        val removedBook = "book-removed"
+        val retainedBook = "book-retained"
+        db.bookDao().insert(book(removedBook))
+        db.bookDao().insert(book(retainedBook))
+        val ref = "shared/group-1/image.webp"
+        val media = ownedFile(ref)
+        db.annotationDao().insert(objectAnnotation("removed", removedBook, ref))
+        db.annotationDao().insert(unsupportedObjectAnnotation("future", retainedBook, ref))
+
+        repository.removeBookCompletely(removedBook, true, null, null, null)
+
+        assertTrue(
+            "unknown future ownership prevents destructive media cleanup",
+            media.exists(),
+        )
+    }
+
+    @Test
     fun `keep notes leaves annotation media untouched`() = runTest {
         val bookId = "book-keep-notes"
         db.bookDao().insert(book(bookId))
@@ -177,6 +196,19 @@ class BookRepositoryAnnotationMediaTest {
         createdAt = 1L,
         updatedAt = 1L,
         deletedAt = null,
+    )
+
+    private fun unsupportedObjectAnnotation(
+        id: String,
+        bookId: String,
+        mediaRef: String,
+    ): AnnotationEntity = annotation(
+        id = id,
+        bookId = bookId,
+        mediaPath = null,
+    ).copy(
+        type = "OBJECT",
+        objectPayloadJson = """{"schemaVersion":99,"objects":[{"mediaRef":"$mediaRef"}]}""",
     )
 
     private fun objectAnnotation(

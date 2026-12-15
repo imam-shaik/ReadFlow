@@ -176,15 +176,56 @@ interface AnnotationDao {
     @Query("SELECT mediaPath FROM annotations WHERE mediaPath IS NOT NULL")
     suspend fun allMediaPaths(): List<String>
 
-    /** F14.1: every remaining supported/unsupported object payload, kept raw. */
-    @Query("SELECT objectPayloadJson FROM annotations WHERE objectPayloadJson IS NOT NULL")
-    suspend fun allObjectPayloads(): List<String>
+    /**
+     * F14.1: rows that may own object media. Missing OBJECT payloads are
+     * included because their ownership cannot be inferred safely.
+     */
+    @Query(
+        "SELECT * FROM annotations WHERE type = :objectType OR objectPayloadJson IS NOT NULL",
+    )
+    suspend fun allObjectOwnershipRows(objectType: String): List<AnnotationEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(annotation: AnnotationEntity)
 
-    @Update
-    suspend fun update(annotation: AnnotationEntity)
+    /**
+     * Updates ordinary annotation fields without ever touching the object
+     * payload. This keeps a concurrent restore from being overwritten by a
+     * stale full-row copy.
+     */
+    @Query(
+        "UPDATE annotations SET noteText = :noteText, color = :color, label = :label, " +
+            "mediaPath = COALESCE(:mediaPath, mediaPath), " +
+            "quote = COALESCE(:quote, quote), updatedAt = :now WHERE id = :id",
+    )
+    suspend fun updateFields(
+        id: String,
+        noteText: String?,
+        color: Int?,
+        label: String?,
+        mediaPath: String?,
+        quote: String?,
+        now: Long,
+    ): Int
+
+    /**
+     * Compare-and-set replacement for a versioned object payload. The update
+     * succeeds only while the stored payload and row type still match the
+     * values that were validated by the repository.
+     */
+    @Query(
+        "UPDATE annotations SET objectPayloadJson = :newPayload, updatedAt = :now " +
+            "WHERE id = :id AND type = :expectedType AND " +
+            "((:expectedPayload IS NULL AND objectPayloadJson IS NULL) OR " +
+            "(:expectedPayload IS NOT NULL AND objectPayloadJson = :expectedPayload))",
+    )
+    suspend fun updateObjectPayloadIfUnchanged(
+        id: String,
+        expectedType: String,
+        expectedPayload: String?,
+        newPayload: String,
+        now: Long,
+    ): Int
 
     @Query("UPDATE annotations SET deletedAt = :deletedAt, updatedAt = :deletedAt WHERE id = :id")
     suspend fun softDelete(id: String, deletedAt: Long)

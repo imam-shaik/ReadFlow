@@ -3,6 +3,7 @@ package com.example.readflow.data.backup
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.example.readflow.data.files.AnnotationMediaOwnership
 import com.example.readflow.data.files.AnnotationMediaPath
 import com.example.readflow.data.files.AnnotationMediaReferences
 import com.example.readflow.data.files.AnnotationMediaFiles
@@ -68,6 +69,14 @@ class BackupManager @Inject constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     private val mediaStore = AnnotationMediaFiles(fileStore)
+
+    /**
+     * Created on first use (never in the constructor) so no directory is
+     * touched while Hilt builds this singleton on the main thread.
+     */
+    private val mediaPublisher: RestoreMediaPublisher by lazy {
+        RestoreMediaPublisher(fileStore.annotationsDir)
+    }
 
     // ---- export --------------------------------------------------------------
 
@@ -187,118 +196,182 @@ class BackupManager @Inject constructor(
                 File(preview.stagedDatabasePath).readText(),
             )
             val annotations = export.annotations.map { it.withRemappedMedia() }
-            val (result, stalePaths) = database.withTransaction {
-                // RP-009 (F13 MERGE): reconcile sha256 collisions first — the same
-                // document adopts the LOCAL id, so the unique index never fires and
-                // every dependent table remaps with it. REPLACE purges first,
-                // so no collisions can exist there. Read the live rows once,
-                // before any purge: id reconciliation AND the RP-011 stale-file
-                // set both need them as they were.
-                val localBooks = backupDao.allBooks()
-                // Capture every local annotation before a REPLACE purge. Same-id
-                // restores use this snapshot to avoid downgrading a supported
-                // object payload (or losing an unsupported raw payload).
-                val localAnnotations = backupDao.allAnnotations()
-                val idMap = if (mode == RestoreMode.MERGE) {
-                    reconcileBookIds(export.books, localBooks)
-                } else {
-                    emptyMap()
-                }
-                val existingById = localBooks.associateBy { it.id }
-                fun remapBookId(id: String) = idMap[id] ?: id
-                val books = export.books.map { incoming ->
-                    val local = idMap[incoming.id]?.let { existingById[it] }
-                    val row = incoming.copy(id = remapBookId(incoming.id))
-                    if (local == null) {
-                        row
+            // Reject before the transaction: a row larger than Android's
+            // CursorWindow could be written but never read back through Room.
+            rejectUnstorablePayloads(annotations)
+
+            // The publication record survives the transaction so a failed
+            // commit can put the previous media bytes back.
+            var mediaPublication: RestoreMediaPublication? = null
+            try {
+                val (result, stalePaths, hasUnknownMediaOwner) = database.withTransaction {
+                    // RP-009 (F13 MERGE): reconcile sha256 collisions first — the same
+                    // document adopts the LOCAL id, so the unique index never fires and
+                    // every dependent table remaps with it. REPLACE purges first,
+                    // so no collisions can exist there. Read the live rows once,
+                    // before any purge: id reconciliation AND the RP-011 stale-file
+                    // set both need them as they were.
+                    val localBooks = backupDao.allBooks()
+                    // Capture every local annotation before a REPLACE purge. Same-id
+                    // restores use this snapshot to avoid downgrading a supported
+                    // object payload (or losing an unsupported raw payload).
+                    val localAnnotations = backupDao.allAnnotations()
+                    val idMap = if (mode == RestoreMode.MERGE) {
+                        reconcileBookIds(export.books, localBooks)
                     } else {
-                        // RP-011: path fields are device-local bindings — a
-                        // same-document merge keeps THIS device's files, never
-                        // the exporting device's paths (which don't exist here).
-                        row.copy(
-                            storedPath = local.storedPath,
-                            readablePath = local.readablePath,
-                            coverPath = local.coverPath,
-                        )
+                        emptyMap()
                     }
-                }
-                val positions = export.positions.map { it.copy(bookId = remapBookId(it.bookId)) }
-                val localAnnotationsById = localAnnotations.associateBy { it.id }
-                val remappedAnnotations = annotations.map { incoming ->
-                    val local = localAnnotationsById[incoming.id]
-                    incoming.copy(
-                        bookId = remapBookId(incoming.bookId),
-                        objectPayloadJson = resolveObjectPayloadConflict(
+                    val existingById = localBooks.associateBy { it.id }
+                    fun remapBookId(id: String) = idMap[id] ?: id
+                    val books = export.books.map { incoming ->
+                        val local = idMap[incoming.id]?.let { existingById[it] }
+                        val row = incoming.copy(id = remapBookId(incoming.id))
+                        if (local == null) {
+                            row
+                        } else {
+                            // RP-011: path fields are device-local bindings — a
+                            // same-document merge keeps THIS device's files, never
+                            // the exporting device's paths (which don't exist here).
+                            row.copy(
+                                storedPath = local.storedPath,
+                                readablePath = local.readablePath,
+                                coverPath = local.coverPath,
+                            )
+                        }
+                    }
+                    val positions = export.positions.map { it.copy(bookId = remapBookId(it.bookId)) }
+                    val localAnnotationsById = localAnnotations.associateBy { it.id }
+                    var preservedLocalObjectPayload = false
+                    val remappedAnnotations = annotations.map { incoming ->
+                        val local = localAnnotationsById[incoming.id]
+                        val resolvedPayload = resolveObjectPayloadConflict(
                             localPayload = local?.objectPayloadJson,
                             incomingPayload = incoming.objectPayloadJson,
-                        ),
+                        )
+                        if (local?.objectPayloadJson != null &&
+                            resolvedPayload == local.objectPayloadJson &&
+                            resolvedPayload != incoming.objectPayloadJson
+                        ) {
+                            // The local payload survives while the incoming bytes
+                            // are discarded. That discarded layout may own any
+                            // staged media file, so publication must not replace
+                            // a live file the surviving local payload can own.
+                            preservedLocalObjectPayload = true
+                        }
+                        incoming.copy(
+                            bookId = remapBookId(incoming.bookId),
+                            objectPayloadJson = resolvedPayload,
+                        )
+                    }
+                    // The conflict-resolved rows are the rows that will be
+                    // written: a preserved local payload can be larger than the
+                    // incoming one, so the storage ceiling is checked again on
+                    // the FINAL rows before anything is purged or written.
+                    rejectUnstorablePayloads(remappedAnnotations)
+                    val sessions = export.sessions.map { it.copy(bookId = remapBookId(it.bookId)) }
+                    val goals = export.goals.map { it.copy(bookId = remapBookId(it.bookId)) }
+                    val reminders = export.reminders.map {
+                        it.copy(bookId = it.bookId?.let { bookId -> remapBookId(bookId) })
+                    }
+                    val collectionBooks = export.collectionBooks.map { it.copy(bookId = remapBookId(it.bookId)) }
+
+                    // RP-011 (REPLACE): files the purge will orphan — read before it —
+                    // minus every file a restored row still references.
+                    val stalePaths = if (mode == RestoreMode.REPLACE) {
+                        val purged = localBooks.flatMap {
+                            listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
+                        } + localAnnotations.flatMap { annotation ->
+                            annotation.ownedMediaPaths(fileStore.annotationsDir)
+                        }
+                        val kept = books.flatMap {
+                            listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
+                        } + remappedAnnotations.flatMap { annotation ->
+                            annotation.ownedMediaPaths(fileStore.annotationsDir)
+                        }
+                        purged.toSet() - kept.toSet()
+                    } else {
+                        emptySet()
+                    }
+
+                    // The row set that will exist after this transaction decides
+                    // the media policy: an unreadable payload may own any
+                    // app-private media file, so existing live files are kept
+                    // while such an owner survives.
+                    val finalAnnotations = if (mode == RestoreMode.REPLACE) {
+                        remappedAnnotations
+                    } else {
+                        val incomingIds = annotations.map { it.id }.toSet()
+                        localAnnotations.filterNot { it.id in incomingIds } + remappedAnnotations
+                    }
+                    val unknownMediaOwner =
+                        AnnotationMediaOwnership.hasUnknownOwnership(finalAnnotations)
+
+                    // Publication runs INSIDE the transaction and BEFORE the
+                    // row writes: a failed copy aborts the transaction, and a
+                    // failed row write rolls the media back. The rows can
+                    // therefore never point at unpublished or partially
+                    // replaced media.
+                    val publication = mediaPublisher.publish(
+                        stagedRoot = File(context.cacheDir, RESTORE_MEDIA_DIR),
+                        overwriteExisting = !unknownMediaOwner && !preservedLocalObjectPayload,
                     )
-                }
-                val sessions = export.sessions.map { it.copy(bookId = remapBookId(it.bookId)) }
-                val goals = export.goals.map { it.copy(bookId = remapBookId(it.bookId)) }
-                val reminders = export.reminders.map {
-                    it.copy(bookId = it.bookId?.let { bookId -> remapBookId(bookId) })
-                }
-                val collectionBooks = export.collectionBooks.map { it.copy(bookId = remapBookId(it.bookId)) }
+                    mediaPublication = publication
 
-                // RP-011 (REPLACE): files the purge will orphan — read before it —
-                // minus every file a restored row still references.
-                val stalePaths = if (mode == RestoreMode.REPLACE) {
-                    val purged = localBooks.flatMap {
-                        listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
-                    } + localAnnotations.flatMap { annotation ->
-                        annotation.ownedMediaPaths(fileStore.annotationsDir)
+                    if (mode == RestoreMode.REPLACE) {
+                        backupDao.purgeCollectionBooks()
+                        backupDao.purgeCollections()
+                        backupDao.purgeAnnotations()
+                        backupDao.purgePositions()
+                        backupDao.purgeReminders()
+                        backupDao.purgeGoals()
+                        backupDao.purgeSessions()
+                        backupDao.purgeDailyStats()
+                        backupDao.purgeBooks()
                     }
-                    val kept = books.flatMap {
-                        listOfNotNull(it.storedPath, it.readablePath, it.coverPath)
-                    } + remappedAnnotations.flatMap { annotation ->
-                        annotation.ownedMediaPaths(fileStore.annotationsDir)
-                    }
-                    purged.toSet() - kept.toSet()
-                } else {
-                    emptySet()
-                }
+                    backupDao.restoreBooks(books)
+                    backupDao.restorePositions(positions)
+                    backupDao.restoreAnnotations(remappedAnnotations)
+                    backupDao.restoreSessions(sessions)
+                    backupDao.restoreGoals(goals)
+                    backupDao.restoreReminders(reminders)
+                    backupDao.restoreDailyStats(export.dailyStats)
+                    backupDao.restoreCollections(export.collections)
+                    backupDao.restoreCollectionBooks(collectionBooks)
 
-                if (mode == RestoreMode.REPLACE) {
-                    backupDao.purgeCollectionBooks()
-                    backupDao.purgeCollections()
-                    backupDao.purgeAnnotations()
-                    backupDao.purgePositions()
-                    backupDao.purgeReminders()
-                    backupDao.purgeGoals()
-                    backupDao.purgeSessions()
-                    backupDao.purgeDailyStats()
-                    backupDao.purgeBooks()
-                }
-                backupDao.restoreBooks(books)
-                backupDao.restorePositions(positions)
-                backupDao.restoreAnnotations(remappedAnnotations)
-                backupDao.restoreSessions(sessions)
-                backupDao.restoreGoals(goals)
-                backupDao.restoreReminders(reminders)
-                backupDao.restoreDailyStats(export.dailyStats)
-                backupDao.restoreCollections(export.collections)
-                backupDao.restoreCollectionBooks(collectionBooks)
+                    // RP-009: report what actually changed — MERGE counts rows that
+                    // differ from the live data, REPLACE counts everything it wrote.
+                    val restoreResult = RestoreResult(
+                        booksRestored = when (mode) {
+                            RestoreMode.REPLACE -> books.size
+                            RestoreMode.MERGE -> books.count { existingById[it.id] != it }
+                        },
+                    )
 
-                // RP-009: report what actually changed — MERGE counts rows that
-                // differ from the live data, REPLACE counts everything it wrote.
-                RestoreResult(
-                    booksRestored = when (mode) {
-                        RestoreMode.REPLACE -> books.size
-                        RestoreMode.MERGE -> books.count { existingById[it.id] != it }
-                    },
-                ) to stalePaths
+                    Triple(restoreResult, stalePaths, unknownMediaOwner)
+                }
+                // The transaction committed: the previous media bytes are no
+                // longer needed.
+                mediaPublication?.commit()
+                mediaPublication = null
+                preview.settings?.let { settingsRepository.restoreSettings(it) }
+                deleteOwnedFiles(stalePaths, preserveAnnotationMedia = hasUnknownMediaOwner)
+                clearStaging()
+                // RP-012: restored reminder rows outlive their WorkManager chains —
+                // re-book every enabled one from the post-restore state. Best
+                // effort: the restore itself already succeeded, and the E.3 health
+                // provider + Repair action are the safety net if enqueueing fails.
+                runCatching { reminderChainRepairer.rescheduleAll() }
+                result
+            } catch (failure: Throwable) {
+                // The database transaction rolled back (or never committed).
+                // Put the previous media bytes back so the surviving rows keep
+                // pointing at the same content.
+                mediaPublication?.let { publication ->
+                    runCatching { publication.rollback() }
+                        .onFailure { rollbackFailure -> failure.addSuppressed(rollbackFailure) }
+                }
+                throw failure
             }
-            preview.settings?.let { settingsRepository.restoreSettings(it) }
-            applyStagedMedia()
-            deleteOwnedFiles(stalePaths)
-            clearStaging()
-            // RP-012: restored reminder rows outlive their WorkManager chains —
-            // re-book every enabled one from the post-restore state. Best
-            // effort: the restore itself already succeeded, and the E.3 health
-            // provider + Repair action are the safety net if enqueueing fails.
-            runCatching { reminderChainRepairer.rescheduleAll() }
-            result
         }
 
     /**
@@ -349,27 +422,20 @@ class BackupManager @Inject constructor(
     }
 
     /**
-     * RP-010: a confirmed restore publishes staged media into the live dir —
-     * same-name files are overwritten (the restored copy wins; the DB rows
-     * restored with them reference exactly these basenames).
+     * Rejects rows whose raw object payload is larger than the storage
+     * ceiling. The check runs on the incoming rows and again on the final
+     * conflict-resolved rows, because a preserved local payload can be larger
+     * than the incoming one.
      */
-    private fun applyStagedMedia() {
-        val stagedRoot = File(context.cacheDir, RESTORE_MEDIA_DIR)
-        val staged = stagedRoot.listFiles() ?: return
-        fileStore.annotationsDir.mkdirs()
-        staged.forEach { file -> publishStagedMedia(file, stagedRoot) }
-    }
-
-    /** Publishes one staged media tree without flattening nested object paths. */
-    private fun publishStagedMedia(file: File, stagedRoot: File) {
-        if (file.isDirectory) {
-            file.listFiles()?.forEach { child -> publishStagedMedia(child, stagedRoot) }
-            return
+    private fun rejectUnstorablePayloads(annotations: List<AnnotationEntity>) {
+        if (annotations.any { annotation ->
+                annotation.objectPayloadJson?.let { payload ->
+                    !AnnotationObjectCodec.isStorable(payload)
+                } == true
+            }
+        ) {
+            throw AppError.Unsupported(BACKUP_OBJECT_PAYLOAD_TOO_LARGE_MESSAGE)
         }
-        val relative = file.relativeTo(stagedRoot).invariantSeparatorsPath
-        val target = AnnotationMediaPath.resolve(fileStore.annotationsDir, relative) ?: return
-        target.parentFile?.mkdirs()
-        file.copyTo(target, overwrite = true)
     }
 
     private fun clearStaging() {
@@ -384,12 +450,19 @@ class BackupManager @Inject constructor(
      * [FileStore.deleteOwned] only follows canonical paths inside app-private
      * filesDir (N3 — a row can point anywhere, deletion must not).
      */
-    private fun deleteOwnedFiles(paths: Collection<String>) {
+    private fun deleteOwnedFiles(
+        paths: Collection<String>,
+        preserveAnnotationMedia: Boolean,
+    ) {
         paths.forEach { path ->
             val mediaRef = mediaStore.relativeRefFor(path)
             if (mediaRef != null) {
-                // Annotation media also prunes empty nested directories.
-                mediaStore.deleteOwned(mediaRef)
+                // Unknown future payloads may own annotation media that this
+                // build cannot enumerate. Retain it rather than deleting it.
+                if (!preserveAnnotationMedia) {
+                    // Annotation media also prunes empty nested directories.
+                    mediaStore.deleteOwned(mediaRef)
+                }
             } else {
                 fileStore.deleteOwned(path)
             }
@@ -430,6 +503,9 @@ class BackupManager @Inject constructor(
 
         private const val BACKUP_UNSUPPORTED_MESSAGE =
             "This backup was created by a newer version of ReadFlow. Update ReadFlow to restore it."
+
+        private const val BACKUP_OBJECT_PAYLOAD_TOO_LARGE_MESSAGE =
+            "This backup contains annotation data too large for this version of ReadFlow."
     }
 }
 

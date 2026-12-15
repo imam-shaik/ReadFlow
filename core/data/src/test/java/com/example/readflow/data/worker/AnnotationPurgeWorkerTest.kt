@@ -110,6 +110,35 @@ class AnnotationPurgeWorkerTest {
     }
 
     @Test
+    fun `media owned by an unknown future payload survives purge`() = runTest {
+        val ref = "shared/group-1/image.webp"
+        val media = ownedFile(ref)
+        db.annotationDao().insert(
+            objectAnnotation(
+                id = "expired",
+                bookId = "book-1",
+                mediaRef = ref,
+                deletedAt = expiredTimestamp(),
+            ),
+        )
+        db.annotationDao().insert(
+            unsupportedObjectAnnotation(
+                id = "future",
+                bookId = "book-2",
+                mediaRef = ref,
+            ),
+        )
+
+        buildWorker().doWork()
+
+        assertNull(db.annotationDao().getById("expired"))
+        assertTrue(
+            "unknown future ownership prevents destructive media cleanup",
+            media.exists(),
+        )
+    }
+
+    @Test
     fun `media path outside app private annotations directory is never deleted`() = runTest {
         val outside = File.createTempFile("readflow-outside-media", ".png").apply {
             writeText("outside")
@@ -202,6 +231,20 @@ class AnnotationPurgeWorkerTest {
             objectPayloadJson = payload,
         )
     }
+
+    private fun unsupportedObjectAnnotation(
+        id: String,
+        bookId: String,
+        mediaRef: String,
+    ): AnnotationEntity = annotation(
+        id = id,
+        bookId = bookId,
+        mediaPath = null,
+        deletedAt = null,
+    ).copy(
+        type = "OBJECT",
+        objectPayloadJson = """{"schemaVersion":99,"objects":[{"mediaRef":"$mediaRef"}]}""",
+    )
 
     private companion object {
         /** Keeps a purge fixture safely older than the worker cutoff. */

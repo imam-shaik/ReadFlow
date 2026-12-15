@@ -2,7 +2,16 @@
 
 ## Status
 
-Accepted (2026-12-14) for F14.2 / F14.5 / Phases 15–17.
+Accepted (2026-12-14) for F14.2 / F14.5 / Phases 15–17; amended (2026-12-15)
+to add construction-time dependency invariants for truthful capability sets.
+
+## Amendment history
+
+- **2026-12-15:** dependent authoring capabilities may no longer be enabled
+  without a coordinate surface that can actually honor them. The invariants
+  prevent the Phase 16 reader palette from deriving a live but impossible
+  control from a partially initialized engine. Transforms and lasso selection
+  also require object selection, because both operate on selected objects.
 
 ## Context
 
@@ -71,6 +80,25 @@ DOCX conversion changes invalidate a locator more often than EPUB changes.
 The converter version and quote context therefore remain part of the anchor
 and re-anchoring path.
 
+### 3a. Capability dependencies are checked at construction
+
+The capability set is immutable and validated when constructed. A dependent
+capability cannot be advertised without the coordinate surface required to
+honor it:
+
+- partial erase and geometric shapes require page-space vector authoring;
+- typed text requires page-space authoring or locator-attached text;
+- images and stickers require page-space authoring or locator-attached media;
+- undo/redo, object selection, and object export require at least one
+  supported object-authoring surface;
+- transforms and lasso selection additionally require object selection; and
+- selected text availability requires text selection.
+
+These are implementation invariants, not a promise that every engine must
+offer every tool. An engine opts into the narrowest truthful set it can
+complete. This makes impossible combinations fail during construction rather
+than exposing dead controls later.
+
 ### 4. Capability differences are visible, not faked
 
 The authoring palette may change by format. It must never show a disabled
@@ -118,4 +146,6 @@ Phases 16–17 must prove:
   coordinate;
 - a detached locator remains visible, exportable, and recoverable;
 - selected text cannot trigger copy/search/share unless the engine reports the
-  selected text is available.
+  selected text is available; and
+- every dependent authoring capability is rejected at construction when its
+  required coordinate surface is absent.

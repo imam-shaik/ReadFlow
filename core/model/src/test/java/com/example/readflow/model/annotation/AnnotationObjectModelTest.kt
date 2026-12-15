@@ -118,10 +118,122 @@ class AnnotationObjectModelTest {
     }
 
     @Test
-    fun `encoding rejects schema version newer than the current version`() {
+    fun `encoding rejects every schema version other than version one`() {
+        listOf(2, 3, 99, Int.MAX_VALUE).forEach { unsupportedVersion ->
+            val envelope = AnnotationObjectEnvelope(
+                schemaVersion = unsupportedVersion,
+                objects = emptyList(),
+            )
+
+            val error = runCatching { AnnotationObjectCodec.encode(envelope) }.exceptionOrNull()
+
+            assertNotNull("version $unsupportedVersion must be rejected", error)
+            assertTrue("version $unsupportedVersion must be rejected", error is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun `zero and negative schema versions are rejected at construction`() {
+        listOf(0, -1, Int.MIN_VALUE).forEach { invalidVersion ->
+            val error = runCatching {
+                AnnotationObjectEnvelope(
+                    schemaVersion = invalidVersion,
+                    objects = emptyList(),
+                )
+            }.exceptionOrNull()
+
+            assertNotNull("version $invalidVersion must be rejected", error)
+            assertTrue("version $invalidVersion must be rejected", error is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun `oversized raw payload is bounded and preserved without parsing`() {
+        val raw = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1)
+
+        val result = AnnotationObjectCodec.decode(raw)
+
+        assertTrue(result is AnnotationObjectPayloadResult.TooLarge)
+        result as AnnotationObjectPayloadResult.TooLarge
+        assertEquals(raw, result.rawJson)
+        assertEquals(AnnotationObjectCodec.MAX_RAW_JSON_BYTES, result.maximumBytes)
+    }
+
+    @Test
+    fun `storage limit keeps recoverable oversized data below Android cursor size`() {
+        val recoverable = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1)
+        val unstorable = "x".repeat(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES + 1)
+
+        assertTrue(AnnotationObjectCodec.isStorable(recoverable))
+        assertFalse(AnnotationObjectCodec.isStorable(unstorable))
+    }
+
+    @Test
+    fun `payload limit counts UTF-8 bytes and not characters`() {
+        // Three UTF-8 bytes per character: the character count stays far
+        // below the limit while the byte count crosses it.
+        val multibyte = MULTIBYTE_CHARACTER.repeat(
+            AnnotationObjectCodec.MAX_RAW_JSON_BYTES / MULTIBYTE_CHARACTER_BYTES + 1,
+        )
+        assertTrue(
+            "the character count alone would stay below the limit",
+            multibyte.length <= AnnotationObjectCodec.MAX_RAW_JSON_BYTES,
+        )
+
+        val result = AnnotationObjectCodec.decode(multibyte)
+
+        assertTrue("multibyte payload must be rejected by byte count", result is AnnotationObjectPayloadResult.TooLarge)
+    }
+
+    @Test
+    fun `payload exactly at the UTF-8 byte limit is still parsed`() {
+        val raw = jsonAtExactByteLength(AnnotationObjectCodec.MAX_RAW_JSON_BYTES)
+
+        assertEquals(AnnotationObjectCodec.MAX_RAW_JSON_BYTES, raw.toByteArray(Charsets.UTF_8).size)
+        assertTrue(
+            "a payload exactly at the limit must not be treated as oversized",
+            AnnotationObjectCodec.decode(raw) is AnnotationObjectPayloadResult.Supported,
+        )
+    }
+
+    @Test
+    fun `storage limit counts UTF-8 bytes and not characters`() {
+        val exactly = textAtExactByteLength(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES)
+        val oneByteTooMuch = textAtExactByteLength(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES + 1)
+        val multibyteOnly = MULTIBYTE_CHARACTER.repeat(
+            AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES / MULTIBYTE_CHARACTER_BYTES + 1,
+        )
+
+        assertTrue("exactly the storage ceiling is storable", AnnotationObjectCodec.isStorable(exactly))
+        assertFalse("one byte over the ceiling is not storable", AnnotationObjectCodec.isStorable(oneByteTooMuch))
+        assertTrue(
+            "the character count alone would stay below the ceiling",
+            multibyteOnly.length <= AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES,
+        )
+        assertFalse("multibyte text over the ceiling is not storable", AnnotationObjectCodec.isStorable(multibyteOnly))
+    }
+
+    @Test
+    fun `encoding rejects a payload larger than the bounded payload contract`() {
         val envelope = AnnotationObjectEnvelope(
-            schemaVersion = 2,
-            objects = emptyList(),
+            objects = listOf(
+                TextObject(
+                    id = "oversized",
+                    transform = ObjectTransform.IDENTITY,
+                    zIndex = 0,
+                    bounds = NormRect(0f, 0f, 1f, 1f),
+                    text = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES),
+                    style = TextStyle(
+                        colorArgb = 0xFF000000.toInt(),
+                        fontSizeSp = 16f,
+                        fontFamily = null,
+                        bold = false,
+                        italic = false,
+                        backgroundColorArgb = null,
+                        alignment = TextAlignment.START,
+                    ),
+                ),
+            ),
         )
 
         val error = runCatching { AnnotationObjectCodec.encode(envelope) }.exceptionOrNull()
@@ -366,7 +478,37 @@ class AnnotationObjectModelTest {
         assertNull(AnnotationObjectGeometry.hitTestTopmost(envelope.objects, NormPoint(0.5f, 0.5f), 0.01f))
     }
 
+    /** Builds text whose UTF-8 encoding is exactly [byteLength] bytes long. */
+    private fun textAtExactByteLength(byteLength: Int): String {
+        require(byteLength >= 0) { "byteLength must not be negative" }
+        val fullCharacters = byteLength / MULTIBYTE_CHARACTER_BYTES
+        val remainder = byteLength % MULTIBYTE_CHARACTER_BYTES
+        return MULTIBYTE_CHARACTER.repeat(fullCharacters) + "a".repeat(remainder)
+    }
+
+    /**
+     * Builds a supported payload whose UTF-8 encoding is exactly
+     * [byteLength] bytes long. The padding lives in an unknown field, which
+     * the codec ignores, so the payload still decodes as version one.
+     */
+    private fun jsonAtExactByteLength(byteLength: Int): String {
+        val prefix = """{"schemaVersion":1,"objects":[],"padding":"""
+        val suffix = """}"""
+        val paddingLength = byteLength - prefix.toByteArray(Charsets.UTF_8).size -
+            suffix.toByteArray(Charsets.UTF_8).size
+        require(paddingLength >= 0) { "byteLength is too small for the payload envelope" }
+        return prefix + "a".repeat(paddingLength) + suffix
+    }
+
     private companion object {
         const val FLOAT_TOLERANCE = 0.0001f
+
+        /**
+         * A character that needs three bytes in UTF-8. The escape keeps the
+         * source file pure ASCII, so the test never depends on the compiler's
+         * platform source encoding.
+         */
+        const val MULTIBYTE_CHARACTER = "\u20AC"
+        const val MULTIBYTE_CHARACTER_BYTES = 3
     }
 }

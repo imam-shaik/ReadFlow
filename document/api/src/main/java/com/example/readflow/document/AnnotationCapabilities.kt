@@ -68,6 +68,44 @@ data class AnnotationCapabilities(
         require(!selectedTextAvailable || textSelection) {
             "selected text cannot be available without text selection"
         }
+
+        // A dependent tool is truthful only when its coordinate surface is
+        // also advertised. PDF page-space authoring currently owns the full
+        // normalized-page object workflow; reflow objects remain narrower and
+        // locator-attached.
+        val hasObjectAuthoring = pageSpaceVectorAuthoring ||
+            locatorAttachedText ||
+            locatorAttachedMedia
+        require(!partialErase || pageSpaceVectorAuthoring) {
+            "partial erase requires page-space vector authoring"
+        }
+        require(!shapes || pageSpaceVectorAuthoring) {
+            "shapes require page-space vector authoring"
+        }
+        require(!typedText || pageSpaceVectorAuthoring || locatorAttachedText) {
+            "typed text requires a supported text coordinate surface"
+        }
+        require(!images || pageSpaceVectorAuthoring || locatorAttachedMedia) {
+            "images require a supported media coordinate surface"
+        }
+        require(!stickers || pageSpaceVectorAuthoring || locatorAttachedMedia) {
+            "stickers require a supported media coordinate surface"
+        }
+        require(!undoRedo || hasObjectAuthoring) {
+            "undo and redo require an object authoring surface"
+        }
+        require(!objectSelection || hasObjectAuthoring) {
+            "object selection requires an object authoring surface"
+        }
+        require(!objectTransforms || (hasObjectAuthoring && objectSelection)) {
+            "object transforms require object selection and an authoring surface"
+        }
+        require(!lassoSelection || (hasObjectAuthoring && objectSelection)) {
+            "lasso selection requires object selection and an authoring surface"
+        }
+        require(!objectExport || hasObjectAuthoring) {
+            "object export requires an object authoring surface"
+        }
     }
 
     companion object {

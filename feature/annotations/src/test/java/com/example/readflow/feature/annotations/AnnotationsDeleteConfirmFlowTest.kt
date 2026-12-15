@@ -188,7 +188,23 @@ class AnnotationsDeleteConfirmFlowTest {
 
     @Test
     fun deleteAllInTheTabNeedsConfirmationAndUndoBringsEveryRowBack() {
+        // The destructive action is disabled until the Room-backed list has
+        // produced rows. Wait for that state before clicking so the test
+        // exercises the confirmation rather than a transient disabled button.
+        runBlocking {
+            withTimeout(5_000) {
+                viewModel.uiState.first {
+                    (it.items as? ResultState.Success)?.data?.size == 3
+                }
+            }
+        }
+        awaitTag(ANNOTATION_DELETE_ALL_TAG)
         compose.onNodeWithTag(ANNOTATION_DELETE_ALL_TAG).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(
+                context.getString(AnnotationsR.string.annotations_delete_all_title),
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText(context.getString(AnnotationsR.string.annotations_delete_all_title))
             .assertIsDisplayed()
         compose.onNodeWithText(context.getString(AnnotationsR.string.annotations_delete_cancel))

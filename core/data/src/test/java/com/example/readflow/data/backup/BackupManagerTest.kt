@@ -29,6 +29,7 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -349,6 +350,7 @@ class BackupManagerTest {
         val incomingSupported = objectPayload("book-2/group-2/image.webp")
         val unsupported = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
         val malformed = """{"schemaVersion":1,"objects":"""
+        val oversized = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1)
 
         assertEquals(
             "supported incoming replaces supported local",
@@ -389,6 +391,16 @@ class BackupManagerTest {
             "malformed local survives unsupported incoming",
             malformed,
             resolveObjectPayloadConflict(malformed, unsupported),
+        )
+        assertEquals(
+            "oversized local is always preserved",
+            oversized,
+            resolveObjectPayloadConflict(oversized, incomingSupported),
+        )
+        assertEquals(
+            "oversized incoming cannot downgrade supported local",
+            supported,
+            resolveObjectPayloadConflict(supported, oversized),
         )
         assertEquals(
             "null local accepts supported incoming",
@@ -664,6 +676,52 @@ class BackupManagerTest {
     }
 
     @Test
+    fun restore_preservesOversizedButStorablePayloadRaw() = runTest {
+        val raw = "x".repeat(AnnotationObjectCodec.MAX_RAW_JSON_BYTES + 1)
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("oversized", "b1").copy(
+                    type = "OBJECT",
+                    objectPayloadJson = raw,
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        assertEquals(
+            raw,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun restore_rejectsPayloadBeyondCursorSafeStorageLimit_beforeChangingRows() = runTest {
+        val raw = "x".repeat(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES + 1)
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("local", "b1").copy(noteText = "unchanged")),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("oversized", "b1").copy(
+                    type = "OBJECT",
+                    objectPayloadJson = raw,
+                ),
+            ),
+        )
+
+        val error = runCatching {
+            manager.restore(incoming, RestoreMode.MERGE)
+        }.exceptionOrNull()
+
+        assertTrue(error is AppError.Unsupported)
+        assertEquals(
+            "unchanged",
+            db.backupDao().allAnnotations().single().noteText,
+        )
+    }
+
+    @Test
     fun merge_sameId_newerLocalSupportedPayload_olderIncomingWithoutPayload_preservesLocalRaw() = runTest {
         val localPayload = """{"schemaVersion":1, "objects":[]}"""
         db.backupDao().restoreAnnotations(
@@ -693,6 +751,49 @@ class BackupManagerTest {
     }
 
     @Test
+    fun merge_sameId_unsupportedLocal_supportedIncoming_doesNotOverwriteLocalMedia() = runTest {
+        val ref = "book-1/group-1/image.webp"
+        val localRaw = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        val localMedia = liveMediaDir().resolve(ref).apply {
+            parentFile?.mkdirs()
+            writeText("LOCAL")
+        }
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    objectPayloadJson = localRaw,
+                ),
+            ),
+        )
+        val incomingPayload = objectPayload(ref)
+        val archive = archiveUri(
+            ref to "BACKUP".toByteArray(),
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation("same", "b1").copy(
+                        type = "OBJECT",
+                        objectPayloadJson = incomingPayload,
+                    ),
+                ),
+            ),
+        )
+
+        manager.restore(manager.inspect(archive), RestoreMode.MERGE)
+
+        assertEquals(
+            "unsupported local payload remains verbatim",
+            localRaw,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+        assertEquals(
+            "unknown local media ownership prevents staged overwrite",
+            "LOCAL",
+            localMedia.readText(),
+        )
+    }
+
+    @Test
     fun merge_sameId_supportedLocal_malformedIncoming_preservesLocalRaw() = runTest {
         val localPayload = objectPayload("book-1/group-1/image.webp")
         db.backupDao().restoreAnnotations(
@@ -717,6 +818,158 @@ class BackupManagerTest {
         val restored = db.backupDao().allAnnotations().single()
         assertEquals("malformed incoming payload cannot replace supported local", localPayload, restored.objectPayloadJson)
         assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
+    }
+
+    @Test
+    fun merge_sameId_supportedLocal_malformedIncoming_doesNotOverwriteLocalMedia() = runTest {
+        val ref = "book-1/group-1/image.webp"
+        val localPayload = objectPayload(ref)
+        val localMedia = liveMediaDir().resolve(ref).apply {
+            parentFile?.mkdirs()
+            writeText("LOCAL")
+        }
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    noteText = "local note",
+                    objectPayloadJson = localPayload,
+                ),
+            ),
+        )
+        // The incoming row carries an unreadable layout and staged media for
+        // the same portable reference. The local payload survives, so the
+        // incoming bytes must not replace the local media.
+        val archive = archiveUri(
+            ref to "BACKUP".toByteArray(),
+            database = DatabaseExport(
+                annotations = listOf(
+                    annotation("same", "b1").copy(
+                        type = "OBJECT",
+                        noteText = "incoming note",
+                        objectPayloadJson = """{"schemaVersion":1,"objects":""",
+                    ),
+                ),
+            ),
+        )
+
+        manager.restore(manager.inspect(archive), RestoreMode.MERGE)
+
+        assertEquals(
+            "the surviving local payload keeps its own media bytes",
+            "LOCAL",
+            localMedia.readText(),
+        )
+        assertEquals(
+            "the surviving local payload is still stored",
+            localPayload,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun restore_databaseFailure_rollsBackPublishedMedia() = runTest {
+        val liveFile = File(liveMediaDir(), "m.png").apply { writeText("LIVE") }
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("local", "b1").copy(noteText = "unchanged")),
+        )
+        val preview = manager.inspect(archiveUri("m.png" to "BACKUP".toByteArray()))
+        val failingDao = object : com.example.readflow.data.local.BackupDao by db.backupDao() {
+            override suspend fun restoreAnnotations(items: List<AnnotationEntity>) {
+                throw IllegalStateException("simulated database failure")
+            }
+        }
+        val failingManager = BackupManager(
+            context = context,
+            database = db,
+            backupDao = failingDao,
+            fileStore = FileStore(context),
+            settingsRepository = SettingsRepository(context),
+            reminderChainRepairer = ReminderChainRepairer(
+                reminderRepository = ReminderRepository(db.reminderDao()),
+                scheduler = scheduler,
+            ),
+        )
+
+        val error = runCatching {
+            failingManager.restore(preview, RestoreMode.MERGE)
+        }.exceptionOrNull()
+
+        assertNotNull("the simulated database failure must surface", error)
+        assertEquals(
+            "a failed database write restores the previous media bytes",
+            "LIVE",
+            liveFile.readText(),
+        )
+        assertEquals(
+            "a failed database write leaves the rows untouched",
+            "unchanged",
+            db.backupDao().allAnnotations().single().noteText,
+        )
+    }
+
+    @Test
+    fun merge_sameId_oversizedLocalPayload_isRejectedBeforeChangingRows() = runTest {
+        val oversized = "x".repeat(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES + 1)
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    noteText = "local note",
+                    objectPayloadJson = oversized,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    noteText = "incoming note",
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        val error = runCatching {
+            manager.restore(incoming, RestoreMode.MERGE)
+        }.exceptionOrNull()
+
+        assertTrue("the preserved local payload must be size-checked", error is AppError.Unsupported)
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("the local row is untouched", "local note", restored.noteText)
+        assertEquals("the local raw payload is untouched", oversized, restored.objectPayloadJson)
+    }
+
+    @Test
+    fun replace_sameId_oversizedLocalPayload_isRejectedBeforePurgingRows() = runTest {
+        val oversized = "x".repeat(AnnotationObjectCodec.MAX_STORABLE_RAW_JSON_BYTES + 1)
+        db.backupDao().restoreAnnotations(
+            listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    noteText = "local note",
+                    objectPayloadJson = oversized,
+                ),
+            ),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    type = "OBJECT",
+                    noteText = "incoming note",
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        val error = runCatching {
+            manager.restore(incoming, RestoreMode.REPLACE)
+        }.exceptionOrNull()
+
+        assertTrue("the preserved local payload must be size-checked", error is AppError.Unsupported)
+        val restored = db.backupDao().allAnnotations().single()
+        assertEquals("the local row survives the rejected restore", "local note", restored.noteText)
+        assertEquals("the local raw payload survives the rejected restore", oversized, restored.objectPayloadJson)
     }
 
     @Test
@@ -771,6 +1024,94 @@ class BackupManagerTest {
         val restored = db.backupDao().allAnnotations().single()
         assertEquals("replace cannot downgrade the local supported payload", localPayload, restored.objectPayloadJson)
         assertEquals("other incoming fields are restored", "incoming note", restored.noteText)
+    }
+
+    @Test
+    fun merge_sameId_malformedLocal_supportedIncoming_preservesLocalRaw() = runTest {
+        val localRaw = """{"schemaVersion":1,"objects":"""
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("same", "b1").copy(objectPayloadJson = localRaw)),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.MERGE)
+
+        assertEquals(
+            "malformed local payload remains verbatim",
+            localRaw,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun replace_sameId_unsupportedLocal_supportedIncoming_preservesLocalRaw() = runTest {
+        val localRaw = """{"schemaVersion":99,"objects":[{"id":"future"}]}"""
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("same", "b1").copy(objectPayloadJson = localRaw)),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertEquals(
+            "unsupported local payload remains verbatim",
+            localRaw,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun replace_sameId_malformedLocal_supportedIncoming_preservesLocalRaw() = runTest {
+        val localRaw = """{"schemaVersion":1,"objects":"""
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("same", "b1").copy(objectPayloadJson = localRaw)),
+        )
+        val incoming = previewOf(
+            annotations = listOf(
+                annotation("same", "b1").copy(
+                    objectPayloadJson = objectPayload("book-1/group-1/image.webp"),
+                ),
+            ),
+        )
+
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertEquals(
+            "malformed local payload remains verbatim",
+            localRaw,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
+    }
+
+    @Test
+    fun replace_sameId_supportedLocal_absentIncoming_preservesLocalRaw() = runTest {
+        val localPayload = objectPayload("book-1/group-1/image.webp")
+        db.backupDao().restoreAnnotations(
+            listOf(annotation("same", "b1").copy(objectPayloadJson = localPayload)),
+        )
+        val incoming = previewOf(
+            annotations = listOf(annotation("same", "b1")),
+        )
+
+        manager.restore(incoming, RestoreMode.REPLACE)
+
+        assertEquals(
+            "supported local payload survives absent incoming payload",
+            localPayload,
+            db.backupDao().allAnnotations().single().objectPayloadJson,
+        )
     }
 
     @Test

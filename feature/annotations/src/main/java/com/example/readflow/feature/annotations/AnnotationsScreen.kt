@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -398,6 +400,7 @@ fun AnnotationsScreen(
 
             AnnotationsResultBody(
                 items = state.items,
+                objectReadOnlyReasons = state.objectReadOnlyReasons,
                 onJumpToAnnotation = onJumpToAnnotation,
                 onRowDelete = { annotation ->
                     // F9.6 (RP-156): a row carrying a note/image confirms
@@ -424,9 +427,10 @@ fun AnnotationsScreen(
 @Composable
 internal fun AnnotationsResultBody(
     items: ResultState<List<Annotation>>,
+    modifier: Modifier = Modifier,
+    objectReadOnlyReasons: Map<String, ObjectPayloadReadOnlyReason> = emptyMap(),
     onJumpToAnnotation: (String) -> Unit,
     onRowDelete: (Annotation) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     when (items) {
         is ResultState.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
@@ -443,6 +447,7 @@ internal fun AnnotationsResultBody(
             items(items.data, key = { it.id }) { annotation ->
                 AnnotationRow(
                     annotation = annotation,
+                    objectReadOnlyReason = objectReadOnlyReasons[annotation.id],
                     // RP-150 (F9.1): tapping the row jumps the reader
                     // to this mark; the delete chip below keeps its own
                     // click target.
@@ -556,6 +561,9 @@ private fun ExportMenu(
 /** Issue #9: max preview height for drawing/screenshot cards. */
 private const val CAPTURE_PREVIEW_MAX_DP = 240
 
+/** Vertical space above the Phase 15 object read-only notice. */
+private const val OBJECT_READ_ONLY_NOTICE_TOP_PADDING_DP = 4
+
 /** F9.1: diameter of the colour dot in filter chips and row badges. */
 private const val COLOUR_DOT_DP = 12
 
@@ -642,6 +650,7 @@ private const val HTML_SUGGESTED_NAME = "ReadFlow-annotations.html"
 @Composable
 private fun AnnotationRow(
     annotation: Annotation,
+    objectReadOnlyReason: ObjectPayloadReadOnlyReason?,
     onJump: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -653,11 +662,12 @@ private fun AnnotationRow(
     }
     val typeLabel = stringResource(annotation.type.toLabelRes())
     val mediaPath = annotation.mediaPath
-    val hasCapture = mediaPath != null &&
-        (annotation.type == AnnotationType.IMAGE || annotation.type == AnnotationType.CROP)
+    val mediaContentMode = annotation.objectMediaContentMode(objectReadOnlyReason)
+    val hasCapture = mediaContentMode == AnnotationMediaContentMode.CAPTURE ||
+        mediaContentMode == AnnotationMediaContentMode.CAPTURE_AND_READ_ONLY
     // RP-188: the row's merged semantics swallow child labels - name the
     // attachment in the shared row's TalkBack string too.
-    val mediaDescription = if (hasCapture) {
+    val attachmentDescription = if (hasCapture) {
         stringResource(AnnotationsR.string.annotations_attachment_preview_cd)
     } else {
         null
@@ -680,6 +690,39 @@ private fun AnnotationRow(
     } else {
         null
     }
+    val readOnlyContent = objectReadOnlyReason?.let { reason ->
+        stringResource(AnnotationsR.string.annotations_object_read_only_state) to
+            stringResource(reason.messageResource())
+    }
+    val rowMediaContent: (@Composable () -> Unit)? = when (mediaContentMode) {
+        AnnotationMediaContentMode.NONE -> null
+        AnnotationMediaContentMode.CAPTURE -> capturePreview
+        AnnotationMediaContentMode.READ_ONLY -> {
+            val (stateLabel, message) = readOnlyContent!!
+            val notice: @Composable () -> Unit = {
+                ObjectReadOnlyNotice(stateLabel = stateLabel, message = message)
+            }
+            notice
+        }
+        AnnotationMediaContentMode.CAPTURE_AND_READ_ONLY -> {
+            val (stateLabel, message) = readOnlyContent!!
+            val preview: @Composable () -> Unit = requireNotNull(capturePreview)
+            val combined: @Composable () -> Unit = {
+                Column {
+                    preview()
+                    ObjectReadOnlyNotice(stateLabel = stateLabel, message = message)
+                }
+            }
+            combined
+        }
+    }
+    // Include the warning in the shared row's merged TalkBack description as
+    // well as its visible text, so the row announces why it is read-only.
+    val mediaDescription = listOfNotNull(
+        attachmentDescription,
+        readOnlyContent?.first,
+        readOnlyContent?.second,
+    ).joinToString(", ").ifBlank { null }
     SharedAnnotationRow(
         displayNumber = annotation.displayNumber,
         numberText = stringResource(AnnotationsR.string.annotations_numbered, annotation.displayNumber),
@@ -695,7 +738,7 @@ private fun AnnotationRow(
         dotColor = colour?.let { Color(it) },
         dotColorName = colourName,
         typeText = typeLabel,
-        mediaContent = capturePreview,
+        mediaContent = rowMediaContent,
         mediaDescription = mediaDescription,
         trailing = {
             AssistChip(
@@ -711,6 +754,45 @@ private fun AnnotationRow(
             )
         },
     )
+}
+
+/**
+ * Phase 15: an OBJECT row whose payload cannot be interpreted by this build
+ * stays visible, but is clearly marked read-only with a specific reason.
+ */
+@Composable
+private fun ObjectReadOnlyNotice(
+    stateLabel: String,
+    message: String,
+) {
+    Column(modifier = Modifier.padding(top = OBJECT_READ_ONLY_NOTICE_TOP_PADDING_DP.dp)) {
+        Text(
+            text = stateLabel,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // The shared row merges descendants, so this state is also exposed
+            // by the row node that screen readers announce.
+            modifier = Modifier.semantics { stateDescription = stateLabel },
+        )
+    }
+}
+
+/** Human-readable explanation for each codec outcome. */
+private fun ObjectPayloadReadOnlyReason.messageResource(): Int = when (this) {
+    ObjectPayloadReadOnlyReason.MISSING ->
+        AnnotationsR.string.annotations_object_read_only_missing
+    ObjectPayloadReadOnlyReason.MALFORMED ->
+        AnnotationsR.string.annotations_object_read_only_malformed
+    ObjectPayloadReadOnlyReason.UNSUPPORTED_VERSION ->
+        AnnotationsR.string.annotations_object_read_only_unsupported
+    ObjectPayloadReadOnlyReason.TOO_LARGE ->
+        AnnotationsR.string.annotations_object_read_only_too_large
 }
 
 /** Spec §7.1 icon per annotation type (N7: icon + text accompany the colour). */
@@ -793,6 +875,23 @@ private fun ExportMenuPreview() {
 
 @Preview(showBackground = true)
 @Composable
+private fun ObjectReadOnlyNoticePreview() {
+    MaterialTheme {
+        Column(Modifier.padding(16.dp)) {
+            ObjectReadOnlyNotice(
+                stateLabel = stringResource(
+                    AnnotationsR.string.annotations_object_read_only_state,
+                ),
+                message = stringResource(
+                    AnnotationsR.string.annotations_object_read_only_malformed,
+                ),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
 private fun AnnotationRowPreview() {
     MaterialTheme {
         Column(Modifier.padding(16.dp)) {
@@ -812,6 +911,7 @@ private fun AnnotationRowPreview() {
                     updatedAt = 1_700_000_000_000L,
                     displayNumber = 1,
                 ),
+                objectReadOnlyReason = null,
                 onJump = {},
                 onDelete = {},
             )

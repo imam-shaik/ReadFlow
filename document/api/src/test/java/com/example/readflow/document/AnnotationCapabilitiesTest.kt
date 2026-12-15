@@ -46,6 +46,69 @@ class AnnotationCapabilitiesTest {
     }
 
     @Test
+    fun `authoring capabilities cannot advertise an unimplemented coordinate surface`() {
+        val impossibleSets = listOf(
+            { AnnotationCapabilities(partialErase = true) },
+            { AnnotationCapabilities(undoRedo = true) },
+            { AnnotationCapabilities(objectSelection = true) },
+            { AnnotationCapabilities(objectTransforms = true) },
+            { AnnotationCapabilities(lassoSelection = true) },
+            { AnnotationCapabilities(shapes = true) },
+            { AnnotationCapabilities(typedText = true) },
+            { AnnotationCapabilities(images = true) },
+            { AnnotationCapabilities(stickers = true) },
+            { AnnotationCapabilities(objectExport = true) },
+            {
+                AnnotationCapabilities(
+                    pageSpaceVectorAuthoring = true,
+                    objectTransforms = true,
+                )
+            },
+            {
+                AnnotationCapabilities(
+                    pageSpaceVectorAuthoring = true,
+                    lassoSelection = true,
+                )
+            },
+        )
+
+        impossibleSets.forEach { createCapabilities ->
+            val error = runCatching { createCapabilities() }.exceptionOrNull()
+            assertTrue(error is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun `page space and locator attached capabilities may enable dependent tools`() {
+        val pageSpace = AnnotationCapabilities(
+            pageSpaceVectorAuthoring = true,
+            partialErase = true,
+            undoRedo = true,
+            objectSelection = true,
+            objectTransforms = true,
+            lassoSelection = true,
+            shapes = true,
+            typedText = true,
+            images = true,
+            stickers = true,
+            objectExport = true,
+        )
+        val locatorAttached = AnnotationCapabilities(
+            locatorAttachedText = true,
+            locatorAttachedMedia = true,
+            typedText = true,
+            images = true,
+            stickers = true,
+            undoRedo = true,
+            objectExport = true,
+        )
+
+        assertTrue(pageSpace.partialErase)
+        assertTrue(locatorAttached.typedText)
+        assertTrue(locatorAttached.images)
+    }
+
+    @Test
     fun `session default is the deny all capability set`() {
         assertEquals(AnnotationCapabilities.NONE, MinimalSession().annotationCapabilities)
     }
